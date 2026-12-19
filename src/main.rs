@@ -10,6 +10,7 @@ mod inputs;
 mod lint;
 mod mcp;
 mod mutate;
+mod program;
 mod project;
 mod runner;
 mod runners;
@@ -43,6 +44,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Cmd {
     /// Rank a repository's functions by readiness for Rattle, with a starting level for each.
     Analyze {
@@ -93,6 +95,29 @@ enum Cmd {
         /// Add the function to the project in DIR, as another unit of the same port.
         #[arg(long, value_name = "DIR", conflicts_with_all = ["out", "refresh"])]
         into: Option<PathBuf>,
+        /// Port a whole program: stdin and arguments in, stdout and exit status out. The
+        /// positional name after FILE, if any, names the unit (default: the file's stem).
+        #[arg(long)]
+        program: bool,
+        /// The command that runs the original program, when its extension doesn't say:
+        /// "ruby wc.rb". Implies --program.
+        #[arg(long, value_name = "CMD")]
+        program_cmd: Option<String>,
+        /// An argument list to try every generated input with, as one string: "-l -w".
+        /// Repeat for several (default: no arguments).
+        #[arg(long = "args", value_name = "ARGS", allow_hyphen_values = true)]
+        program_args: Vec<String>,
+    },
+    /// Internal: run a program once for each case on stdin (wire format), for program units.
+    #[command(hide = true)]
+    ProgramHarness {
+        /// Seconds that one run may take.
+        #[arg(long, default_value_t = 10.0)]
+        timeout: f64,
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
     },
     /// Run the original on generated (and given) inputs, and save the results as ground truth.
     Record {
@@ -224,6 +249,10 @@ fn main() {
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
+        Cmd::ProgramHarness { timeout, jobs, cmd } => {
+            program::serve(&cmd, std::time::Duration::from_secs_f64(timeout), jobs)?;
+            return Ok(None);
+        }
         Cmd::Bridge {
             original,
             function,
@@ -239,6 +268,9 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             force,
             refresh,
             into,
+            program,
+            program_cmd,
+            program_args,
         } => {
             if let Some(dir) = refresh {
                 let mut p = Project::load(&dir)?;
@@ -249,15 +281,33 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 }
                 return Ok(Some(scaffold::refresh(&p)?));
             }
-            // With --original-cmd, the one positional argument is the function.
-            let (original, function) = match (original, function, &original_cmd) {
-                (Some(o), None, Some(_)) => (None, o.display().to_string()),
-                (o, Some(f), _) => (o, f),
-                (Some(_), None, None) => {
-                    bail!("name the function to port: rattle-anything bridge FILE FUNCTION")
+            let program = program || program_cmd.is_some();
+            let program_cmd: Option<Vec<String>> =
+                program_cmd.map(|c| c.split_whitespace().map(String::from).collect());
+            // A program's name is optional; with only --program-cmd, the positional is the name.
+            let (original, function) = if program {
+                match (original, function, &program_cmd) {
+                    (Some(o), None, Some(_)) if !o.exists() => (None, o.display().to_string()),
+                    (Some(o), Some(f), _) => (Some(o), f),
+                    (Some(o), None, _) => {
+                        let name = scaffold::program_name(&o);
+                        (Some(o), name)
+                    }
+                    (None, _, _) => bail!(
+                        "usage: rattle-anything bridge FILE --program [NAME], or bridge --program-cmd CMD NAME"
+                    ),
                 }
-                (None, None, _) => {
-                    bail!("usage: rattle-anything bridge FILE FUNCTION [--level ..]")
+            } else {
+                // With --original-cmd, the one positional argument is the function.
+                match (original, function, &original_cmd) {
+                    (Some(o), None, Some(_)) => (None, o.display().to_string()),
+                    (o, Some(f), _) => (o, f),
+                    (Some(_), None, None) => {
+                        bail!("name the function to port: rattle-anything bridge FILE FUNCTION")
+                    }
+                    (None, None, _) => {
+                        bail!("usage: rattle-anything bridge FILE FUNCTION [--level ..]")
+                    }
                 }
             };
             let args = scaffold::BridgeArgs {
@@ -274,6 +324,12 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 cases,
                 seed,
                 force,
+                program,
+                program_cmd,
+                program_args: program_args
+                    .iter()
+                    .map(|a| a.split_whitespace().map(String::from).collect())
+                    .collect(),
             };
             match into {
                 Some(dir) => scaffold::add_unit(&dir, args)?,

@@ -83,6 +83,13 @@ pub struct Original {
     /// A command that speaks the wire format, for any other language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmd: Option<Vec<String>>,
+    /// For a whole program: the command that runs it, where `{original}` is the file and
+    /// `{binary}` a Rust original compiled first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Vec<String>>,
+    /// For a whole program: the argument lists that generated inputs are tried with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -301,6 +308,11 @@ impl Project {
             }
         }
         bail!("no src/lib.rt or src/lib.rs in {}", self.dir.display())
+    }
+
+    /// Whether this unit is a whole program (stdin and arguments in, stdout and status out).
+    pub fn is_program(&self) -> bool {
+        self.manifest.original.program.is_some()
     }
 
     pub fn original_path(&self) -> Option<PathBuf> {

@@ -27,6 +27,9 @@ fn tools() -> Value {
             "types": {"type": "array", "items": {"type": "string"}, "description": "Struct declarations the signature names, e.g. struct Point { x: i32, y: i32 }"},
             "level": {"type": "string", "description": "safe, panic-free, total or correct"},
             "out": {"type": "string"},
+            "program": {"type": "boolean", "description": "Port a whole program: stdin and arguments in, stdout and exit status out. `function` then names the unit"},
+            "program_cmd": {"type": "string", "description": "The command that runs the original program, when its extension doesn't say"},
+            "args": {"type": "array", "items": {"type": "string"}, "description": "For a program: argument lists to try each generated input with, each as one string, e.g. \"-l -w\""},
             "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"}},
           "required": ["function"]}},
@@ -98,6 +101,23 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 cases: 200,
                 seed: 1,
                 force: false,
+                program: args
+                    .get("program")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                    || s(args, "program_cmd").is_some(),
+                program_cmd: s(args, "program_cmd")
+                    .map(|c| c.split_whitespace().map(String::from).collect()),
+                program_args: args
+                    .get("args")
+                    .and_then(|t| t.as_array())
+                    .map(|t| {
+                        t.iter()
+                            .filter_map(|x| x.as_str())
+                            .map(|a| a.split_whitespace().map(String::from).collect())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             };
             match s(args, "into") {
                 Some(dir) => scaffold::add_unit(Path::new(dir), a),

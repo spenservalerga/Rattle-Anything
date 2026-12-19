@@ -471,6 +471,10 @@ pub fn render(ty: &Ty, v: &Value) -> String {
             Ok(f) => format!("{f:?}"),
             Err(_) => v.to_string(),
         },
+        Ty::Str { .. } => match v.as_str() {
+            Some(s) => format!("{s:?}"),
+            None => v.to_string(),
+        },
         Ty::Unit => "()".into(),
         Ty::Char => match v {
             Value::String(c) => format!("{:?}", c.chars().next().unwrap_or('?')),

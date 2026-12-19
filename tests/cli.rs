@@ -515,3 +515,100 @@ fn several_units_from_two_languages() {
     );
     assert!(t.contains("`sum4`: ") && t.contains("--unit clamp"), "{t}");
 }
+
+const WC_PORT: &str = r#"pub fn wc(input: &str, args: &[String]) -> (String, u8) {
+    let (mut l, mut w, mut c) = (false, false, false);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-l" => l = true,
+            "-w" => w = true,
+            "-c" => c = true,
+            _ => return (String::new(), 2),
+        }
+        i += 1;
+    }
+    if !l && !w && !c {
+        l = true;
+        w = true;
+        c = true;
+    }
+    let b = input.as_bytes();
+    let (mut nl, mut nw, mut in_word) = (0, 0, false);
+    let mut j = 0;
+    while j < b.len() {
+        if b[j] == b'\n' {
+            nl += 1;
+        }
+        if matches!(b[j], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            in_word = false;
+        } else if !in_word {
+            in_word = true;
+            nw += 1;
+        }
+        j += 1;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if l { parts.push(nl.to_string()); }
+    if w { parts.push(nw.to_string()); }
+    if c { parts.push(b.len().to_string()); }
+    (parts.join(" ") + "\n", 0)
+}
+"#;
+
+#[test]
+fn whole_program_round_trip() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/wc.py");
+    let o = run(
+        &[
+            "bridge",
+            orig.to_str().unwrap(),
+            "--program",
+            "--args",
+            "",
+            "--args",
+            "-w -c",
+            "--args",
+            "-x",
+            "--out",
+            "wc",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("fn wc(input: &str, args: &[String]) -> (String, u8)"));
+    assert!(tmp.path().join("wc/shell/src/wc.rs").exists());
+    let o = run(&["record", "wc", "--cases", "80"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let cases =
+        std::fs::read_to_string(tmp.path().join("wc/.rattle-anything/cases.jsonl")).unwrap();
+    assert!(
+        cases.contains(r#"{"ok":["",2]}"#),
+        "an unknown flag exits 2: {cases}"
+    );
+
+    let lib = tmp.path().join("wc/src/lib.rs");
+    // Python's bytes.split() also splits at vertical tab and form feed.
+    std::fs::write(&lib, WC_PORT.replace(" | 0x0b | 0x0c", "")).unwrap();
+    let o = run(&["diff", "wc", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains(r#"wc("v\u{b}t"#), "{}", text(&o));
+
+    std::fs::write(&lib, WC_PORT).unwrap();
+    let o = run(&["diff", "wc", "--runner", "preview"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("through the built program"),
+        "{}",
+        text(&o)
+    );
+    let o = run(&["gate", "wc", "--runner", "preview"], tmp.path());
+    let t = text(&o);
+    assert!(t.contains("pass  program"), "{t}");
+    assert!(t.contains("pass  held-out"), "{t}");
+}

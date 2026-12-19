@@ -149,7 +149,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | Command | What it does |
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust and Go by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
-| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function. `--into DIR` adds the function to an existing crate as another unit. `--refresh DIR` regenerates the harness and BUILD files. |
+| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function. `--into DIR` adds the function to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
 | `record [DIR] [--inputs FILE] [--unit U]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
@@ -163,6 +163,29 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `mcp` | Serves the same steps as MCP tools over stdio. |
 
 Every command takes `--json`.
+
+### Whole programs
+
+A command-line tool ports as a whole: stdin and arguments in, stdout and exit status out.
+
+```sh
+rattle-anything bridge wc.py --program --args "" --args "-l" --args "-w -c" --level total
+rattle-anything record rattle/wc-rt          # runs `python3 wc.py ARGS < input` once per case
+```
+
+The original runs as a process for each case, so a program in any language works: the
+extension picks Python, Node (JS or TS) or a Rust file that rustc compiles, and `--program-cmd
+"ruby wc.rb"` names any other command. Inputs are texts that programs trip on (empty, no final
+newline, blank lines, tabs and other whitespace, Unicode, CSV), each tried with every `--args`
+list; `record --inputs FILE` adds real ones, one `[stdin, [args...]]` per line. Stderr isn't
+compared, and a crash in the original is behavior to match: a Python traceback is status 1, a
+Rust panic 101.
+
+The port is one function, `fn wc(input: &str, args: &[String]) -> (String, u8)`, which climbs
+the ladder like any other. A generated shell, `shell/src/wc.rs`, reads stdin, calls it and
+prints. `diff` and the gate replay the recording through the function and through the built
+program end to end. The shell uses std's reading and printing, which have no proofs in Rattle,
+so the gate says so: what's proved is the function.
 
 ### Several functions in one crate
 
@@ -208,7 +231,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.1. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (48), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (50), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript and Rust originals, and the preview runner.
@@ -222,7 +245,8 @@ What hasn't, yet:
   Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
   toolchain are very welcome.
 
-Known limits: the wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
+Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
+The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs and `()`, for
 free functions; `&mut` parameters are compared by their final value. Methods, generics, trait
 objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as

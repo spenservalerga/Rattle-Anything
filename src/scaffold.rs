@@ -25,6 +25,12 @@ pub struct BridgeArgs {
     pub cases: usize,
     pub seed: u64,
     pub force: bool,
+    /// Port a whole program: the original runs as a process, and `function` names the unit.
+    pub program: bool,
+    /// The command that runs the original program, when its extension doesn't say.
+    pub program_cmd: Option<Vec<String>>,
+    /// Argument lists to try generated inputs with (default: none).
+    pub program_args: Vec<Vec<String>>,
 }
 
 pub fn detect_lang(path: &Path) -> Option<&'static str> {
@@ -45,9 +51,90 @@ struct Resolved {
     source_text: Option<String>,
     sig: Signature,
     types: Vec<String>,
+    program: Option<Vec<String>>,
+}
+
+/// A program unit: the command that runs it, and its fixed signature.
+fn resolve_program(a: &BridgeArgs) -> Result<Resolved> {
+    if a.sig.is_some() || a.original_cmd.is_some() || !a.types.is_empty() {
+        bail!(
+            "a program's signature is fixed (`{}`): drop --sig, --types and --original-cmd",
+            crate::program::signature(&a.function)
+        );
+    }
+    let (lang, cmd) = match (&a.program_cmd, &a.original) {
+        (Some(c), o) => {
+            if c.is_empty() {
+                bail!("--program-cmd is empty");
+            }
+            let lang = o.as_deref().and_then(detect_lang).unwrap_or("program");
+            (lang.to_string(), c.clone())
+        }
+        (None, Some(p)) => {
+            let lang = detect_lang(p).unwrap_or("program");
+            (lang.to_string(), crate::program::command_for(p)?)
+        }
+        (None, None) => {
+            bail!("give the program's file, or the command that runs it with --program-cmd")
+        }
+    };
+    let lang = a.lang.clone().unwrap_or(lang);
+    let ok = a
+        .function
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && a.function
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !ok {
+        bail!(
+            "`{}` can't name a Rust function: give the unit a name, as in `bridge FILE --program NAME`",
+            a.function
+        );
+    }
+    let sig = Signature::parse_with(&crate::program::signature(&a.function), &[])?;
+    Ok(Resolved {
+        lang,
+        source_text: None,
+        sig,
+        types: vec![],
+        program: Some(cmd),
+    })
+}
+
+/// The unit name for a program file with no name given: its stem, as a Rust identifier.
+pub fn program_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mut name: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert_str(0, "program_");
+    }
+    if matches!(
+        name.as_str(),
+        "main" | "port" | "fn" | "type" | "match" | "loop" | "mod" | "use"
+    ) {
+        name.push_str("_program");
+    }
+    name
 }
 
 fn resolve(a: &BridgeArgs) -> Result<Resolved> {
+    if a.program {
+        return resolve_program(a);
+    }
     let lang = match (&a.lang, &a.original, &a.original_cmd) {
         (Some(l), _, _) => l.clone(),
         (None, _, Some(_)) => "cmd".to_string(),
@@ -107,6 +194,7 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
         source_text,
         sig,
         types,
+        program: None,
     })
 }
 
@@ -119,6 +207,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
         source_text,
         sig,
         types,
+        program,
     } = resolve(&a)?;
     if project.all_units().iter().any(|u| u.unit == sig.name) {
         bail!("`{}` is already a unit of {}", sig.name, dir.display());
@@ -150,6 +239,12 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
         path: a.original.as_ref().map(|p| relative_to(p, dir)),
         function: a.function.clone(),
         cmd: a.original_cmd.clone(),
+        args: if program.is_some() {
+            a.program_args.clone()
+        } else {
+            vec![]
+        },
+        program,
     };
     project.manifest.units.push(UnitSpec {
         unit: sig.name.clone(),
@@ -167,6 +262,9 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     }
     port.push('\n');
     port.push_str(&struct_items(&sig, level, &port.clone()));
+    if project.view(project.manifest.units.len()).is_program() {
+        port.push_str(&program_doc(&sig.name));
+    }
     port.push_str(&unit_item(level, &sig, rust_original, &from));
     std::fs::write(&root, port)?;
     let specs = dir.join("specs/Lib.antt");
@@ -218,6 +316,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         source_text,
         sig,
         types,
+        program,
     } = resolve(&a)?;
     let dir = a
         .out
@@ -249,6 +348,12 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
             path: a.original.as_ref().map(|p| relative_to(p, &dir)),
             function: a.function.clone(),
             cmd: a.original_cmd.clone(),
+            args: if program.is_some() {
+                a.program_args.clone()
+            } else {
+                vec![]
+            },
+            program,
         },
         rattle_home: rattle_home.as_ref().map(|p| p.display().to_string()),
         seed: a.seed,
@@ -410,7 +515,41 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
         dir.join("harness/src/main.rs"),
         harness::rust_units(&sigs, "port", ""),
     )?;
+    write_shells(project)?;
     std::fs::write(dir.join("TASK.md"), task(project, sig))?;
+    Ok(())
+}
+
+/// For each program unit, a binary in `shell/` that does its reading and printing.
+fn write_shells(project: &Project) -> Result<()> {
+    let names: Vec<String> = (0..project.all_units().len())
+        .map(|i| project.view(i))
+        .filter(|v| v.is_program())
+        .map(|v| v.manifest.unit)
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let dir = project.dir.join("shell");
+    std::fs::create_dir_all(dir.join("src"))?;
+    let mut build = String::from(
+        "# Generated by rattle-anything.\nload(\"@rattle//bazel:rules.bzl\", \"rattle_binary\")\n\n\
+         # The shell of each program unit: it reads stdin and the arguments, calls //:port and\n\
+         # prints. It uses std's reading and printing, which have no proofs, so it isn't proved;\n\
+         # what it calls is, by `bazel build //:port`. `rattle-anything gate` runs it on the\n\
+         # recorded cases.\n",
+    );
+    for name in &names {
+        std::fs::write(
+            dir.join("src").join(format!("{name}.rs")),
+            crate::program::shell_source(name),
+        )?;
+        let _ = write!(
+            build,
+            "\nrattle_binary(\n    name = \"{name}\",\n    root = \"src/{name}.rs\",\n    deps = [\"//:port\", \"@rattle//library/std\"],\n    proved = False,\n)\n"
+        );
+    }
+    std::fs::write(dir.join("BUILD.bazel"), build)?;
     Ok(())
 }
 
@@ -432,8 +571,20 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
         )
     };
     s.push_str(&struct_items(sig, level, ""));
+    if project.is_program() {
+        s.push_str(&program_doc(&sig.name));
+    }
     s.push_str(&unit_item(level, sig, rust_original, &from));
     s
+}
+
+/// The doc comment over a program unit's function.
+fn program_doc(name: &str) -> String {
+    format!(
+        "/// The program as a function. `input` is everything on stdin and `args` the arguments\n\
+         /// after the program's name; return what it prints on stdout and its exit status.\n\
+         /// `shell/src/{name}.rs` (generated) does the reading and printing around it.\n"
+    )
 }
 
 fn origin_label(project: &Project) -> String {
@@ -779,17 +930,38 @@ fn task(project: &Project, sig: &Signature) -> String {
         s.push_str("\nEach command below works on every unit; add `--unit NAME` for one.\n\n");
     } else {
         let _ = writeln!(s, "# Port `{}` to Rattle at {level}\n", sig.name);
-        let _ = writeln!(
-            s,
-            "- Original: `{original}` ({}), function `{}`",
-            m.original.lang, m.original.function
-        );
+        if let Some(cmd) = &m.original.program {
+            let _ = writeln!(
+                s,
+                "- Original: the program `{original}` ({}), run as `{}`",
+                m.original.lang,
+                cmd.join(" ").replace("{original}", &original)
+            );
+        } else {
+            let _ = writeln!(
+                s,
+                "- Original: `{original}` ({}), function `{}`",
+                m.original.lang, m.original.function
+            );
+        }
         let _ = writeln!(s, "- Signature: `{sig}`");
         let _ = writeln!(s, "- Claim when done: {}", level.claim());
         let _ = writeln!(
             s,
             "- Write the port in `{file}`. Don't edit `harness/` or the BUILD files.\n"
         );
+    }
+    if project
+        .all_units()
+        .iter()
+        .any(|u| u.original.program.is_some())
+    {
+        s.push_str("## A whole program\n\n");
+        s.push_str("- Each case gives the original program its stdin and arguments and records what it prints on stdout and its exit status. Stderr isn't compared.\n");
+        s.push_str("- Port it as the function in the signature: `input` is all of stdin, `args` the arguments after the program's name, and it returns stdout and the status. Keep reading and printing out of it.\n");
+        s.push_str("- `shell/src/NAME.rs` is generated: it reads stdin, calls the function and prints. `diff` and `gate` run it on the recorded cases too.\n");
+        s.push_str("- A crash in the original is behavior to match: a Python traceback is status 1 with what was printed before it, a Rust panic status 101. Only a signal or a timeout leaves a case out.\n");
+        s.push_str("- Give the argument lists that matter with `bridge --args \"-l -w\"` (repeat it), and real inputs with `record --inputs FILE`: one JSON array `[stdin, [args...]]` per line.\n\n");
     }
     s.push_str("## The loop\n\n```sh\n");
     let _ = writeln!(
@@ -869,6 +1041,8 @@ mod tests {
                     path: Some("find.py".into()),
                     function: "find".into(),
                     cmd: None,
+                    program: None,
+                    args: vec![],
                 },
                 rattle_home: None,
                 seed: 1,

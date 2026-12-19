@@ -45,6 +45,11 @@ rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail th
 rattle-anything gate rattle/FN-rt              # done only when this passes
 ```
 
+To port a whole command-line program, `rattle-anything bridge FILE --program --args "-l"`:
+the original runs once per case with stdin and arguments, and stdout plus exit status are
+recorded. Port it as the function `fn NAME(input: &str, args: &[String]) -> (String, u8)`; the
+generated `shell/` binary does the reading and printing, and `diff` and the gate run it too.
+
 To port several functions into one crate (they share structs or call each other), bridge the
 first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is
 a unit with its own `pub fn`, recording and spec; `record`, `diff` and `mutate` take `--unit

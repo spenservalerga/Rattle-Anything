@@ -109,7 +109,12 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
             all.push((args, "given"));
         }
     }
-    for args in inputs::generate(&sig, count, seed, &opts) {
+    let generated = if project.is_program() {
+        inputs::program_inputs(&project.manifest.original.args, count, seed)
+    } else {
+        inputs::generate(&sig, count, seed, &opts)
+    };
+    for args in generated {
         all.push((args, "generated"));
     }
     let harness = runners::original(project)?;
@@ -349,6 +354,28 @@ fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
         .collect()
 }
 
+/// For a program unit, the recorded cases replayed through its built shell, end to end: stdin
+/// and arguments in, stdout and status out. None for a function, or a `cmd:` runner.
+pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comparison>> {
+    if !project.is_program() {
+        return Ok(None);
+    }
+    let Some(bin) = runners::shell_binary(project, runner)? else {
+        return Ok(None);
+    };
+    let sig = project.sig()?;
+    let recs = load_cases(project)?;
+    let h = runners::program_harness(&[bin.display().to_string()])?;
+    let got = runner::run(&h, &sig, &as_cases(&recs))?;
+    Ok(Some(compare_all(
+        &sig,
+        project.manifest.level,
+        &recs,
+        &got,
+        "recorded",
+    )))
+}
+
 pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     let sig = project.sig()?;
     let recs = load_cases(project)?;
@@ -377,13 +404,28 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     if c.mismatched > 10 {
         let _ = writeln!(text, "... and {} more", c.mismatched - 10);
     }
+    let mut ok = c.passed();
+    if c.passed() {
+        if let Some(s) = shell_check(project, runner)? {
+            let _ = writeln!(
+                text,
+                "through the built program (shell/src/{}.rs): {}/{} match",
+                project.manifest.unit,
+                s.matched,
+                s.matched + s.mismatched
+            );
+            for d in &s.details {
+                let _ = writeln!(text, "{d}");
+            }
+            ok &= s.passed();
+        }
+    }
     if *runner == PortRunner::Preview {
         let _ = writeln!(
             text,
             "\nThis is a preview: rustc ran the port with its contracts stripped, so it says nothing about proofs."
         );
     }
-    let ok = c.passed();
     std::fs::write(
         project.state().join("last-diff.json"),
         serde_json::to_string_pretty(&json!({
@@ -408,14 +450,24 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
         .iter()
         .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
         .collect();
-    let mut inputs: Vec<(Vec<Value>, &str)> = inputs::generate(&sig, count * 2, seed, &opts)
+    let fresh = if project.is_program() {
+        inputs::program_inputs(&project.manifest.original.args, count * 2, seed)
+    } else {
+        inputs::generate(&sig, count * 2, seed, &opts)
+    };
+    let mut inputs: Vec<(Vec<Value>, &str)> = fresh
         .into_iter()
         .filter(|a| !recorded.contains(&serde_json::to_string(a).unwrap_or_default()))
         .take(count / 2)
         .map(|a| (a, "fresh"))
         .collect();
     let base: Vec<Vec<Value>> = recs.iter().map(|r| r.args.clone()).collect();
-    for a in inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts) {
+    let perturbed = if project.is_program() {
+        inputs::program_perturb(&base, count - inputs.len(), seed)
+    } else {
+        inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts)
+    };
+    for a in perturbed {
         inputs.push((a, "perturbed"));
     }
     let cases: Vec<Case> = inputs

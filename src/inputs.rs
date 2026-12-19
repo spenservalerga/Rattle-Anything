@@ -495,6 +495,175 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
     }
 }
 
+/// Texts that programs trip on: empty input, a lone newline, no final newline, blank lines,
+/// tabs, Unicode, numbers, CSV and a long line.
+const PROGRAM_EDGES: &[&str] = &[
+    "",
+    "\n",
+    "a",
+    "a\n",
+    "hello world\n",
+    "hello world",
+    "one\ntwo\nthree\n",
+    "one\n\nthree\n",
+    "\n\n\n",
+    "  leading and trailing  \n",
+    "tab\tseparated\tvalues\n",
+    "1\n2\n3\n",
+    "-5\n0\n42\n",
+    "3.5\n",
+    "name,qty\nwidget,3\ngadget,0\n",
+    "héllo wörld\n",
+    "日本語のテキスト\n",
+    "emoji 🦀\n",
+    "UPPER lower MiXeD\n",
+    "the the the\n",
+    "x\r\ny\r\n",
+    "a\rb\n",
+    "v\u{b}t f\u{c}f\n",
+    "no\u{a0}break\n",
+    "a,b;c|d\n",
+];
+
+const WORDS: &[&str] = &[
+    "a", "the", "rattle", "proof", "zero", "one", "two", "10", "-3", "x", "hello", "world", "é",
+    "日本", "foo,bar", "  ", "\t", "end", "42", "0", "\r", "-", "--x", "a=b",
+];
+
+/// A random text of a few lines of words.
+pub fn random_text(rng: &mut Rng) -> String {
+    let lines = rng.below(6) as usize;
+    let mut s = String::new();
+    for _ in 0..lines {
+        let words = rng.below(5) as usize;
+        for w in 0..words {
+            if w > 0 {
+                s.push(' ');
+            }
+            s.push_str(WORDS[rng.below(WORDS.len() as u64) as usize]);
+        }
+        s.push('\n');
+    }
+    if !s.is_empty() && rng.chance(20) {
+        s.pop();
+    }
+    s
+}
+
+fn program_case(text: &str, args: &[String]) -> Vec<Value> {
+    vec![
+        Value::String(text.to_string()),
+        Value::Array(args.iter().map(|a| Value::String(a.clone())).collect()),
+    ]
+}
+
+/// Inputs for a whole program: each edge text with each argument list, then random texts.
+pub fn program_inputs(arg_sets: &[Vec<String>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+    let no_args = [Vec::new()];
+    let sets: &[Vec<String>] = if arg_sets.is_empty() {
+        &no_args
+    } else {
+        arg_sets
+    };
+    let mut rng = Rng::new(seed);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |case: Vec<Value>, out: &mut Vec<Vec<Value>>| {
+        if out.len() < count && seen.insert(serde_json::to_string(&case).unwrap_or_default()) {
+            out.push(case);
+        }
+    };
+    // Edges outermost, so that even a short recording tries every argument list.
+    for t in PROGRAM_EDGES {
+        for set in sets {
+            push(program_case(t, set), &mut out);
+        }
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let set = &sets[rng.below(sets.len() as u64) as usize];
+        push(program_case(&random_text(&mut rng), set), &mut out);
+    }
+    out
+}
+
+/// Small changes to recorded program inputs: a line dropped, doubled, swapped or edited, the
+/// final newline toggled, or a character changed.
+pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+    let mut rng = Rng::new(seed.wrapping_mul(31).wrapping_add(7));
+    let mut seen: HashSet<String> = base
+        .iter()
+        .map(|a| serde_json::to_string(a).unwrap_or_default())
+        .collect();
+    let mut out = Vec::new();
+    if base.is_empty() {
+        return out;
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let case = &base[rng.below(base.len() as u64) as usize];
+        let text = case.first().and_then(|v| v.as_str()).unwrap_or("");
+        let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+        match rng.below(7) {
+            0 if !lines.is_empty() => {
+                lines.remove(rng.below(lines.len() as u64) as usize);
+            }
+            1 if !lines.is_empty() => {
+                let i = rng.below(lines.len() as u64) as usize;
+                let l = lines[i].clone();
+                let l = if l.ends_with('\n') {
+                    l
+                } else {
+                    format!("{l}\n")
+                };
+                lines.insert(i, l);
+            }
+            2 if lines.len() > 1 => {
+                let i = rng.below(lines.len() as u64 - 1) as usize;
+                let (a, b) = (lines[i].clone(), lines[i + 1].clone());
+                let a_nl = a.ends_with('\n');
+                lines[i] = if b.ends_with('\n') {
+                    b
+                } else {
+                    format!("{b}\n")
+                };
+                lines[i + 1] = if a_nl {
+                    a
+                } else {
+                    a.trim_end_matches('\n').to_string()
+                };
+            }
+            3 => {
+                let joined: String = lines.concat();
+                lines = vec![match joined.strip_suffix('\n') {
+                    Some(s) => s.to_string(),
+                    None => format!("{joined}\n"),
+                }];
+            }
+            4 => {
+                let w = WORDS[rng.below(WORDS.len() as u64) as usize];
+                lines.push(format!("{w}\n"));
+            }
+            _ => {
+                let mut chars: Vec<char> = lines.concat().chars().collect();
+                if !chars.is_empty() {
+                    let i = rng.below(chars.len() as u64) as usize;
+                    chars[i] = ['x', '0', ' ', '\n', 'é', '9'][rng.below(6) as usize];
+                }
+                lines = vec![chars.into_iter().collect()];
+            }
+        }
+        let mut new = case.clone();
+        new[0] = Value::String(lines.concat());
+        if seen.insert(serde_json::to_string(&new).unwrap_or_default()) {
+            out.push(new);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

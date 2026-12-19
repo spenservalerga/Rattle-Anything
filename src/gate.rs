@@ -378,6 +378,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let mut rec = (true, Vec::new());
     let mut dom = (true, Vec::new());
     let mut held = (true, Vec::new());
+    let mut shell = (true, Vec::new());
     for v in &views {
         let name = |t: String| {
             if multi {
@@ -435,6 +436,33 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
             )
         }));
 
+        if v.is_program() {
+            match check::shell_check(v, &args.runner)? {
+                Some(s) => {
+                    shell.0 &= s.passed();
+                    shell.1.push(name(format!(
+                        "the built program (shell/src/{}.rs) matches {}/{} recorded cases end to end. \
+                         It reads and prints with std's IO, which has no proofs, so only what it calls is proved{}",
+                        v.manifest.unit,
+                        s.matched,
+                        s.matched + s.mismatched,
+                        if s.details.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\n{}", s.details.join("\n"))
+                        }
+                    )));
+                }
+                None => {
+                    shell.0 = false;
+                    shell.1.push(name(format!(
+                        "not run: the runner is {}, which serves only the function",
+                        args.runner.label()
+                    )));
+                }
+            }
+        }
+
         let (h, n) = check::held_out(v, &port, args.held_out)?;
         held.0 &= h.mismatched == 0 && n > 0;
         held.1.push(name(format!(
@@ -449,6 +477,9 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         )));
     }
     push("recorded", rec.0, rec.1.join("\n"));
+    if !shell.1.is_empty() {
+        push("program", shell.0, shell.1.join("\n"));
+    }
     push("domain", dom.0, dom.1.join("\n"));
     push("held-out", held.0, held.1.join("\n"));
 

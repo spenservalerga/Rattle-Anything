@@ -46,6 +46,9 @@ pub fn original(project: &Project) -> Result<Harness> {
     let o = &project.manifest.original;
     let dir = project.state().join("harness");
     std::fs::create_dir_all(&dir)?;
+    if let Some(words) = &o.program {
+        return program_original(project, words);
+    }
     if let Some(cmd) = &o.cmd {
         let (program, args) = cmd.split_first().context("empty original command")?;
         let mut h = Harness::new(program.clone(), args.to_vec());
@@ -105,6 +108,100 @@ pub fn original(project: &Project) -> Result<Harness> {
         other => bail!(
             "no built-in harness for {other}: give the original as a command that speaks the wire format (`--original-cmd`)"
         ),
+    }
+}
+
+/// A whole program as the original: `program-harness` runs it once for each case.
+fn program_original(project: &Project, words: &[String]) -> Result<Harness> {
+    let mut cmd = Vec::new();
+    for w in words {
+        match w.as_str() {
+            "{original}" | "{binary}" => {
+                let path = project
+                    .original_path()
+                    .context("the manifest names no original file")?;
+                let path = std::fs::canonicalize(&path)
+                    .with_context(|| format!("the original {} is missing", path.display()))?;
+                if w == "{binary}" {
+                    let dir = project
+                        .state()
+                        .join("harness")
+                        .join(format!("original-bin-{}", project.manifest.unit));
+                    let bin = crate::program::build_rust(&path, &dir)?;
+                    cmd.push(std::fs::canonicalize(&bin)?.display().to_string());
+                } else {
+                    cmd.push(path.display().to_string());
+                }
+            }
+            _ => cmd.push(w.clone()),
+        }
+    }
+    let mut h = program_harness(&cmd)?;
+    h.cwd = Some(project.dir.clone());
+    Ok(h)
+}
+
+/// `rattle-anything program-harness -- CMD...`, which speaks the wire format for a program.
+pub fn program_harness(cmd: &[String]) -> Result<Harness> {
+    let exe = std::env::current_exe().context("finding rattle-anything's own path")?;
+    let mut args = vec!["program-harness".to_string(), "--".to_string()];
+    args.extend(cmd.iter().cloned());
+    let mut h = Harness::new(exe.display().to_string(), args);
+    // A run may take up to program-harness's own limit, so allow a little more.
+    h.case_timeout = std::time::Duration::from_secs(15);
+    Ok(h)
+}
+
+/// The built shell of a program unit: the binary that reads stdin, calls the port and prints.
+/// None for a `cmd:` runner, which only serves the function.
+pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<PathBuf>> {
+    let name = project.manifest.unit.clone();
+    match runner {
+        PortRunner::Cmd(_) => Ok(None),
+        PortRunner::Rattle => {
+            let target = format!("//shell:{name}");
+            let out = Command::new("bazel")
+                .args(["build", &target])
+                .current_dir(&project.dir)
+                .output()
+                .context("running bazel")?;
+            if !out.status.success() {
+                bail!(
+                    "`bazel build {target}` failed:\n{}",
+                    crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+                );
+            }
+            let bin = project.dir.join("bazel-bin/shell").join(&name);
+            Ok(Some(std::fs::canonicalize(&bin).unwrap_or(bin)))
+        }
+        PortRunner::Preview => {
+            build_preview(project, &project.dir, &project.all_sigs()?)?;
+            let out_dir = project.state().join("preview");
+            let bin = out_dir.join(format!("shell-{name}"));
+            if !bin.exists() {
+                let main = format!("shell-{name}.rs");
+                std::fs::write(out_dir.join(&main), crate::program::shell_source(&name))?;
+                let bin_name = format!("shell-{name}");
+                rustc(
+                    &out_dir,
+                    &[
+                        "--edition",
+                        "2021",
+                        "-O",
+                        "-A",
+                        "warnings",
+                        "-C",
+                        "overflow-checks=on",
+                        &main,
+                        "--extern",
+                        "port=libport.rlib",
+                        "-o",
+                        &bin_name,
+                    ],
+                )?;
+            }
+            Ok(Some(std::fs::canonicalize(&bin)?))
+        }
     }
 }
 

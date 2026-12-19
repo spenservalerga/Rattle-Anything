@@ -97,6 +97,10 @@ The loop for one unit:
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
 
+A whole program: `bridge FILE --program --args \"-l\"`. Each case runs the original with stdin
+and arguments and records stdout and the exit status; the port is the function
+fn NAME(input: &str, args: &[String]) -> (String, u8), and a generated shell does the IO.
+
 Several functions in one crate: bridge the first, then `bridge FILE FN --into DIR` for each
 of the others. Each is a unit with its own pub fn, recording and spec; record, diff and
 mutate take --unit NAME, and the gate checks every unit.
