@@ -612,3 +612,69 @@ fn whole_program_round_trip() {
     assert!(t.contains("pass  program"), "{t}");
     assert!(t.contains("pass  held-out"), "{t}");
 }
+
+#[test]
+fn c_and_go_originals_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("cc") && has("rustc") {
+        let orig = repo().join("examples/originals/stats.c");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "sort_bytes", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn sort_bytes(xs: &mut [u8])"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "s", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets to sort is caught through the slice's final contents.
+        fill_port(&tmp.path().join("s/src/lib.rs"), "    let _ = xs;");
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        fill_port(&tmp.path().join("s/src/lib.rs"), "    xs.sort();");
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+    } else {
+        eprintln!("skipped the C half: needs cc and rustc");
+    }
+    if has("go") && has("rustc") {
+        let orig = repo().join("examples/originals/textutil.go");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "ParsePort", "--out", "p"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn parse_port(s: &str) -> Result<i64, String>"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "p", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("p/.rattle-anything/cases.jsonl")).unwrap();
+        assert!(cases.contains(r#"{"err":"not a number"}"#), "{cases}");
+        assert!(cases.contains(r#"{"ok":42}"#), "{cases}");
+        // The error text is compared too.
+        fill_port(
+            &tmp.path().join("p/src/lib.rs"),
+            "    match s.trim().parse::<i64>() {\n        Ok(n) if (1..=65535).contains(&n) => Ok(n),\n        Ok(_) => Err(\"out of range\".into()),\n        Err(_) => Err(\"bad\".into()),\n    }",
+        );
+        let o = run(&["diff", "p", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+
+        // A panic is a failure, like an exception.
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "FirstRune", "--out", "f"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "f", "--cases", "20"], tmp.path());
+        assert!(text(&o).contains("1 failed"), "{}", text(&o));
+    } else {
+        eprintln!("skipped the Go half: needs go and rustc");
+    }
+}

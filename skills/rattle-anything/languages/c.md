@@ -1,0 +1,38 @@
+# C to Rattle
+
+C ports gain the most from Rattle: memory safety comes free at L0, and every overflow, bad
+index and out-of-bounds pointer becomes either a panic (L0) or a proof goal (L1 up).
+
+## Recording a C original
+
+`bridge FILE.c FN` reads the function's definition and builds a harness with `cc` that
+`#include`s the file (a `main` in it is renamed out of the way), so `static` functions work.
+The original must compile on its own with the C standard library.
+
+| C parameter | Rattle |
+| --- | --- |
+| `int8_t`..`uint64_t`, `char`, `short`, `int`, `long`, `long long`, `size_t`, `ssize_t` | the integer of that width on x86-64 Linux (`int` is `i32`, `long` is `i64`, `char` is `i8`) |
+| `bool` / `_Bool`, `double` | `bool`, `f64` |
+| `const char *s` | `s: &str` (a string holding a NUL byte can't be passed, so such inputs are left out) |
+| `const T *xs, size_t n` | `xs: &[T]`, the length taken from the slice |
+| `T *xs, size_t n` | `xs: &mut [T]`, compared by its contents after the call |
+
+A return type is an integer, `bool`, `double`, `void`, or `char *` (read as a string). Other
+shapes (structs, pointers without a length, output pointers, callbacks) need a wrapper
+function in C with one of these signatures, or `--original-cmd`.
+
+## Semantics that make recorded cases differ
+
+- **Signed overflow is undefined in C.** The recording shows what this build did, which may
+  differ at another optimization level. A port must not overflow at all from L1 up: say what
+  the original means (`wrapping_add` if it relies on two's complement, a wider type, or a
+  `requires` that keeps inputs in range, which the user accepts).
+- **Unsigned arithmetic wraps** in C. In Rattle `a - b` on unsigned values panics (L0) or is a
+  proof goal; use `wrapping_sub` where the original wraps.
+- **`/` and `%` truncate toward zero**, as in Rust. Division by zero is undefined in C and a
+  panic or proof goal in Rattle.
+- **Integer promotion:** `uint8_t + uint8_t` is an `int` in C. Widen before adding, as C does.
+- **`char` is signed** on x86-64. Bytes above 127 compare as negative in the original.
+- **Strings are bytes.** `strlen` counts bytes up to the first NUL; Rattle's `&str` is UTF-8
+  and `s.len()` counts bytes too.
+- A crash (SIGSEGV, an assertion) is recorded as a failure, like an exception.

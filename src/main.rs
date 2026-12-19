@@ -10,6 +10,7 @@ mod inputs;
 mod lint;
 mod mcp;
 mod mutate;
+mod native;
 mod program;
 mod project;
 mod runner;

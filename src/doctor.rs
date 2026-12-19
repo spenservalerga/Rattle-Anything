@@ -147,6 +147,27 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         },
         needed_for: "JavaScript and TypeScript originals",
     });
+    let cc = which("cc")
+        .or_else(|| which("gcc"))
+        .or_else(|| which("clang"));
+    items.push(Item {
+        name: "cc",
+        ok: cc.is_some(),
+        detail: cc
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "missing".into()),
+        needed_for: "C originals",
+    });
+    let go = which("go");
+    items.push(Item {
+        name: "go",
+        ok: go.is_some(),
+        detail: go
+            .as_ref()
+            .and_then(|_| version("go", "version"))
+            .unwrap_or_else(|| "missing".into()),
+        needed_for: "Go originals",
+    });
     if let Some(p) = &project {
         let module = std::fs::read_to_string(p.dir.join("MODULE.bazel")).unwrap_or_default();
         let placeholder = module.contains("/path/to/rattle");

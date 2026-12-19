@@ -2,7 +2,8 @@
 
 <p align="center"><b>Port code to Rattle, and prove it.</b></p>
 
-Rattle Anything moves functions from Python, TypeScript/JavaScript and Rust into
+Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
+Go and C into
 [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose programs
 come with machine-checked proofs. It records what the original does, replays the same inputs
 against the Rattle port, and only calls the port done when its behavior matches **and**
@@ -148,7 +149,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 
 | Command | What it does |
 | --- | --- |
-| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust and Go by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
+| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function. `--into DIR` adds the function to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
 | `record [DIR] [--inputs FILE] [--unit U]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
@@ -158,7 +159,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
-| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`. |
+| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
 | `mcp` | Serves the same steps as MCP tools over stdio. |
 
@@ -215,8 +216,11 @@ checks them all, and passes only if each does. One lock covers every unit's cont
 
 ## Other languages
 
-Python, TypeScript/JavaScript and Rust originals are recorded by built-in harnesses. For any
-other language, write a small program that reads cases on stdin and answers on stdout in the
+Python, TypeScript/JavaScript, Rust, Go and C originals are recorded by built-in harnesses: a
+Go function is copied into a throwaway `main` package beside a generated harness, and a C file
+is `#include`d by one (`explain go`, `explain c`). A whole program in any language needs only
+the command that runs it (`--program-cmd`). For a function in any other language, write a
+small program that reads cases on stdin and answers on stdout in the
 wire format, and pass it with `--original-cmd`:
 
 ```text
@@ -231,10 +235,11 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.1. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (50), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (54), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
-- Recording Python, TypeScript and Rust originals, and the preview runner.
+- Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
+  runner.
 
 What hasn't, yet:
 

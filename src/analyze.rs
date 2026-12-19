@@ -76,6 +76,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
             "typescript" | "javascript" => brace_funcs(&text, &["function "], true),
             "rust" => rust_funcs(&text),
             "go" => brace_funcs(&text, &["func "], false),
+            "c" => c_funcs(&text),
             _ => {
                 other_langs.insert(lang);
                 vec![]
@@ -119,7 +120,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
         files.len()
     );
     if cands.is_empty() {
-        text.push_str("No Python, TypeScript/JavaScript, Rust or Go functions found.\n");
+        text.push_str("No Python, TypeScript/JavaScript, Rust, Go or C functions found.\n");
     } else {
         let _ = writeln!(
             text,
@@ -331,6 +332,77 @@ fn brace_funcs(text: &str, keywords: &[&str], arrows: bool) -> Vec<Func> {
     out
 }
 
+/// C function definitions: a `{` at the top level whose text before it ends with `name(...)`.
+fn c_funcs(text: &str) -> Vec<Func> {
+    let code = mask_c_like(text);
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut stmt_start = 0;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' if depth == 0 => {
+                let head = code[stmt_start..i].trim_end();
+                if head.ends_with(')') {
+                    if let Some(open) = head.rfind('(') {
+                        let name: String = head[..open]
+                            .trim_end()
+                            .chars()
+                            .rev()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect::<String>()
+                            .chars()
+                            .rev()
+                            .collect();
+                        let keyword = matches!(
+                            name.as_str(),
+                            "if" | "while" | "for" | "switch" | "return" | "sizeof"
+                        );
+                        if let (false, false, Some(close)) =
+                            (name.is_empty(), keyword, source::matching(&code, i))
+                        {
+                            out.push(Func {
+                                name,
+                                line: line_at(
+                                    text,
+                                    stmt_start
+                                        + (code[stmt_start..].len()
+                                            - code[stmt_start..].trim_start().len()),
+                                ),
+                                body: text[i..=close].to_string(),
+                                method: false,
+                            });
+                            i = close + 1;
+                            stmt_start = i;
+                            continue;
+                        }
+                    }
+                }
+                depth += 1;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    stmt_start = i + 1;
+                }
+            }
+            b';' if depth == 0 => stmt_start = i + 1,
+            b'#' if depth == 0 => {
+                // A preprocessor line ends a declaration.
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                stmt_start = i;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Masks strings ('..', "..", `..`) and comments in C-like languages, keeping byte offsets.
 fn mask_c_like(src: &str) -> String {
     let b = src.as_bytes();
@@ -494,6 +566,10 @@ fn assess(
         "os.",
         "process.",
         "File::",
+        "printf(",
+        "fopen(",
+        "puts(",
+        "scanf(",
     ]);
     if io {
         score -= 25;
@@ -501,6 +577,10 @@ fn assess(
             "does IO: start in the Rust dialect, then model the IO (see rattle/tests/programs/cat)"
                 .into(),
         );
+    }
+    if lang == "c" && has(&["malloc(", "free(", "realloc("]) {
+        score -= 15;
+        notes.push("manages memory by hand: use Vec or Box in the port".into());
     }
     let unsafe_code = lang == "rust" && has(&["unsafe", "*const ", "*mut ", "transmute"]);
     if unsafe_code {

@@ -1,6 +1,6 @@
 ---
 name: rattle-anything
-description: Port Python, TypeScript/JavaScript or Rust functions to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
+description: Port Python, TypeScript/JavaScript, Rust, Go or C functions and whole programs to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
 license: MIT OR Apache-2.0
 ---
 
@@ -57,7 +57,8 @@ NAME` to work on one, and the gate checks every unit.
 
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
 language in [languages/](languages/): [python.md](languages/python.md),
-[typescript.md](languages/typescript.md), [rust.md](languages/rust.md). They list the semantic
+[typescript.md](languages/typescript.md), [rust.md](languages/rust.md), [go.md](languages/go.md),
+[c.md](languages/c.md). They list the semantic
 traps that make recorded cases differ (integer width, floor division, bytes vs code points).
 
 `rattle-anything explain <topic>` covers `ladder`, `loop`, `wire`, `clauses`, `runners`,
@@ -106,7 +107,8 @@ The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `
 `explain`. `bridge` takes `into` to add a unit; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install --git https://github.com/spenservalerga/Rattle-Anything`, then restart the agent.
 
-Languages without a built-in harness (Go, C, Java...) can still be ported: write a small
+Languages without a built-in harness (Java, Ruby...) can still be ported: a whole program
+needs only `--program-cmd "ruby tool.rb"`, and for a function, write a small
 program that speaks the wire format (`rattle-anything explain wire`) and pass it as
 `bridge --original-cmd "./harness" --sig "fn f(x: u32) -> u32"`.
 
@@ -117,4 +119,6 @@ The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`, `Vec<T>
 `&T` of any of them, and `()`, for free functions. A `&mut` parameter is compared by its final
 value as well as the return value. Structs are read from Rust structs, Python dataclasses and
 named tuples, and TypeScript interfaces; give others with `--types "struct P { x: i32 }"`.
-Methods, generics, trait objects and IO still need a wrapper function with such a signature.
+Methods, generics, trait objects and IO still need a wrapper function with such a signature,
+or a whole-program port. C and Go originals take a narrower set (scalars, strings, slices;
+Go errors and result lists): see languages/c.md and languages/go.md.

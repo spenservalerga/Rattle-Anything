@@ -20,6 +20,8 @@ pub const TOPICS: &[(&str, &str)] = &[
     ("python", "porting Python to Rattle"),
     ("typescript", "porting TypeScript and JavaScript to Rattle"),
     ("rust", "porting Rust to Rattle"),
+    ("c", "porting C to Rattle"),
+    ("go", "porting Go to Rattle"),
 ];
 
 pub fn explain(topic: &str) -> Option<String> {
@@ -36,6 +38,8 @@ pub fn explain(topic: &str) -> Option<String> {
             include_str!("../skills/rattle-anything/languages/typescript.md").to_string()
         }
         "rust" => include_str!("../skills/rattle-anything/languages/rust.md").to_string(),
+        "c" => include_str!("../skills/rattle-anything/languages/c.md").to_string(),
+        "go" => include_str!("../skills/rattle-anything/languages/go.md").to_string(),
         _ => return None,
     })
 }

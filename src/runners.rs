@@ -105,6 +105,25 @@ pub fn original(project: &Project) -> Result<Harness> {
                 build_rust_original(&sig, &path, &dir.join(format!("original-rs-{}", sig.name)))?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
+        "c" => {
+            let bin = crate::native::build_c(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-c-{}", sig.name)),
+            )?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        "go" => {
+            let bin = crate::native::build_go(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-go-{}", sig.name)),
+            )?;
+            let bin = std::fs::canonicalize(&bin).unwrap_or(bin);
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
         other => bail!(
             "no built-in harness for {other}: give the original as a command that speaks the wire format (`--original-cmd`)"
         ),

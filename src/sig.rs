@@ -927,6 +927,8 @@ pub fn infer(lang: &str, source: &str, function: &str, extra: &[StructDecl]) -> 
         "rust" => infer_rust(source, function, &env)?,
         "python" => infer_python(source, function, &env)?,
         "typescript" | "javascript" => infer_ts(source, function, &env)?,
+        "c" => crate::native::infer_c(source, function)?,
+        "go" => crate::native::infer_go(source, function)?,
         other => {
             bail!("can't infer a signature from {other}: pass --sig \"fn {function}(..) -> ..\"")
         }

@@ -177,16 +177,16 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
             "{lang} has no Result to pass in: a Result parameter can only be recorded from a Rust original or --original-cmd"
         );
     }
-    if sig.name != a.function {
+    // Go's exported names are capitalized; the port's function is in snake case.
+    let expected = match lang.as_str() {
+        "go" => crate::native::snake_case(&a.function),
+        _ => a.function.clone(),
+    };
+    if sig.name != expected && sig.name != format!("{expected}_") {
         bail!(
-            "the signature names `{}`, but the function is `{}`",
+            "the signature names `{}`, but the port's function for `{}` is `{expected}`",
             sig.name,
             a.function
-        );
-    }
-    if a.original_cmd.is_none() && matches!(lang.as_str(), "go" | "c") {
-        bail!(
-            "{lang} has no built-in harness yet: build a small program that speaks the wire format (`rattle-anything explain wire`) and pass it as --original-cmd"
         );
     }
     Ok(Resolved {
