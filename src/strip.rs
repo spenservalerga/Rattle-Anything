@@ -1,0 +1,305 @@
+//! Preview: turn a Rattle port into plain Rust by removing what only proofs see (contracts,
+//! ghost code, `prove!`, Rattle's marks), so rustc can run it in seconds while Rattle's own
+//! build takes minutes and its toolchain hours to bootstrap.
+//!
+//! A preview says how the port behaves, and nothing about its proofs. Overflow checks are on,
+//! so an overflow that a proof would have to rule out shows up as an abort.
+
+use crate::source::{is_ident_byte, mask, matching};
+
+/// Attributes that only Rattle reads.
+const RATTLE_ATTRS: &[&str] = &[
+    "total",
+    "never_panics",
+    "unconfined",
+    "partial",
+    "targets",
+    "dialect",
+    "derive_drop",
+];
+
+pub fn strip(src: &str, rattle_syntax: bool) -> String {
+    let mut s = src.to_string();
+    s = remove_attrs(&s);
+    s = remove_drop_derives(&s);
+    if rattle_syntax {
+        s = remove_keyword_blocks(&s);
+        s = remove_model_impls(&s);
+        s = s.replace("&pin mut ", "&mut ");
+    }
+    s
+}
+
+fn remove_attrs(src: &str) -> String {
+    let code = mask(src);
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    let b = code.as_bytes();
+    while i < b.len() {
+        if b[i] == b'#' {
+            let (inner, open) = if code[i..].starts_with("#![") {
+                (true, i + 2)
+            } else if code[i..].starts_with("#[") {
+                (false, i + 1)
+            } else {
+                (false, usize::MAX)
+            };
+            if open != usize::MAX
+                && let Some(close) = matching(&code, open)
+            {
+                let body = code[open + 1..close].trim();
+                let name: String = body
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if RATTLE_ATTRS.contains(&name.as_str()) {
+                    let _ = inner;
+                    i = close + 1;
+                    // Drop the rest of the line if it is now empty.
+                    let line_rest =
+                        &code[i..code[i..].find('\n').map(|n| i + n).unwrap_or(code.len())];
+                    if line_rest.trim().is_empty()
+                        && out.trim_end_matches([' ', '\t']).ends_with('\n')
+                    {
+                        while out.ends_with(' ') || out.ends_with('\t') {
+                            out.pop();
+                        }
+                        i += line_rest.len();
+                        if i < b.len() && b[i] == b'\n' {
+                            i += 1;
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        let ch = src[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn remove_drop_derives(src: &str) -> String {
+    let code = mask(src);
+    let mut out = String::new();
+    let mut last = 0;
+    let mut from = 0;
+    while let Some(off) = code[from..].find("#[derive(") {
+        let open = from + off + "#[derive".len();
+        let Some(close) = matching(&code, open) else {
+            break;
+        };
+        let items: Vec<&str> = code[open + 1..close]
+            .split(',')
+            .map(|x| x.trim())
+            .filter(|x| !x.is_empty())
+            .collect();
+        let kept: Vec<&str> = items.iter().copied().filter(|x| *x != "Drop").collect();
+        if kept.len() != items.len() {
+            let attr_start = from + off;
+            let attr_end = matching(&code, attr_start + 1).unwrap_or(close + 1) + 1;
+            out.push_str(&src[last..attr_start]);
+            if !kept.is_empty() {
+                out.push_str(&format!("#[derive({})]", kept.join(", ")));
+            } else {
+                // Leave a blank so line numbers stay close.
+            }
+            last = attr_end;
+        }
+        from = close + 1;
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
+/// Removes contract clauses, `ghost` items and statements, and `prove!` blocks.
+fn remove_keyword_blocks(src: &str) -> String {
+    let code = mask(src);
+    let b = code.as_bytes();
+    let mut cut: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !is_ident_byte(b[i]) || (i > 0 && is_ident_byte(b[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let mut e = i;
+        while e < b.len() && is_ident_byte(b[e]) {
+            e += 1;
+        }
+        let word = &code[i..e];
+        let span = match word {
+            "requires" | "ensures" | "always" | "panics_only_if" | "total_if" => {
+                clause_span(&code, i, e)
+            }
+            "ghost" => ghost_span(&code, i, e),
+            "prove" if code[e..].starts_with('!') => macro_span(&code, i, e + 1),
+            _ => None,
+        };
+        match span {
+            Some(end) => {
+                cut.push((i, end));
+                i = end;
+            }
+            None => i = e,
+        }
+    }
+    let mut out = String::new();
+    let mut last = 0;
+    for (s, e) in cut {
+        out.push_str(&src[last..s]);
+        last = e;
+    }
+    out.push_str(&src[last..]);
+    out
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn ident_after(code: &str, i: usize) -> Option<usize> {
+    let b = code.as_bytes();
+    let mut j = i;
+    while j < b.len() && is_ident_byte(b[j]) {
+        j += 1;
+    }
+    (j > i).then_some(j)
+}
+
+/// `ensures name? { .. }`
+fn clause_span(code: &str, _start: usize, kw_end: usize) -> Option<usize> {
+    let b = code.as_bytes();
+    let mut j = skip_ws(b, kw_end);
+    if j < b.len() && b[j] != b'{' {
+        j = skip_ws(b, ident_after(code, j)?);
+    }
+    if j >= b.len() || b[j] != b'{' {
+        return None;
+    }
+    Some(matching(code, j)? + 1)
+}
+
+/// `ghost { .. };`, `ghost name: { .. },` and `ghost Name = { .. };`
+fn ghost_span(code: &str, _start: usize, kw_end: usize) -> Option<usize> {
+    let b = code.as_bytes();
+    let mut j = skip_ws(b, kw_end);
+    if j < b.len() && b[j] != b'{' {
+        j = skip_ws(b, ident_after(code, j)?);
+        if j < b.len() && (b[j] == b':' || b[j] == b'=') {
+            j = skip_ws(b, j + 1);
+        } else {
+            return None;
+        }
+    }
+    if j >= b.len() || b[j] != b'{' {
+        return None;
+    }
+    let mut end = matching(code, j)? + 1;
+    let k = skip_ws(b, end);
+    if k < b.len() && (b[k] == b';' || b[k] == b',') {
+        end = k + 1;
+    }
+    Some(end)
+}
+
+/// `prove! { .. };`
+fn macro_span(code: &str, _start: usize, after_bang: usize) -> Option<usize> {
+    let b = code.as_bytes();
+    let j = skip_ws(b, after_bang);
+    if j >= b.len() || !matches!(b[j], b'{' | b'(' | b'[') {
+        return None;
+    }
+    let mut end = matching(code, j)? + 1;
+    let k = skip_ws(b, end);
+    if k < b.len() && b[k] == b';' {
+        end = k + 1;
+    }
+    Some(end)
+}
+
+/// `impl Model for T { .. }` only gives contracts a view of `T`.
+fn remove_model_impls(src: &str) -> String {
+    let code = mask(src);
+    let mut out = String::new();
+    let mut last = 0;
+    let mut from = 0;
+    while let Some(off) = code[from..].find("impl Model for") {
+        let start = from + off;
+        let Some(open_rel) = code[start..].find('{') else {
+            break;
+        };
+        let open = start + open_rel;
+        let Some(close) = matching(&code, open) else {
+            break;
+        };
+        out.push_str(&src[last..start]);
+        last = close + 1;
+        from = close + 1;
+    }
+    out.push_str(&src[last..]);
+    out.lines()
+        .filter(|l| {
+            let t = l.trim();
+            !(t == "use std::marker::Model;" || t == "use std::marker::Unconditional;")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_a_contract() {
+        let src = r#"#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? as item_at };
+
+#[total]
+pub fn max(x: u8, y: u8) -> u8
+    requires { x < 200 }
+    ensures big { result ≡ specs.larger x y }
+{
+    let s = "ensures { }";
+    prove! { x + y < 256 };
+    if x < y { y } else { x }
+}
+
+#[derive(Drop, Debug)]
+pub struct Even {
+    n: u8,
+    ghost even: { n % 2 ≡ 0 },
+}
+
+impl Model for Even {
+    ghost Value = { ℕ };
+    ghost Even = { λ n. n };
+}
+"#;
+        let out = strip(src, true);
+        assert!(!out.contains("requires"));
+        assert!(!out.contains("ghost"));
+        assert!(!out.contains("prove!"));
+        assert!(!out.contains("#[total]"));
+        assert!(!out.contains("targets"));
+        assert!(!out.contains("Model"));
+        assert!(out.contains("\"ensures { }\""), "strings are kept: {out}");
+        assert!(out.contains("#[derive(Debug)]"));
+        assert!(out.contains("pub fn max(x: u8, y: u8) -> u8"));
+        assert!(out.contains("if x < y { y } else { x }"));
+    }
+
+    #[test]
+    fn rust_dialect_keeps_names() {
+        let src = "#![dialect(Rust)]\nfn f(ensures: u8) -> u8 { ensures }\n";
+        let out = strip(src, false);
+        assert_eq!(out.trim(), "fn f(ensures: u8) -> u8 { ensures }");
+    }
+}

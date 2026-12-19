@@ -1,0 +1,208 @@
+//! `rattle-anything mcp`: the same steps as MCP tools over stdio (JSON-RPC, one message per line).
+//!
+//! Two decisions are the user's and have no tool: locking a contract (and accepting inputs left
+//! out of the domain or axioms), and lowering a unit's level.
+
+use crate::check::{self, Report};
+use crate::project::{Level, Project};
+use crate::runners::PortRunner;
+use crate::{analyze, doctor, explain, gate, lint, mutate, scaffold};
+use anyhow::{Context, Result, anyhow};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+fn tools() -> Value {
+    let dir = json!({"type": "string", "description": "The bridged unit's folder (holds rattle-anything.json)"});
+    let runner = json!({"type": "string", "description": "auto (default), rattle, preview, or cmd:<command>"});
+    json!([
+        {"name": "analyze", "description": "Rank a repository's functions by readiness for Rattle and suggest a starting level. Reads only.",
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["path"]}},
+        {"name": "bridge", "description": "Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md.",
+         "inputSchema": {"type": "object", "properties": {
+            "original": {"type": "string", "description": "The original's source file"},
+            "function": {"type": "string"},
+            "sig": {"type": "string", "description": "Rattle signature, e.g. fn clamp(x: i64, lo: i64, hi: i64) -> i64"},
+            "level": {"type": "string", "description": "safe, panic-free, total or correct"},
+            "out": {"type": "string"},
+            "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"}},
+          "required": ["function"]}},
+        {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
+        {"name": "diff", "description": "Replay the recording against the port and list the cases that differ.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner}, "required": ["dir"]}},
+        {"name": "lint", "description": "Find Rattle traps in the port, its specs and BUILD file.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
+        {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking is the user's decision and has no tool.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
+        {"name": "mutate", "description": "Plant small bugs in the port; each must fail the recorded cases or, with proofs, the proof.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "max": {"type": "integer"}, "proofs": {"type": "boolean"}}, "required": ["dir"]}},
+        {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, and Rattle's proofs.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
+        {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "level": {"type": "string"}}, "required": ["dir", "level"]}},
+        {"name": "doctor", "description": "Check the tools this machine has for recording, previews and Rattle builds.",
+         "inputSchema": {"type": "object", "properties": {"dir": {"type": "string"}}}},
+        {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust.",
+         "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}}
+    ])
+}
+
+fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(|v| v.as_str())
+}
+
+fn n(args: &Value, key: &str) -> Option<u64> {
+    args.get(key).and_then(|v| v.as_u64())
+}
+
+fn project(args: &Value) -> Result<Project> {
+    Project::load(Path::new(s(args, "dir").context("`dir` is required")?))
+}
+
+fn runner(args: &Value, p: &Project) -> Result<PortRunner> {
+    PortRunner::parse(s(args, "runner").unwrap_or("auto"), p)
+}
+
+pub fn call(name: &str, args: &Value) -> Result<Report> {
+    match name {
+        "analyze" => analyze::analyze(
+            Path::new(s(args, "path").unwrap_or(".")),
+            n(args, "limit").unwrap_or(25) as usize,
+        ),
+        "bridge" => scaffold::bridge(scaffold::BridgeArgs {
+            original: s(args, "original").map(PathBuf::from),
+            function: s(args, "function")
+                .context("`function` is required")?
+                .to_string(),
+            lang: s(args, "lang").map(String::from),
+            sig: s(args, "sig").map(String::from),
+            level: Level::parse(s(args, "level").unwrap_or("safe"))?,
+            out: s(args, "out").map(PathBuf::from),
+            rattle_home: None,
+            original_cmd: s(args, "original_cmd")
+                .map(|c| c.split_whitespace().map(String::from).collect()),
+            cases: 200,
+            seed: 1,
+            force: false,
+        }),
+        "record" => {
+            let p = project(args)?;
+            let cases = n(args, "cases")
+                .map(|c| c as usize)
+                .unwrap_or(p.manifest.cases);
+            let seed = n(args, "seed").unwrap_or(p.manifest.seed);
+            check::record(&p, cases, seed, s(args, "inputs").map(Path::new))
+        }
+        "diff" => {
+            let p = project(args)?;
+            let r = runner(args, &p)?;
+            check::diff(&p, &r)
+        }
+        "lint" => lint::report(&project(args)?),
+        "contract" => gate::show(&project(args)?),
+        "mutate" => {
+            let p = project(args)?;
+            let r = runner(args, &p)?;
+            mutate::run(
+                &p,
+                &r,
+                n(args, "max").unwrap_or(12) as usize,
+                args.get("proofs")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+            )
+        }
+        "gate" => {
+            let p = project(args)?;
+            let r = runner(args, &p)?;
+            gate::gate(
+                &p,
+                &gate::GateArgs {
+                    runner: r,
+                    held_out: n(args, "held_out").unwrap_or(100) as usize,
+                    accept_excluded: None,
+                },
+            )
+        }
+        "raise_level" => {
+            let mut p = project(args)?;
+            let to = Level::parse(s(args, "level").context("`level` is required")?)?;
+            if to < p.manifest.level {
+                return Err(anyhow!(
+                    "lowering a unit's level is the user's decision; run `rattle-anything level` yourself"
+                ));
+            }
+            gate::set_level(&mut p, to)
+        }
+        "doctor" => Ok(doctor::doctor(s(args, "dir").map(Path::new))),
+        "explain" => {
+            let text = match s(args, "topic") {
+                Some(t) => explain::explain(t)
+                    .ok_or_else(|| anyhow!("unknown topic `{t}`\n{}", explain::index()))?,
+                None => explain::index(),
+            };
+            Ok(Report {
+                text,
+                ok: true,
+                json: Value::Null,
+            })
+        }
+        other => Err(anyhow!("unknown tool `{other}`")),
+    }
+}
+
+pub fn serve() -> Result<()> {
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                let err = json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}});
+                writeln!(stdout, "{err}")?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+        let Some(id) = msg.get("id").cloned() else {
+            continue;
+        }; // a notification
+        let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let result = match method {
+            "initialize" => Ok(json!({
+                "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "rattle-anything", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Port code to Rattle and prove it. Start with `explain` topic `loop`. A unit is done only when `gate` passes; never weaken a contract or skip proofs to get there."
+            })),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": tools()})),
+            "tools/call" => {
+                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                Ok(match call(name, &args) {
+                    Ok(r) => {
+                        json!({"content": [{"type": "text", "text": r.text}], "structuredContent": {"ok": r.ok, "result": r.json}, "isError": false})
+                    }
+                    Err(e) => {
+                        json!({"content": [{"type": "text", "text": format!("{e:#}")}], "isError": true})
+                    }
+                })
+            }
+            other => Err(json!({"code": -32601, "message": format!("unknown method {other}")})),
+        };
+        let reply = match result {
+            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
+        };
+        writeln!(stdout, "{reply}")?;
+        stdout.flush()?;
+    }
+    Ok(())
+}

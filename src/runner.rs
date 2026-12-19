@@ -1,0 +1,288 @@
+//! Runs a harness over cases. A Rattle panic kills the process, so when a harness dies the case
+//! that had no response is marked as an abort and the harness is restarted after it.
+
+use crate::sig::Signature;
+use crate::wire;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    /// Returned this value.
+    Ok(Value),
+    /// Raised an exception or returned an error.
+    Err(String),
+    /// Returned a value that doesn't fit the Rattle type.
+    Range(String),
+    /// The process died on this case: a panic, a stack overflow or a signal.
+    Abort(String),
+    /// No answer within the time limit.
+    Timeout(String),
+}
+
+impl Outcome {
+    pub fn is_failure(&self) -> bool {
+        matches!(self, Outcome::Err(_) | Outcome::Abort(_))
+    }
+
+    pub fn describe(&self, sig: &Signature) -> String {
+        match self {
+            Outcome::Ok(v) => wire::render(&sig.ret, v),
+            Outcome::Err(m) => format!("error ({m})"),
+            Outcome::Range(m) => format!("a value outside the type ({m})"),
+            Outcome::Abort(m) => format!("abort ({m})"),
+            Outcome::Timeout(m) => format!("timeout ({m})"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Harness {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    /// How long a harness may go without answering before its current case times out.
+    pub case_timeout: Duration,
+}
+
+impl Harness {
+    pub fn new(program: impl Into<String>, args: Vec<String>) -> Harness {
+        Harness {
+            program: program.into(),
+            args,
+            cwd: None,
+            case_timeout: Duration::from_secs(10),
+        }
+    }
+
+    pub fn display(&self) -> String {
+        let mut s = self.program.clone();
+        for a in &self.args {
+            s.push(' ');
+            if a.contains(' ') || a.contains('{') {
+                s.push_str(&format!("'{a}'"));
+            } else {
+                s.push_str(a);
+            }
+        }
+        s
+    }
+}
+
+pub struct Case<'a> {
+    pub id: u64,
+    pub args: &'a [Value],
+}
+
+pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, Outcome>> {
+    let mut results = HashMap::new();
+    let mut lines = Vec::with_capacity(cases.len());
+    for c in cases {
+        let mut line = c.id.to_string();
+        for (p, a) in sig.params.iter().zip(c.args) {
+            line.push('\t');
+            line.push_str(&wire::encode(&p.ty, a)?);
+        }
+        line.push('\n');
+        lines.push(line);
+    }
+    let mut next = 0;
+    let mut restarts = 0usize;
+    while next < cases.len() {
+        let batch = &cases[next..];
+        let input: String = lines[next..].concat();
+        let run = spawn_once(h, input)?;
+        if !run.ready {
+            bail!(
+                "the harness didn't start (`{}`), exit {}.\n{}",
+                h.display(),
+                run.status,
+                tail(&run.stderr, 40)
+            );
+        }
+        for line in &run.lines {
+            let mut parts = line.splitn(3, '\t');
+            let (Some(id), Some(status), payload) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let Ok(id) = id.parse::<u64>() else { continue };
+            let payload = payload.unwrap_or("");
+            let outcome = match status {
+                "ok" => match wire::decode(&sig.ret, payload) {
+                    Ok(v) => Outcome::Ok(v),
+                    Err(e) => Outcome::Range(format!("unreadable result `{payload}`: {e}")),
+                },
+                "err" => Outcome::Err(unhex_text(payload)),
+                "range" => Outcome::Range(unhex_text(payload)),
+                other => Outcome::Range(format!("unknown status `{other}`")),
+            };
+            results.insert(id, outcome);
+        }
+        match batch.iter().position(|c| !results.contains_key(&c.id)) {
+            None => break,
+            Some(pos) => {
+                let id = batch[pos].id;
+                let why = if run.timed_out {
+                    Outcome::Timeout(format!("no answer in {}s", h.case_timeout.as_secs()))
+                } else {
+                    Outcome::Abort(describe_exit(&run))
+                };
+                results.insert(id, why);
+                next += pos + 1;
+                restarts += 1;
+                if restarts > 10_000 {
+                    bail!("the harness died more than 10,000 times");
+                }
+            }
+        }
+    }
+    Ok(results)
+}
+
+struct RunOnce {
+    lines: Vec<String>,
+    stderr: String,
+    status: String,
+    signal: Option<i32>,
+    code: Option<i32>,
+    ready: bool,
+    timed_out: bool,
+}
+
+fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
+    let mut cmd = Command::new(&h.program);
+    cmd.args(&h.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("RUST_BACKTRACE", "0");
+    if let Some(cwd) = &h.cwd {
+        cmd.current_dir(cwd);
+    }
+    let mut child: Child = cmd
+        .spawn()
+        .with_context(|| format!("starting `{}`", h.display()))?;
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+    });
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let ready = Arc::new(Mutex::new(false));
+    let progress = Arc::new(Mutex::new(Instant::now()));
+    let stdout = child.stdout.take().unwrap();
+    let reader = {
+        let (lines, ready, progress) = (lines.clone(), ready.clone(), progress.clone());
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                *progress.lock().unwrap() = Instant::now();
+                if line == "ready" || line.starts_with("ready\t") {
+                    *ready.lock().unwrap() = true;
+                    continue;
+                }
+                lines.lock().unwrap().push(line);
+            }
+        })
+    };
+    let mut stderr_pipe = child.stderr.take().unwrap();
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = stderr_pipe.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            if buf.len() < 256 * 1024 {
+                buf.extend_from_slice(&chunk[..n]);
+            }
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    // Starting can take longer than a case: an interpreter loads, or a binary is first paged in.
+    let start_limit = h.case_timeout.max(Duration::from_secs(30));
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        let quiet = progress.lock().unwrap().elapsed();
+        let limit = if *ready.lock().unwrap() {
+            h.case_timeout
+        } else {
+            start_limit
+        };
+        if quiet > limit {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let _ = writer.join();
+    let _ = reader.join();
+    let stderr = err_reader.join().unwrap_or_default();
+    let lines = std::mem::take(&mut *lines.lock().unwrap());
+    let ready = *ready.lock().unwrap();
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    };
+    #[cfg(not(unix))]
+    let signal = None;
+    Ok(RunOnce {
+        lines,
+        stderr,
+        status: status.to_string(),
+        signal,
+        code: status.code(),
+        ready,
+        timed_out,
+    })
+}
+
+fn describe_exit(r: &RunOnce) -> String {
+    let what = match (r.signal, r.code) {
+        (Some(4), _) => "SIGILL, how a Rattle panic ends".to_string(),
+        (Some(5), _) => "SIGTRAP, how Rattle reports a stack overflow".to_string(),
+        (Some(6), _) => "SIGABRT".to_string(),
+        (Some(11), _) => "SIGSEGV".to_string(),
+        (Some(s), _) => format!("signal {s}"),
+        (None, Some(101)) => "a Rust panic".to_string(),
+        (None, Some(c)) => format!("exit {c}"),
+        (None, None) => r.status.clone(),
+    };
+    let last = r
+        .stderr
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty() && !l.contains("RUST_BACKTRACE"))
+        .map(|l| l.trim().chars().take(160).collect::<String>());
+    match last {
+        Some(l) => format!("{what}: {l}"),
+        None => what,
+    }
+}
+
+fn unhex_text(s: &str) -> String {
+    match wire::unhex(s) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(_) => s.to_string(),
+    }
+}
+
+pub fn tail(s: &str, n: usize) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let start = lines.len().saturating_sub(n);
+    lines[start..].join("\n")
+}

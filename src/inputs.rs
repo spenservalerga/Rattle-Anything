@@ -1,0 +1,386 @@
+//! Inputs drawn from a signature's types: edges first, then seeded random values.
+//!
+//! Recording and held-out checks use different seeds, so a port that memorized the recording
+//! still meets inputs it has never seen.
+
+use crate::sig::{IntKind, Signature, Ty};
+use crate::wire;
+use serde_json::{Number, Value};
+use std::collections::HashSet;
+
+/// SplitMix64: small, fast and reproducible across platforms.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(seed ^ 0x9e37_79b9_7f4a_7c15)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        if n == 0 { 0 } else { self.next() % n }
+    }
+
+    pub fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+
+    /// Uniform in [lo, hi].
+    pub fn range(&mut self, lo: i128, hi: i128) -> i128 {
+        let span = (hi - lo) as u128 + 1;
+        let r = ((self.next() as u128) << 64 | self.next() as u128) % span;
+        lo + r as i128
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// NaN is a valid input only in the Rust dialect. Plain Rattle's `f64` operators owe a proof
+    /// that no NaN appears, so ports at level 1 and up are not fed one.
+    pub allow_nan: bool,
+    /// The longest list or string drawn at random.
+    pub max_len: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            allow_nan: false,
+            max_len: 8,
+        }
+    }
+}
+
+fn int_value(n: i128) -> Value {
+    if n < 0 {
+        Value::Number(Number::from(n as i64))
+    } else {
+        Value::Number(Number::from(n as u64))
+    }
+}
+
+pub fn int_edges(k: IntKind) -> Vec<i128> {
+    let (lo, hi) = (k.min(), k.max());
+    let mut v = vec![0, 1, 2, 7, 10, 100, lo, lo + 1, hi, hi - 1, hi / 2];
+    if k.signed() {
+        v.extend([-1, -2, -10, -100, lo / 2]);
+    }
+    let mut seen = HashSet::new();
+    v.into_iter()
+        .filter(|n| *n >= lo && *n <= hi && seen.insert(*n))
+        .collect()
+}
+
+const STRINGS: &[&str] = &[
+    "",
+    "a",
+    "hello",
+    "a@b",
+    "@",
+    "plain",
+    "  spaced  out ",
+    "UPPER lower",
+    "tab\tand\nnewline",
+    "ÄÖü",
+    "日本語",
+    "crab 🦀",
+    "0123456789",
+    "a,b,,c",
+];
+
+const F64S: &[f64] = &[
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    -2.5,
+    std::f64::consts::PI,
+    1e-300,
+    5e-324,
+    1e300,
+    f64::MAX,
+    f64::MIN,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+];
+
+fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
+    match ty {
+        Ty::Int(k) => int_edges(*k).into_iter().map(int_value).collect(),
+        Ty::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        Ty::F64 => {
+            let mut v: Vec<Value> = F64S.iter().map(|f| wire::f64_value(*f)).collect();
+            if opts.allow_nan {
+                v.push(wire::f64_value(f64::NAN));
+            }
+            v
+        }
+        Ty::Str { .. } => STRINGS
+            .iter()
+            .map(|s| Value::String(s.to_string()))
+            .collect(),
+        Ty::List { elem, .. } => {
+            let e = edge_values(elem, opts);
+            let mut v = vec![Value::Array(vec![])];
+            for x in e.iter().take(3) {
+                v.push(Value::Array(vec![x.clone()]));
+            }
+            if e.len() >= 2 {
+                v.push(Value::Array(e.iter().take(4).cloned().collect()));
+                v.push(Value::Array(vec![e[1].clone(), e[0].clone(), e[1].clone()]));
+            }
+            v
+        }
+        Ty::Option(inner) => {
+            let mut v = vec![Value::Null];
+            v.extend(edge_values(inner, opts).into_iter().take(4));
+            v
+        }
+        Ty::Unit => vec![Value::Null],
+    }
+}
+
+pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
+    match ty {
+        Ty::Int(k) => {
+            let (lo, hi) = (k.min(), k.max());
+            let n = match rng.below(4) {
+                // Small numbers find most bugs; wide ones find overflow.
+                0 | 1 => rng.range(lo.max(-50), hi.min(50)),
+                2 => rng.range(lo.max(-100_000), hi.min(100_000)),
+                _ => rng.range(lo, hi),
+            };
+            int_value(n)
+        }
+        Ty::Bool => Value::Bool(rng.chance(50)),
+        Ty::F64 => {
+            let f = match rng.below(3) {
+                0 => F64S[rng.below(F64S.len() as u64) as usize],
+                1 => (rng.range(-1000, 1000) as f64) / 8.0,
+                _ => f64::from_bits(rng.next()),
+            };
+            let f = if f.is_nan() && !opts.allow_nan {
+                0.25
+            } else {
+                f
+            };
+            wire::f64_value(f)
+        }
+        Ty::Str { .. } => {
+            if rng.chance(30) {
+                return Value::String(
+                    STRINGS[rng.below(STRINGS.len() as u64) as usize].to_string(),
+                );
+            }
+            let len = rng.below(opts.max_len as u64 + 5) as usize;
+            let alphabet: Vec<char> = "abcxyzABC019 @-_.,é🦀".chars().collect();
+            let s: String = (0..len)
+                .map(|_| alphabet[rng.below(alphabet.len() as u64) as usize])
+                .collect();
+            Value::String(s)
+        }
+        Ty::List { elem, .. } => {
+            let len = rng.below(opts.max_len as u64 + 1) as usize;
+            Value::Array((0..len).map(|_| random_value(elem, rng, opts)).collect())
+        }
+        Ty::Option(inner) => {
+            if rng.chance(25) {
+                Value::Null
+            } else {
+                random_value(inner, rng, opts)
+            }
+        }
+        Ty::Unit => Value::Null,
+    }
+}
+
+fn key(sig: &Signature, args: &[Value]) -> String {
+    sig.params
+        .iter()
+        .zip(args)
+        .map(|(p, a)| wire::encode(&p.ty, a).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+/// `count` distinct argument lists: each parameter's edges against the others' first edge, a
+/// sample of edge combinations, then random draws.
+pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec<Vec<Value>> {
+    let mut rng = Rng::new(seed);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let edges: Vec<Vec<Value>> = sig
+        .params
+        .iter()
+        .map(|p| edge_values(&p.ty, opts))
+        .collect();
+    let mut push = |args: Vec<Value>, out: &mut Vec<Vec<Value>>| {
+        if out.len() < count && seen.insert(key(sig, &args)) {
+            out.push(args);
+        }
+    };
+    if sig.params.is_empty() {
+        push(vec![], &mut out);
+        return out;
+    }
+    // One parameter at a time across its edges.
+    for (pi, e) in edges.iter().enumerate() {
+        for v in e {
+            let args = edges
+                .iter()
+                .enumerate()
+                .map(|(i, ei)| if i == pi { v.clone() } else { ei[0].clone() })
+                .collect();
+            push(args, &mut out);
+        }
+    }
+    // Random combinations of edges.
+    for _ in 0..count {
+        let args = edges
+            .iter()
+            .map(|e| e[rng.below(e.len() as u64) as usize].clone())
+            .collect();
+        push(args, &mut out);
+        if out.len() * 2 >= count {
+            break;
+        }
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let args = sig
+            .params
+            .iter()
+            .map(|p| {
+                if rng.chance(15) {
+                    let e = edge_values(&p.ty, opts);
+                    e[rng.below(e.len() as u64) as usize].clone()
+                } else {
+                    random_value(&p.ty, &mut rng, opts)
+                }
+            })
+            .collect();
+        push(args, &mut out);
+    }
+    out
+}
+
+/// Small changes to recorded inputs: one argument nudged at a time.
+pub fn perturb(
+    sig: &Signature,
+    base: &[Vec<Value>],
+    count: usize,
+    seed: u64,
+    opts: &Options,
+) -> Vec<Vec<Value>> {
+    let mut rng = Rng::new(seed.wrapping_mul(31).wrapping_add(7));
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = base.iter().map(|a| key(sig, a)).collect();
+    if base.is_empty() || sig.params.is_empty() {
+        return out;
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let mut args = base[rng.below(base.len() as u64) as usize].clone();
+        let pi = rng.below(sig.params.len() as u64) as usize;
+        args[pi] = nudge(&sig.params[pi].ty, &args[pi], &mut rng, opts);
+        if seen.insert(key(sig, &args)) {
+            out.push(args);
+        }
+    }
+    out
+}
+
+fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
+    match (ty, v) {
+        (Ty::Int(k), Value::Number(n)) => {
+            let x = n
+                .as_i64()
+                .map(|x| x as i128)
+                .or_else(|| n.as_u64().map(|x| x as i128))
+                .unwrap_or(0);
+            let d = [1i128, -1, 2, -2, 10][rng.below(5) as usize];
+            int_value((x + d).clamp(k.min(), k.max()))
+        }
+        (Ty::Bool, Value::Bool(b)) => Value::Bool(!b),
+        (Ty::Str { .. }, Value::String(s)) => {
+            let mut chars: Vec<char> = s.chars().collect();
+            let extras = ['a', '@', ' ', 'Z', 'é', '0'];
+            if !chars.is_empty() && rng.chance(40) {
+                chars.remove(rng.below(chars.len() as u64) as usize);
+            } else {
+                let at = rng.below(chars.len() as u64 + 1) as usize;
+                chars.insert(at, extras[rng.below(extras.len() as u64) as usize]);
+            }
+            Value::String(chars.into_iter().collect())
+        }
+        (Ty::List { elem, .. }, Value::Array(items)) => {
+            let mut items = items.clone();
+            if !items.is_empty() && rng.chance(40) {
+                items.pop();
+            } else if !items.is_empty() && rng.chance(50) {
+                let i = rng.below(items.len() as u64) as usize;
+                items[i] = nudge(elem, &items[i], rng, opts);
+            } else {
+                items.push(random_value(elem, rng, opts));
+            }
+            Value::Array(items)
+        }
+        (Ty::Option(inner), Value::Null) => random_value(inner, rng, opts),
+        (Ty::Option(_), _) if rng.chance(30) => Value::Null,
+        (Ty::Option(inner), other) => nudge(inner, other, rng, opts),
+        _ => random_value(ty, rng, opts),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deterministic_and_in_range() {
+        let sig = Signature::parse("fn f(a: u8, b: &str, c: &[i16]) -> u8").unwrap();
+        let a = generate(&sig, 120, 1, &Options::default());
+        let b = generate(&sig, 120, 1, &Options::default());
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 120);
+        for args in &a {
+            let n = args[0].as_u64().unwrap();
+            assert!(n <= 255);
+            for x in args[2].as_array().unwrap() {
+                let x = x.as_i64().unwrap();
+                assert!((-32768..=32767).contains(&x));
+            }
+        }
+        let c = generate(&sig, 120, 2, &Options::default());
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn perturbations_are_new() {
+        let sig = Signature::parse("fn f(a: u32) -> u32").unwrap();
+        let base = generate(&sig, 10, 1, &Options::default());
+        let p = perturb(&sig, &base, 10, 9, &Options::default());
+        assert!(!p.is_empty());
+        for x in &p {
+            assert!(!base.contains(x));
+        }
+    }
+
+    #[test]
+    fn no_nan_unless_allowed() {
+        let sig = Signature::parse("fn f(a: f64) -> f64").unwrap();
+        for args in generate(&sig, 300, 3, &Options::default()) {
+            assert!(!wire::f64_of(&args[0]).unwrap().is_nan());
+        }
+    }
+}

@@ -1,0 +1,39 @@
+# Rust to Rattle
+
+Rattle's syntax, type system and standard library follow Rust's, so a Rust port is mostly a
+climb up the ladder, not a rewrite.
+
+## Level 0 is often free
+
+`bridge FILE FN --level safe` copies the function into `src/lib.rs`, in Rattle's Rust dialect,
+where Rattle proves it memory safe with no contracts. Overflow and bad indices panic, as in a
+debug build of Rust, and a panic aborts: there is no unwinding and no `catch_unwind`.
+
+The original is recorded by compiling it with rustc and the same harness as the port, so it
+must build alone with `std`. If it needs crates, record it through a small program that speaks
+the wire format (`--original-cmd`).
+
+## What changes from L1 up
+
+- **Arithmetic and indexing are proof goals.** `a + b` must be shown not to overflow; nothing
+  checks it at run time. Use `wrapping_add`, `checked_add` or `saturating_add` where the
+  original relies on a panic or wraps in release builds.
+- **Types are linear unless they implement `Drop`.** Write `#[derive(Drop)]` on structs and
+  enums, `T: Drop` on type parameters, `Box<dyn S + Drop>`, `impl Fn(u8) + Drop`.
+- **Iterator chains, closures that capture `&mut`, `dyn`, `Cell` and match guards** are hard to
+  prove things about. Use `for` loops, generics, `&mut` and plain match arms.
+- **Raw pointers need a proof by hand** (`rattle/docs/BY_HAND.md`). Prefer indices,
+  `split_at_mut` and the library's collections.
+- **Not in Rattle:** `static mut`, `union`, `repr(packed)`, `asm!` (Rattle has `asm fn`),
+  `core::arch`, `include_bytes!`, procedural macros, build scripts and crates.io.
+  `analyze` lists them.
+- **`str`, `[T]` and `dyn Trait` aren't types**: `&[T]` and `&str` are library structs.
+  Generic code that takes `T: ?Sized` needs rethinking.
+- **`lock()` and `join()` don't return a `Result`**, so drop their `unwrap()`.
+- **`println!` needs `#[unconfined]`**, which rules out `#[total]` and `ensures`. Keep IO at
+  the edges and put contracts on the pure functions it calls.
+
+## Climbing
+
+`rattle-anything level DIR panic-free` and rename `src/lib.rs` to `src/lib.rt`. Keep the body,
+add `#![targets("x86_64-linux")]` and `#[never_panics]`, and see which goals the build leaves.

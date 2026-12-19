@@ -1,0 +1,452 @@
+//! `record`, `diff` and held-out checks: ground truth from the original, compared with the port.
+
+use crate::inputs::{self, Options};
+use crate::project::{Level, Project};
+use crate::runner::{self, Case, Harness, Outcome};
+use crate::runners::{self, PortRunner};
+use crate::sig::Signature;
+use crate::wire;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::io::BufRead;
+use std::path::Path;
+
+/// What a command produced: text for a person, JSON for tools, and whether it passed.
+pub struct Report {
+    pub text: String,
+    pub ok: bool,
+    pub json: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CaseRec {
+    pub id: u64,
+    pub args: Vec<Value>,
+    pub expect: Outcome,
+    /// edge, random, given or perturbed
+    pub source: String,
+}
+
+pub fn gen_options(level: Level) -> Options {
+    Options {
+        allow_nan: level == Level::Safe,
+        ..Options::default()
+    }
+}
+
+pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
+    let sig = project.sig()?;
+    let opts = gen_options(project.manifest.level);
+    let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
+    if let Some(file) = inputs {
+        for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
+            .lines()
+            .enumerate()
+        {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(&line)
+                .with_context(|| format!("{}:{}: not JSON", file.display(), n + 1))?;
+            let args = v
+                .as_array()
+                .with_context(|| {
+                    format!(
+                        "{}:{}: each line is a JSON array of arguments",
+                        file.display(),
+                        n + 1
+                    )
+                })?
+                .clone();
+            if args.len() != sig.params.len() {
+                bail!(
+                    "{}:{}: {} arguments, but {} takes {}",
+                    file.display(),
+                    n + 1,
+                    args.len(),
+                    sig.name,
+                    sig.params.len()
+                );
+            }
+            for (p, a) in sig.params.iter().zip(&args) {
+                wire::encode(&p.ty, a).with_context(|| {
+                    format!("{}:{}: argument `{}`", file.display(), n + 1, p.name)
+                })?;
+            }
+            all.push((args, "given"));
+        }
+    }
+    for args in inputs::generate(&sig, count, seed, &opts) {
+        all.push((args, "generated"));
+    }
+    let harness = runners::original(project)?;
+    let cases: Vec<Case> = all
+        .iter()
+        .enumerate()
+        .map(|(i, (a, _))| Case {
+            id: i as u64 + 1,
+            args: a,
+        })
+        .collect();
+    let results = runner::run(&harness, &sig, &cases)?;
+    let mut recs = Vec::new();
+    for (i, (args, src)) in all.iter().enumerate() {
+        let id = i as u64 + 1;
+        recs.push(CaseRec {
+            id,
+            args: args.clone(),
+            expect: results
+                .get(&id)
+                .cloned()
+                .unwrap_or(Outcome::Timeout("no answer".into())),
+            source: src.to_string(),
+        });
+    }
+    std::fs::create_dir_all(project.state())?;
+    save_cases(&project.cases_path(), &recs)?;
+
+    let tally = tally(&recs);
+    let mut text = String::new();
+    let from = project
+        .manifest
+        .original
+        .path
+        .clone()
+        .or_else(|| project.manifest.original.cmd.as_ref().map(|c| c.join(" ")))
+        .unwrap_or_default();
+    let _ = writeln!(
+        text,
+        "Recorded {} cases of `{}` from the original ({}, {from}).",
+        recs.len(),
+        sig.name,
+        project.manifest.original.lang
+    );
+    let _ = writeln!(text, "{}", tally.line());
+    let _ = writeln!(text, "Saved to {}", project.cases_path().display());
+    if tally.ok == 0 {
+        let _ = writeln!(
+            text,
+            "\nNo case returned a value. Check the signature (`{sig}`): a wrong type makes every call fail. A first failure: {}",
+            recs.first()
+                .map(|r| r.expect.describe(&sig))
+                .unwrap_or_default()
+        );
+    }
+    if tally.range > 0 {
+        let _ = writeln!(
+            text,
+            "\n{} results don't fit their Rattle type, such as a Python int past i64. A total port can't return them: give it a `requires` that leaves those inputs out, or widen the type with --sig.",
+            tally.range
+        );
+    }
+    if tally.failed > 0 && project.manifest.level >= Level::PanicFree {
+        let _ = writeln!(
+            text,
+            "\nThe original fails on {} inputs. A port at {} can't panic, so it needs a `requires` that leaves them out, or an Option/Result return type that reports them.",
+            tally.failed, project.manifest.level
+        );
+    }
+    Ok(Report {
+        ok: tally.ok > 0,
+        json: json!({"cases": recs.len(), "tally": tally.json(), "path": project.cases_path()}),
+        text,
+    })
+}
+
+pub fn save_cases(path: &Path, recs: &[CaseRec]) -> Result<()> {
+    let mut s = String::new();
+    for r in recs {
+        s.push_str(&serde_json::to_string(r)?);
+        s.push('\n');
+    }
+    std::fs::write(path, s)?;
+    Ok(())
+}
+
+pub fn load_cases(project: &Project) -> Result<Vec<CaseRec>> {
+    let path = project.cases_path();
+    let text = std::fs::read_to_string(&path).with_context(|| {
+        format!(
+            "no recording at {}: run `rattle-anything record` first",
+            path.display()
+        )
+    })?;
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).context("a corrupt line in cases.jsonl"))
+        .collect()
+}
+
+#[derive(Default)]
+pub struct Tally {
+    pub ok: usize,
+    pub failed: usize,
+    pub range: usize,
+    pub timeout: usize,
+}
+
+impl Tally {
+    fn line(&self) -> String {
+        format!(
+            "{} returned a value, {} failed (error or abort), {} returned a value outside the type, {} timed out",
+            self.ok, self.failed, self.range, self.timeout
+        )
+    }
+
+    fn json(&self) -> Value {
+        json!({"ok": self.ok, "failed": self.failed, "range": self.range, "timeout": self.timeout})
+    }
+}
+
+pub fn tally(recs: &[CaseRec]) -> Tally {
+    let mut t = Tally::default();
+    for r in recs {
+        match r.expect {
+            Outcome::Ok(_) => t.ok += 1,
+            Outcome::Err(_) | Outcome::Abort(_) => t.failed += 1,
+            Outcome::Range(_) => t.range += 1,
+            Outcome::Timeout(_) => t.timeout += 1,
+        }
+    }
+    t
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict {
+    Match,
+    Mismatch,
+    /// The original fails or overflows here, so a port that can't panic leaves the input out of
+    /// its domain. The user accepts these, by count, in the contract lock.
+    Excluded,
+    /// The original timed out: nothing to compare.
+    Skipped,
+}
+
+pub fn compare(sig: &Signature, level: Level, expected: &Outcome, got: &Outcome) -> Verdict {
+    match (expected, got) {
+        (Outcome::Timeout(_), _) => Verdict::Skipped,
+        (Outcome::Ok(a), Outcome::Ok(b)) => {
+            if wire::same(&sig.ret, a, b) {
+                Verdict::Match
+            } else {
+                Verdict::Mismatch
+            }
+        }
+        (Outcome::Ok(_), _) => Verdict::Mismatch,
+        // A panic-free port that panics can't prove, wherever the original stood.
+        (_, Outcome::Abort(_)) if level >= Level::PanicFree => Verdict::Mismatch,
+        (Outcome::Err(_) | Outcome::Abort(_), _) if level >= Level::PanicFree => Verdict::Excluded,
+        (Outcome::Err(_) | Outcome::Abort(_), g) if g.is_failure() => Verdict::Match,
+        (Outcome::Err(_) | Outcome::Abort(_), _) => Verdict::Mismatch,
+        (Outcome::Range(_), _) => Verdict::Excluded,
+    }
+}
+
+pub struct Comparison {
+    pub matched: usize,
+    pub mismatched: usize,
+    pub excluded: usize,
+    pub skipped: usize,
+    pub details: Vec<String>,
+}
+
+impl Comparison {
+    pub fn passed(&self) -> bool {
+        self.mismatched == 0 && self.matched > 0
+    }
+}
+
+pub fn compare_all(
+    sig: &Signature,
+    level: Level,
+    recs: &[CaseRec],
+    got: &HashMap<u64, Outcome>,
+    label: &str,
+) -> Comparison {
+    let mut c = Comparison {
+        matched: 0,
+        mismatched: 0,
+        excluded: 0,
+        skipped: 0,
+        details: vec![],
+    };
+    for r in recs {
+        let g = got
+            .get(&r.id)
+            .cloned()
+            .unwrap_or(Outcome::Timeout("no answer".into()));
+        match compare(sig, level, &r.expect, &g) {
+            Verdict::Match => c.matched += 1,
+            Verdict::Excluded => c.excluded += 1,
+            Verdict::Skipped => c.skipped += 1,
+            Verdict::Mismatch => {
+                c.mismatched += 1;
+                if c.details.len() < 10 {
+                    c.details.push(format!(
+                        "- {}({}): expected {}, got {}\n  from {label} case {} ({})",
+                        sig.name,
+                        render_args(sig, &r.args),
+                        r.expect.describe(sig),
+                        g.describe(sig),
+                        r.id,
+                        r.source
+                    ));
+                }
+            }
+        }
+    }
+    c
+}
+
+pub fn render_args(sig: &Signature, args: &[Value]) -> String {
+    sig.params
+        .iter()
+        .zip(args)
+        .map(|(p, a)| wire::render(&p.ty, a))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
+    recs.iter()
+        .map(|r| Case {
+            id: r.id,
+            args: &r.args,
+        })
+        .collect()
+}
+
+pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
+    let sig = project.sig()?;
+    let recs = load_cases(project)?;
+    let harness = runners::port(project, runner)?;
+    let got = runner::run(&harness, &sig, &as_cases(&recs))?;
+    let c = compare_all(&sig, project.manifest.level, &recs, &got, "recorded");
+    let mut text = String::new();
+    let _ = writeln!(text, "runner: {}", runner.label());
+    let _ = writeln!(
+        text,
+        "{}/{} recorded cases match{}",
+        c.matched,
+        c.matched + c.mismatched,
+        if c.excluded > 0 {
+            format!(
+                ", {} left out of the port's domain (the original fails there)",
+                c.excluded
+            )
+        } else {
+            String::new()
+        }
+    );
+    for d in &c.details {
+        let _ = writeln!(text, "{d}");
+    }
+    if c.mismatched > 10 {
+        let _ = writeln!(text, "... and {} more", c.mismatched - 10);
+    }
+    if *runner == PortRunner::Preview {
+        let _ = writeln!(
+            text,
+            "\nThis is a preview: rustc ran the port with its contracts stripped, so it says nothing about proofs."
+        );
+    }
+    let ok = c.passed();
+    std::fs::write(
+        project.state().join("last-diff.json"),
+        serde_json::to_string_pretty(&json!({
+            "runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched,
+            "excluded": c.excluded, "skipped": c.skipped, "details": c.details,
+        }))?,
+    )?;
+    Ok(Report {
+        json: json!({"runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched, "excluded": c.excluded, "details": c.details}),
+        ok,
+        text,
+    })
+}
+
+/// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
+pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
+    let sig = project.sig()?;
+    let opts = gen_options(project.manifest.level);
+    let recs = load_cases(project)?;
+    let seed = project.manifest.seed.wrapping_add(0x5eed_0000_0000);
+    let recorded: std::collections::HashSet<String> = recs
+        .iter()
+        .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
+        .collect();
+    let mut inputs: Vec<(Vec<Value>, &str)> = inputs::generate(&sig, count * 2, seed, &opts)
+        .into_iter()
+        .filter(|a| !recorded.contains(&serde_json::to_string(a).unwrap_or_default()))
+        .take(count / 2)
+        .map(|a| (a, "fresh"))
+        .collect();
+    let base: Vec<Vec<Value>> = recs.iter().map(|r| r.args.clone()).collect();
+    for a in inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts) {
+        inputs.push((a, "perturbed"));
+    }
+    let cases: Vec<Case> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, (a, _))| Case {
+            id: i as u64 + 1,
+            args: a,
+        })
+        .collect();
+    let original = runners::original(project)?;
+    let expected = runner::run(&original, &sig, &cases)?;
+    let got = runner::run(port, &sig, &cases)?;
+    let held: Vec<CaseRec> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, (a, src))| CaseRec {
+            id: i as u64 + 1,
+            args: a.clone(),
+            expect: expected
+                .get(&(i as u64 + 1))
+                .cloned()
+                .unwrap_or(Outcome::Timeout("no answer".into())),
+            source: src.to_string(),
+        })
+        .collect();
+    let n = held.len();
+    Ok((
+        compare_all(&sig, project.manifest.level, &held, &got, "held-out"),
+        n,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sig::Signature;
+
+    #[test]
+    fn verdicts_by_level() {
+        let sig = Signature::parse("fn f(a: u8) -> u8").unwrap();
+        let ok = |n: u64| Outcome::Ok(json!(n));
+        let err = Outcome::Err("ValueError".into());
+        let abort = Outcome::Abort("SIGILL".into());
+        assert_eq!(compare(&sig, Level::Safe, &ok(1), &ok(1)), Verdict::Match);
+        assert_eq!(
+            compare(&sig, Level::Safe, &ok(1), &ok(2)),
+            Verdict::Mismatch
+        );
+        assert_eq!(compare(&sig, Level::Safe, &err, &abort), Verdict::Match);
+        assert_eq!(compare(&sig, Level::Safe, &err, &ok(0)), Verdict::Mismatch);
+        assert_eq!(compare(&sig, Level::Total, &err, &ok(0)), Verdict::Excluded);
+        assert_eq!(compare(&sig, Level::Total, &err, &abort), Verdict::Mismatch);
+        assert_eq!(
+            compare(&sig, Level::Correct, &ok(3), &abort),
+            Verdict::Mismatch
+        );
+        assert_eq!(
+            compare(&sig, Level::Correct, &Outcome::Range("big".into()), &ok(0)),
+            Verdict::Excluded
+        );
+    }
+}

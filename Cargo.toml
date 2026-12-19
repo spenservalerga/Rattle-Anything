@@ -1,0 +1,29 @@
+[package]
+name = "rattle-anything"
+version = "0.1.0"
+edition = "2024"
+description = "Port code to Rattle and prove it: record the original, replay it against the Rattle port, and gate on matching behavior, checked proofs and a locked contract."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/spenservalerga/Rattle-Anything"
+keywords = ["rattle", "verification", "migration", "formal-methods", "porting"]
+categories = ["command-line-utilities", "development-tools"]
+rust-version = "1.85"
+
+[[bin]]
+name = "rattle-anything"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
