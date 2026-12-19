@@ -108,6 +108,10 @@ enum Cmd {
         /// Repeat for several (default: no arguments).
         #[arg(long = "args", value_name = "ARGS", allow_hyphen_values = true)]
         program_args: Vec<String>,
+        /// Port every top-level function in FILE whose signature can be inferred, as units of
+        /// one project (default folder: rattle/<file stem>-rt; with --into, that project).
+        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "sig", "original_cmd"])]
+        all: bool,
     },
     /// Internal: run a program once for each case on stdin (wire format), for program units.
     #[command(hide = true)]
@@ -272,7 +276,28 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             program,
             program_cmd,
             program_args,
+            all,
         } => {
+            if all {
+                let args = scaffold::BridgeArgs {
+                    original,
+                    function: String::new(),
+                    lang,
+                    sig: None,
+                    level: Level::parse(&level)?,
+                    out,
+                    rattle_home,
+                    original_cmd: None,
+                    types,
+                    cases,
+                    seed,
+                    force,
+                    program: false,
+                    program_cmd: None,
+                    program_args: vec![],
+                };
+                return Ok(Some(scaffold::bridge_all(args, into)?));
+            }
             if let Some(dir) = refresh {
                 let mut p = Project::load(&dir)?;
                 if let Some(h) = rattle_home {

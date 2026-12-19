@@ -52,7 +52,8 @@ generated `shell/` binary does the reading and printing, and `diff` and the gate
 
 To port several functions into one crate (they share structs or call each other), bridge the
 first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is
-a unit with its own `pub fn`, recording and spec; `record`, `diff` and `mutate` take `--unit
+a unit with its own `pub fn`, recording and spec (`bridge FILE --all` bridges every function of
+a file that has an inferable signature at once, and lists the rest); `record`, `diff` and `mutate` take `--unit
 NAME` to work on one, and the gate checks every unit.
 
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
@@ -104,7 +105,7 @@ a preview result as verified.
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
 `record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
-`explain`. `bridge` takes `into` to add a unit; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
+`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install --git https://github.com/spenservalerga/Rattle-Anything`, then restart the agent.
 
 Languages without a built-in harness (Java, Ruby...) can still be ported: a whole program

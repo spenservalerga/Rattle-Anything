@@ -16,8 +16,13 @@
   is a function, and a generated shell does the reading and printing; the gate also replays
   the recording through the built program.
 - **C and Go originals** with built-in harnesses (`explain c`, `explain go`).
+- **A whole file at once:** `bridge FILE --all` bridges every top-level function whose
+  signature can be inferred, as units of one crate, and lists the others with the reason.
+- Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
+  `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
+  call is recorded and compared.
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
-- The MCP `bridge` tool takes `types`, `into`, `program`, `program_cmd` and `args`;
+- The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.
 - `doctor` checks for `cc` and `go`; `analyze` ranks C functions.
 - A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed.

@@ -11,7 +11,9 @@ later, which strips the types.
 `T | null` and optional parameters → `Option<T>`, `[A, B]` → `(A, B)`, an `interface` or
 object `type` → a struct (its `number` fields are `i32`). Plain JavaScript needs `--sig`, which
 can also name `char` (a one-character string), `[T; N]`, `Result<T, E>` (a throw is `Err(_)`)
-and `&mut` parameters (an array mutated in place).
+and `&mut` parameters. An array or object parameter that the body changes (`xs.push(..)`,
+`xs.sort()`, `xs[i] = ..`, `p.x = ..`) is inferred `&mut` (`&mut Vec<T>` if it can grow or
+shrink, else `&mut [T]`), and its value after the call is compared too.
 
 - **A JS `number` is a double.** It is exact for integers up to 2^53, so parameters default to
   `i32`, where every value is exact and `|`, `&`, `>>` behave as in JS. If the original works

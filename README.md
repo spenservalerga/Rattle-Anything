@@ -202,6 +202,15 @@ rattle-anything bridge inventory.rs rotate --into rattle/inventory-rt
 rattle-anything bridge geometry.py midpoint --into rattle/inventory-rt   # originals may mix languages
 ```
 
+Or port every function of a file at once. Those whose signature can't be inferred (a Python
+function without type hints, a method) are listed with the reason, to add later with `--sig`
+and `--into`:
+
+```sh
+rattle-anything bridge geometry.py --all            # rattle/geometry-rt, one unit per function
+rattle-anything bridge more.py --all --into rattle/geometry-rt
+```
+
 Each function is a *unit*: its own `pub fn` in the one port file, its own recording
 (`.rattle-anything/cases-NAME.jsonl`) and its own spec. Structs that units share are declared
 once. `record`, `diff` and `mutate` work on every unit, or on one with `--unit NAME`; the gate
@@ -238,7 +247,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (54), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (57), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

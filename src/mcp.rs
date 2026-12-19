@@ -7,7 +7,7 @@ use crate::check::{self, Report};
 use crate::project::{Level, Project};
 use crate::runners::PortRunner;
 use crate::{analyze, doctor, explain, gate, lint, mutate, scaffold};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ fn tools() -> Value {
     json!([
         {"name": "analyze", "description": "Rank a repository's functions by readiness for Rattle and suggest a starting level. Reads only.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["path"]}},
-        {"name": "bridge", "description": "Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md. With `into`, add the function to an existing crate as another unit.",
+        {"name": "bridge", "description": "Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md. With `into`, add the function to an existing crate as another unit. With `all`, port every top-level function of `original` whose signature can be inferred.",
          "inputSchema": {"type": "object", "properties": {
             "original": {"type": "string", "description": "The original's source file"},
             "function": {"type": "string"},
@@ -31,8 +31,9 @@ fn tools() -> Value {
             "program_cmd": {"type": "string", "description": "The command that runs the original program, when its extension doesn't say"},
             "args": {"type": "array", "items": {"type": "string"}, "description": "For a program: argument lists to try each generated input with, each as one string, e.g. \"-l -w\""},
             "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
-            "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"}},
-          "required": ["function"]}},
+            "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"},
+            "all": {"type": "boolean", "description": "Port every top-level function in `original` as units of one project; `function` is then left out"}},
+          "required": []}},
         {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
         {"name": "diff", "description": "Replay the recording against the port and list the cases that differ.",
@@ -77,11 +78,14 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             n(args, "limit").unwrap_or(25) as usize,
         ),
         "bridge" => {
+            let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
             let a = scaffold::BridgeArgs {
                 original: s(args, "original").map(PathBuf::from),
-                function: s(args, "function")
-                    .context("`function` is required")?
-                    .to_string(),
+                function: match s(args, "function") {
+                    Some(f) => f.to_string(),
+                    None if all => String::new(),
+                    None => bail!("`function` is required, unless `all` is set"),
+                },
                 lang: s(args, "lang").map(String::from),
                 sig: s(args, "sig").map(String::from),
                 level: Level::parse(s(args, "level").unwrap_or("safe"))?,
@@ -119,6 +123,12 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                     })
                     .unwrap_or_default(),
             };
+            if all {
+                if s(args, "function").is_some() {
+                    bail!("`all` ports every function: leave `function` out");
+                }
+                return scaffold::bridge_all(a, s(args, "into").map(PathBuf::from));
+            }
             match s(args, "into") {
                 Some(dir) => scaffold::add_unit(Path::new(dir), a),
                 None => scaffold::bridge(a),

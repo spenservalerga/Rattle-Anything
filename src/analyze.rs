@@ -180,6 +180,40 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     })
 }
 
+/// The functions in one file that `bridge --all` tries, in source order: top-level, not methods,
+/// tests or `main`. Whether each can be ported is for its signature to say.
+pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
+    let found = match lang {
+        "python" => python_funcs(text),
+        "typescript" | "javascript" => brace_funcs(text, &["function "], true),
+        "rust" => rust_funcs(text),
+        "go" => brace_funcs(text, &["func "], false),
+        "c" => c_funcs(text),
+        _ => vec![],
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found: Vec<Func> = found
+        .into_iter()
+        .filter(|f| {
+            let line = lines.get(f.line - 1).copied().unwrap_or("");
+            !f.method
+                && f.name != "main"
+                && !f.name.starts_with("test")
+                && !(f.name.starts_with("__") && f.name.ends_with("__"))
+                && (lang != "python" || line.starts_with("def "))
+                && (lang != "rust" || !line.starts_with(char::is_whitespace))
+        })
+        .collect();
+    found.sort_by_key(|f| f.line);
+    let mut names: Vec<String> = Vec::new();
+    for f in found {
+        if !names.contains(&f.name) {
+            names.push(f.name);
+        }
+    }
+    names
+}
+
 fn rel(p: &Path, root: &Path) -> String {
     p.strip_prefix(root).unwrap_or(p).display().to_string()
 }
@@ -684,6 +718,14 @@ fn assess(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn functions_for_bridge_all() {
+        let py = "def a(x: int) -> int:\n    def inner(y):\n        return y\n    return x\n\nclass C:\n    def m(self): pass\n\ndef test_a(): pass\ndef __dunder__(): pass\ndef b() -> None: pass\n";
+        assert_eq!(functions_in("python", py), vec!["a", "b"]);
+        let rs = "fn one() {}\nimpl S { fn m(&self) {} }\nfn main() {}\nmod tests {\n    fn helper() {}\n}\n";
+        assert_eq!(functions_in("rust", rs), vec!["one"]);
+    }
 
     #[test]
     fn python_functions_and_methods() {

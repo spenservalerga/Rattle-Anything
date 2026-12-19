@@ -10,6 +10,7 @@ use serde_json::json;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct BridgeArgs {
     pub original: Option<PathBuf>,
     pub function: String,
@@ -304,6 +305,130 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
         ok: true,
         json: json!({"dir": dir, "unit": sig.name, "signature": sig.to_string(), "units": project.all_units().len()}),
     })
+}
+
+/// Ports every top-level function of one file whose signature can be inferred: the first makes
+/// the project (or they all join the one in `into`), and each is a unit of the same port. The
+/// others are listed with the reason, to bridge one at a time with `--sig`.
+pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
+    let Some(path) = a.original.clone() else {
+        bail!("--all needs the original's file: rattle-anything bridge FILE --all");
+    };
+    if a.program || a.sig.is_some() || a.original_cmd.is_some() {
+        bail!(
+            "--all ports each function by the signature its source gives: it takes no --sig, --original-cmd or --program"
+        );
+    }
+    let lang = match &a.lang {
+        Some(l) => l.clone(),
+        None => detect_lang(&path)
+            .with_context(|| format!("can't tell the language of {}: pass --lang", path.display()))?
+            .to_string(),
+    };
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let names = crate::analyze::functions_in(&lang, &text);
+    if names.is_empty() {
+        if text.contains("def main(") || text.contains("fn main(") || text.contains("func main(") {
+            bail!(
+                "found no top-level functions in {} besides `main`: to port the whole program, bridge it with --program",
+                path.display()
+            );
+        }
+        bail!("found no top-level functions in {}", path.display());
+    }
+    let out = a
+        .out
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("rattle").join(format!("{}-rt", program_name(&path))));
+    let mut dir = into;
+    let mut ported: Vec<String> = Vec::new();
+    let mut skipped: Vec<(String, String)> = Vec::new();
+    for name in names {
+        let mut one = a.clone();
+        one.function = name.clone();
+        one.out = Some(out.clone());
+        one.lang = Some(lang.clone());
+        // Resolve first, so that a function that can't be ported leaves nothing behind.
+        let sig = match resolve(&one) {
+            Ok(r) => r.sig,
+            Err(e) => {
+                skipped.push((name, first_line(&format!("{e:#}"))));
+                continue;
+            }
+        };
+        let made = match &dir {
+            Some(d) => add_unit(d, one),
+            None => bridge(one),
+        };
+        match made {
+            Ok(_) => {
+                dir.get_or_insert_with(|| out.clone());
+                ported.push(sig.to_string());
+            }
+            Err(e) => skipped.push((name, first_line(&format!("{e:#}")))),
+        }
+    }
+    let mut report = String::new();
+    let Some(dir) = dir else {
+        let _ = writeln!(
+            report,
+            "Ported none of the {} functions in {}:",
+            skipped.len(),
+            path.display()
+        );
+        for (name, why) in &skipped {
+            let _ = writeln!(report, "  skipped  {name}: {why}");
+        }
+        return Ok(Report {
+            text: report,
+            ok: false,
+            json: json!({"ported": ported, "skipped": skipped_json(&skipped)}),
+        });
+    };
+    let _ = writeln!(
+        report,
+        "Bridged {} of {} functions from {} into {}.",
+        ported.len(),
+        ported.len() + skipped.len(),
+        path.display(),
+        dir.display()
+    );
+    for sig in &ported {
+        let _ = writeln!(report, "  ported   {sig}");
+    }
+    for (name, why) in &skipped {
+        let _ = writeln!(report, "  skipped  {name}: {why}");
+    }
+    if !skipped.is_empty() {
+        let _ = writeln!(
+            report,
+            "\nA skipped function can join later with its signature: rattle-anything bridge {} NAME --sig \"fn ...\" --into {}",
+            path.display(),
+            dir.display()
+        );
+    }
+    let _ = writeln!(
+        report,
+        "\nNext: rattle-anything record {} (every unit)",
+        dir.display()
+    );
+    Ok(Report {
+        text: report,
+        ok: true,
+        json: json!({"dir": dir, "ported": ported, "skipped": skipped_json(&skipped)}),
+    })
+}
+
+fn first_line(s: &str) -> String {
+    s.lines().next().unwrap_or("").to_string()
+}
+
+fn skipped_json(skipped: &[(String, String)]) -> serde_json::Value {
+    skipped
+        .iter()
+        .map(|(name, why)| json!({"function": name, "reason": why}))
+        .collect()
 }
 
 fn original_label(project: &Project, index: usize) -> String {

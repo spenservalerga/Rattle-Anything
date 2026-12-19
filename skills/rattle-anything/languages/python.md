@@ -32,9 +32,12 @@ parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`
   from zero.
 - **Exceptions become failures.** At L0, a Python exception matches a Rattle panic. From L1
   up the port can't panic: return `Option`/`Result`, or exclude those inputs with a `requires`.
-- **Mutation of arguments** is recorded for `&mut` parameters: with
-  `--sig "fn push_sorted(xs: &mut Vec<i64>, x: i64)"`, the list's value after the call is
-  compared as well as the return value.
+- **Mutation of arguments** is recorded for `&mut` parameters: the list's value after the
+  call is compared as well as the return value. A list or dataclass parameter that the body
+  changes (`xs.append(..)`, `xs.sort()`, `xs[i] = ..`, `del xs[i]`, `p.x = ..`) is inferred
+  `&mut`: `&mut Vec<i64>` if it can grow or shrink, else `&mut [i64]`. If the change happens
+  out of sight (in a helper the list is passed to), give it:
+  `--sig "fn push_sorted(xs: &mut Vec<i64>, x: i64)"`.
 
 ## Constructs
 

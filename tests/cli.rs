@@ -678,3 +678,37 @@ fn c_and_go_originals_round_trip() {
         eprintln!("skipped the Go half: needs go and rustc");
     }
 }
+
+#[test]
+fn bridge_all_ports_every_function_it_can() {
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/geometry.py");
+    let o = run(
+        &["bridge", orig.to_str().unwrap(), "--all", "--out", "g"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("Bridged 3 of 4 functions"), "{t}");
+    // The list it appends to is inferred `&mut`, so its final value is compared.
+    assert!(
+        t.contains("fn push_sorted(xs: &mut Vec<i64>, x: i64)"),
+        "{t}"
+    );
+    assert!(t.contains("skipped  first_upper"), "{t}");
+    let port = std::fs::read_to_string(tmp.path().join("g/src/lib.rs")).unwrap();
+    for name in ["fn midpoint", "fn parse_pair", "fn push_sorted"] {
+        assert!(port.contains(name), "{port}");
+    }
+    // Joining the same project again adds nothing new.
+    let o = run(
+        &["bridge", orig.to_str().unwrap(), "--all", "--into", "g"],
+        tmp.path(),
+    );
+    assert!(text(&o).contains("already a unit"), "{}", text(&o));
+    if has("python3") {
+        let o = run(&["record", "g", "--cases", "20"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(text(&o).contains("== push_sorted"), "{}", text(&o));
+    }
+}

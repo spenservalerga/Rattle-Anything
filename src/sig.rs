@@ -983,11 +983,150 @@ fn infer_python(source: &str, function: &str, env: &[StructDecl]) -> Result<Sign
         Some(r) => py_ty(r.trim(), false, env)?,
         None => bail!("`{function}` has no return annotation: add one, or pass --sig"),
     };
+    mark_changed(&mut params, python_body(source, start));
     Ok(Signature {
         name: function.to_string(),
         params,
         ret,
     })
+}
+
+/// How a function's body changes a parameter, as far as its text shows.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Change {
+    None,
+    /// Elements or fields are assigned, or the list is sorted or reversed in place.
+    InPlace,
+    /// The list grows or shrinks: it needs a `Vec`.
+    Resizes,
+}
+
+const RESIZING: &[&str] = &[
+    "append", "extend", "insert", "pop", "remove", "clear", "push", "shift", "unshift", "splice",
+];
+const IN_PLACE: &[&str] = &["sort", "reverse", "fill", "copyWithin"];
+
+/// How `body` changes `name`: a method that mutates, an assignment to an element, a slice or a
+/// field, `del name[..]` or `name +=`.
+fn change_of(body: &str, name: &str) -> Change {
+    let b = body.as_bytes();
+    let mut most = Change::None;
+    let mut from = 0;
+    while let Some(off) = body[from..].find(name) {
+        let at = from + off;
+        from = at + name.len();
+        if at > 0 && (crate::source::is_ident_byte(b[at - 1]) || b[at - 1] == b'.') {
+            continue;
+        }
+        if b.get(from)
+            .is_some_and(|c| crate::source::is_ident_byte(*c))
+        {
+            continue;
+        }
+        if body[..at].trim_end().ends_with("del") {
+            most = most.max(Change::Resizes);
+            continue;
+        }
+        let rest = body[from..].trim_start();
+        if let Some(r) = rest.strip_prefix('.') {
+            let word: String = r
+                .chars()
+                .take_while(|c| *c == '_' || c.is_alphanumeric())
+                .collect();
+            let after = r[word.len()..].trim_start();
+            if after.starts_with('(') {
+                if RESIZING.contains(&word.as_str()) {
+                    most = most.max(Change::Resizes);
+                } else if IN_PLACE.contains(&word.as_str()) {
+                    most = most.max(Change::InPlace);
+                }
+            } else if word == "length" && assigns(after) {
+                most = most.max(Change::Resizes);
+            } else if !word.is_empty() && assigns(after) {
+                most = most.max(Change::InPlace);
+            }
+        } else if rest.starts_with('[') {
+            let open = body.len() - rest.len();
+            if let Some(close) = matching(body, open) {
+                let index = &body[open + 1..close];
+                if assigns(body[close + 1..].trim_start()) {
+                    // A slice assignment can change the length.
+                    let slice = index.contains(':');
+                    most = most.max(if slice {
+                        Change::Resizes
+                    } else {
+                        Change::InPlace
+                    });
+                }
+            }
+        } else if rest.starts_with("+=") || rest.starts_with("*=") {
+            most = most.max(Change::Resizes);
+        }
+    }
+    most
+}
+
+/// Whether text that follows a place starts an assignment to it (`=`, `+=`, ..., not `==`).
+fn assigns(after: &str) -> bool {
+    let b = after.as_bytes();
+    match b.first() {
+        Some(b'=') => b.get(1) != Some(&b'=') && b.get(1) != Some(&b'>'),
+        Some(b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^') => {
+            b.get(1) == Some(&b'=') || (b.get(1) == b.first() && b.get(2) == Some(&b'='))
+        }
+        _ => false,
+    }
+}
+
+/// Makes each list or struct parameter that the body changes a `&mut` one, whose value after
+/// the call is compared too. Where the text is unclear it leans to `&mut`: a parameter that
+/// doesn't change only adds an output equal to the input, while a missed change hides one.
+fn mark_changed(params: &mut [Param], body: &str) {
+    for p in params.iter_mut() {
+        let change = change_of(body, &p.name);
+        if change == Change::None {
+            continue;
+        }
+        match &p.ty {
+            Ty::List {
+                elem,
+                borrowed: true,
+                ..
+            } => {
+                if change == Change::Resizes {
+                    p.ty = Ty::List {
+                        elem: elem.clone(),
+                        borrowed: false,
+                        vec_ref: false,
+                    };
+                }
+                p.mutable = true;
+            }
+            Ty::Ref(inner) if matches!(**inner, Ty::Struct { .. }) => {
+                p.ty = (**inner).clone();
+                p.mutable = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A Python function's body: the lines after its `def` that are indented further.
+fn python_body(source: &str, def_at: usize) -> &str {
+    let line_start = source[..def_at].rfind('\n').map_or(0, |i| i + 1);
+    let indent = def_at - line_start;
+    let Some(first_nl) = source[def_at..].find(":\n").map(|i| def_at + i + 2) else {
+        return "";
+    };
+    let mut end = first_nl;
+    for line in source[first_nl..].split_inclusive('\n') {
+        let ind = line.len() - line.trim_start().len();
+        if !line.trim().is_empty() && ind <= indent {
+            break;
+        }
+        end += line.len();
+    }
+    &source[first_nl..end]
 }
 
 /// The Rattle type for a Python annotation. `arg`: a parameter, which borrows strings and
@@ -1185,13 +1324,21 @@ fn infer_ts(source: &str, function: &str, env: &[StructDecl]) -> Result<Signatur
         params.push(Param::new(pname.trim().trim_end_matches('?'), ty));
     }
     let after = source[close + 1..].trim_start();
-    let ret = match after.strip_prefix(':') {
+    let (ret, rest) = match after.strip_prefix(':') {
         Some(r) => {
             let end = ts_type_end(r);
-            ts_ty(r[..end].trim(), false, false, env)?
+            (ts_ty(r[..end].trim(), false, false, env)?, &r[end..])
         }
         None => bail!("`{function}` has no return type: add one, or pass --sig"),
     };
+    // The body: a block, or an arrow's expression up to the end of its line.
+    let rest = rest.trim_start().trim_start_matches("=>").trim_start();
+    let body = if rest.starts_with('{') {
+        matching(rest, 0).map_or(rest, |close| &rest[..=close])
+    } else {
+        rest.lines().next().unwrap_or("")
+    };
+    mark_changed(&mut params, body);
     Ok(Signature {
         name: function.to_string(),
         params,
@@ -1474,6 +1621,28 @@ mod tests {
         let i = infer("typescript", src, "area", &[]).unwrap();
         assert_eq!(i.sig.to_string(), "fn area(b: &Box2) -> (i64, bool)");
         assert_eq!(i.types, vec!["struct Box2 { w: i32, h: i32 }"]);
+    }
+
+    #[test]
+    fn infers_mut_from_changes() {
+        let src = "def push_sorted(xs: list[int], x: int) -> None:\n    xs.append(x)\n    xs.sort()\n\ndef total(xs: list[int]) -> int:\n    return sum(xs)\n";
+        let s = infer("python", src, "push_sorted", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn push_sorted(xs: &mut Vec<i64>, x: i64)");
+        // The next function's body isn't this one's.
+        let s = infer("python", src, "total", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn total(xs: &[i64]) -> i64");
+        let src = "export function fill(xs: number[], v: number): void {\n  for (let i = 0; i < xs.length; i++) xs[i] = v;\n}\nexport function same(xs: number[], v: number): boolean { return xs[0] == v; }";
+        let s = infer("typescript", src, "fill", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn fill(xs: &mut [i32], v: i32)");
+        let s = infer("typescript", src, "same", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn same(xs: &[i32], v: i32) -> bool");
+        let src = "interface P { x: number }\nexport function bump(p: P): void { p.x += 1; }";
+        let s = infer("typescript", src, "bump", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn bump(p: &mut P)");
+        assert_eq!(change_of("del xs[0]", "xs"), Change::Resizes);
+        assert_eq!(change_of("xs[1:2] = []", "xs"), Change::Resizes);
+        assert_eq!(change_of("ys = xs[0] == 1", "xs"), Change::None);
+        assert_eq!(change_of("n = len(xs) + nxs.pop()", "xs"), Change::None);
     }
 
     #[test]
