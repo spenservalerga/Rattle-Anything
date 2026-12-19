@@ -1,0 +1,14 @@
+{
+  "name": "rattle-anything",
+  "owner": {
+    "name": "Rattle Anything contributors"
+  },
+  "description": "Port code to Rattle and prove it, one function at a time.",
+  "plugins": [
+    {
+      "name": "rattle-anything",
+      "source": "./",
+      "description": "Port code to Rattle, checked against the original's recorded behavior and gated on Rattle's proofs. Needs the rattle-anything CLI on PATH (cargo install --git https://github.com/spenservalerga/Rattle-Anything)."
+    }
+  ]
+}

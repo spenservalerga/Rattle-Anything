@@ -1,0 +1,181 @@
+//! `explain`: short docs on each concept, for people and agents.
+
+use crate::lint::{RULES, Severity};
+use std::fmt::Write;
+
+pub const TOPICS: &[(&str, &str)] = &[
+    (
+        "ladder",
+        "the four verification levels and how to climb them",
+    ),
+    ("loop", "the order of commands for one unit"),
+    ("wire", "the line format that every harness speaks"),
+    (
+        "clauses",
+        "how contracts see Rust values (ℕ, ℤ, List, .now)",
+    ),
+    ("runners", "rattle, preview and cmd: what each one proves"),
+    ("gate", "what a passing gate means, step by step"),
+    ("rules", "every lint rule"),
+    ("python", "porting Python to Rattle"),
+    ("typescript", "porting TypeScript and JavaScript to Rattle"),
+    ("rust", "porting Rust to Rattle"),
+];
+
+pub fn explain(topic: &str) -> Option<String> {
+    Some(match topic {
+        "ladder" => LADDER.to_string(),
+        "loop" => LOOP.to_string(),
+        "wire" => WIRE.to_string(),
+        "clauses" => CLAUSES.to_string(),
+        "runners" => RUNNERS.to_string(),
+        "gate" => GATE.to_string(),
+        "rules" => rules(),
+        "python" => include_str!("../skills/rattle-anything/languages/python.md").to_string(),
+        "typescript" | "javascript" | "ts" | "js" => {
+            include_str!("../skills/rattle-anything/languages/typescript.md").to_string()
+        }
+        "rust" => include_str!("../skills/rattle-anything/languages/rust.md").to_string(),
+        _ => return None,
+    })
+}
+
+pub fn index() -> String {
+    let mut s = String::from("Topics (`rattle-anything explain <topic>`):\n\n");
+    for (t, d) in TOPICS {
+        let _ = writeln!(s, "  {t:<11} {d}");
+    }
+    s
+}
+
+fn rules() -> String {
+    let mut s = String::from("Lint rules. Errors fail the gate.\n\n");
+    for r in RULES {
+        let sev = match r.severity {
+            Severity::Error => "error",
+            Severity::Warn => "warn",
+            Severity::Info => "info",
+        };
+        let _ = writeln!(s, "{} {:<5} {}", r.id, sev, r.summary);
+    }
+    s
+}
+
+const LADDER: &str = "\
+The verification ladder. Each level keeps the ones below it.
+
+  L0 safe        src/lib.rs, Rattle's Rust dialect. Rattle proves the port memory safe with no
+                 contracts and no proofs from you. Overflow and bad indices panic, and a panic
+                 aborts. Most Rust ports start here for free.
+  L1 panic-free  src/lib.rt, #[never_panics]. Every +, -, *, [i] and `as` is now a proof goal
+                 instead of a run-time check. The port can't abort.
+  L2 total       #[total]. It also always returns: every loop and recursion needs a measure.
+  L3 correct     #[total] and `ensures { result ≡ specs.f .. }`, with the spec in
+                 specs/Lib.antt. The proof says the result is the spec's, for every input,
+                 not just the ones recorded. The user reviews and locks the contract.
+
+Where the original fails (an exception, a value that doesn't fit the type), a port at L1 and
+up can't panic, so it leaves those inputs out of its domain with a `requires`, or returns
+Option/Result. The gate counts such inputs and the user accepts them in the lock.
+
+Climb with `rattle-anything level <dir> <level>`. The gate checks the source really reaches
+the level it claims: the file, the marks, and an ensures clause at L3.
+";
+
+const LOOP: &str = "\
+The loop for one unit:
+
+  rattle-anything analyze .                          rank candidates, pick a starting level
+  rattle-anything bridge FILE FN --level total       scaffold the Rattle crate
+  rattle-anything record DIR                         ground truth from the original
+  (write the port in DIR/src/lib.rt)
+  rattle-anything diff DIR --runner preview          seconds: behavior only
+  rattle-anything lint DIR                           Rattle traps
+  (cd DIR && bazel run //:port.dev)                  open proof goals, with their facts
+  rattle-anything diff DIR                           through Rattle's own build
+  rattle-anything contract lock DIR                  L3: the user reviews and locks
+  rattle-anything mutate DIR --proofs                planted bugs must fail
+  rattle-anything gate DIR                           done only when this passes
+
+Never get a pass by weakening a contract, strengthening a requires, or adding
+proved = False, unproved or axioms. The gate and lint refuse those, and the lock keeps the
+contract as the user reviewed it.
+";
+
+const WIRE: &str = "\
+Every harness reads one case per line on stdin and answers on stdout, after printing `ready`.
+
+  int     -?[0-9]+            42, -7
+  bool    t | f
+  f64     d<16 hex digits>    the IEEE 754 bits, so values round-trip exactly
+  string  x<hex of UTF-8>     x68656c6c6f is \"hello\"; x alone is \"\"
+  list    [v,v,...]           [] is empty
+  option  n | s<v>            s42 is Some(42)
+  unit    u
+
+  request    <id> TAB <arg> TAB <arg> ...
+  response   <id> TAB ok TAB <value>
+             <id> TAB err TAB <hex of a message>     raised or returned an error
+             <id> TAB range TAB <hex of a message>   a value that doesn't fit the Rattle type
+
+A harness reports a panic by dying: the runner marks the case without a response as an abort
+and restarts the harness after it. Rattle panics abort with SIGILL, and stack overflows with
+SIGTRAP.
+
+To record an original in another language (Go, C, Java...), write a small program that speaks
+this format and pass it to `bridge --original-cmd \"./my-harness\" --sig \"fn f(..) -> ..\"`.
+";
+
+const CLAUSES: &str = "\
+Contracts are AnTT, not Rust. How clauses see values:
+
+  u8..u64, usize        ℕ, where a - b stops at 0
+  i8..i64               ℤ: x <ℤ pos 100, x +ℤ pos 1, pos 0 -ℤ pos 5
+  bool                  Bool, which isn't a proposition: result ≡ true, result ≡ ltb a 3
+  Vec<T>, [T; N], &[T]  List T. xs[i] gives get_elem? xs i ≡ Some v
+  &str, String          the list of its bytes (not chars)
+  f64                   Float, which the default tactic doesn't know
+  x: &T                 x.now
+  x: &mut T             x.old (on entry), x.new (when the borrow ends)
+  Option<T>             Option T: None, Some v
+  f(a, b), xs.len()     f a b, length xs.now. Put spaces around every operator.
+
+  ≡ equal   ≢ not equal   × and   ⊎ or   → implies   ⊥ false   ⊤ true   λ x. e  a function
+
+An AnTT file imports nothing by itself, not even ℕ or ≡. The scaffold pastes the import block
+from Rattle's `rattle` skill into each file; unused imports are harmless.
+";
+
+const RUNNERS: &str = "\
+How the port is run:
+
+  rattle    `bazel build //harness` builds the port with Rattle's own compiler and runs it.
+            The gate then runs `bazel build //:port`, which checks every proof. Needs
+            RATTLE_HOME, a bootstrapped compiler and Bazel. This is what the gate trusts.
+  preview   rattle-anything removes contracts, ghost code, prove! and Rattle's marks, and
+            compiles the port with rustc, overflow checks on. It runs in seconds and says how
+            the port behaves, nothing about proofs. The gate never passes on a preview.
+  cmd:...   any command that speaks the wire format.
+  auto      rattle when the toolchain is there, else preview (the default).
+
+The preview can't compile code that only Rattle has, such as a Model's view used in code,
+std::slot or &pin. Use the rattle runner for those.
+";
+
+const GATE: &str = "\
+`rattle-anything gate DIR` passes only when every step passes:
+
+  level      the source reaches the level that the manifest claims
+  lint       no lint errors: no proved = False, unproved or unlisted axioms on //:port, no
+             extern contracts, no axiom in specs, no vacuous requires, no todo!()
+  contract   at L3, the contract and specs are unchanged since the user locked them
+  recorded   every recorded case matches the original
+  domain     the inputs left out of the port's domain are as many as the user accepted
+  held-out   fresh inputs from another seed, and nudges of recorded ones, match too
+  proofs     `bazel build //:port` checks every proof (rattle runner only)
+
+What a pass means: Rattle checked the locked contract for every input, and the port agreed
+with the original on every input tried. What it doesn't mean: that the contract says
+everything the original does. Read it, and run `mutate --proofs` to see what it lets through.
+Rattle's own trusted base and known holes still apply (rattle/docs/THREAT_MODEL.md).
+";

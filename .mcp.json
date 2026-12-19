@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rattle-anything": {
+      "command": "rattle-anything",
+      "args": ["mcp"]
+    }
+  }
+}

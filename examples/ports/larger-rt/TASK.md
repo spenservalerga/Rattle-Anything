@@ -1,0 +1,35 @@
+# Port `larger` to Rattle at L3 correct
+
+- Original: `../../originals/larger.rs` (rust), function `larger`
+- Signature: `fn larger(x: u8, y: u8) -> u8`
+- Claim when done: always returns, and its result meets the spec
+- Write the port in `src/lib.rt`. Don't edit `harness/` or the BUILD files.
+
+## The loop
+
+```sh
+rattle-anything record .            # once: ground truth from the original
+rattle-anything diff . --runner preview   # seconds: behavior only, contracts stripped
+rattle-anything lint .              # Rattle traps in the port, specs and BUILD files
+bazel run //:port.dev               # open goals, with the facts each one may use
+rattle-anything diff .              # through Rattle's own build
+rattle-anything contract lock .     # the user reviews the contract, then locks it
+rattle-anything mutate .            # planted bugs: each must fail the cases or the proof
+rattle-anything gate .              # done only when this passes
+```
+
+## Rules
+
+- Match the original on every recorded case. Where it fails (an exception, a value outside the type), a port that can't panic leaves the input out with a `requires`, or returns Option/Result. The user accepts how many inputs are left out.
+- Never get a pass by weakening a contract, strengthening a `requires`, or adding `proved = False`, `unproved` or `axioms`. If a goal can't be proved, say which and why.
+- Don't edit the spec or the contract after `contract lock`. The gate compares them with the lock, and only the user relocks.
+- A contract can be too weak and still prove. `mutate` plants bugs; each must fail.
+
+## Rattle habits
+
+- `+`, `-`, `*`, `[i]`, `as` and float operators are proof goals: nothing checks them at run time. Use `wrapping_add` and friends where the original wraps.
+- Prefer `for` loops and indices to iterator chains and closures, which are hard to prove things about.
+- Every loop needs an invariant in `proofs/Invariants.antt`; a `while` in total code also needs a measure.
+- Structs and enums are linear unless they `#[derive(Drop)]`.
+- Clauses are AnTT: `length xs.now`, not `xs.len()`; `≡`, not `==`; `x <ℤ pos 100` for signed values.
+- Read the `rattle` skill (rattle/skills/rattle/SKILL.md in Rattle's repository) before writing contracts or proofs.

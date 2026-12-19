@@ -1,0 +1,16 @@
+# Working on Rattle Anything
+
+A Rust CLI (`src/`), an agent skill (`skills/rattle-anything/`), and examples. Rattle itself is
+not in this repository: see https://github.com/anthropics/rattle, whose `skills/rattle` and
+`skills/antt` describe the proof language.
+
+- `cargo test` runs unit tests and `tests/cli.rs`, which drives the binary end to end and
+  skips steps whose tools (python3, node, rustc) are missing. `cargo run -- selftest` checks
+  that the checks catch planted wrong ports.
+- Before a commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
+- `skills/rattle-anything/languages/*.md` are embedded by `explain`, so keep them accurate.
+- Generated Rattle code (`harness::rust`, `scaffold.rs`) must stay within what Rattle's
+  standard library and Rust dialect support. Prefer index loops and `push_str` to iterator
+  chains and less common methods.
+- Never add a way for the gate to pass without Rattle checking the proofs, or a tool that
+  locks a contract on the user's behalf.

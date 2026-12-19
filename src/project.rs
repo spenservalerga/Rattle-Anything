@@ -1,0 +1,205 @@
+//! A bridged unit: a Rattle crate plus `rattle-anything.json`, which names the original and the
+//! verification level that the port aims for.
+
+use crate::sig::Signature;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub const MANIFEST: &str = "rattle-anything.json";
+pub const STATE_DIR: &str = ".rattle-anything";
+
+/// The verification ladder. Each rung keeps everything below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    /// The Rust dialect (`.rs`): Rattle proves memory safety with no contracts. It may panic.
+    Safe,
+    /// Plain Rattle with `#[never_panics]`: no overflow, no bad index, no panic.
+    PanicFree,
+    /// `#[total]`: also terminates.
+    Total,
+    /// `#[total]` and an `ensures` against a spec in AnTT: functional correctness.
+    Correct,
+}
+
+impl Level {
+    pub fn parse(s: &str) -> Result<Level> {
+        Ok(match s {
+            "0" | "safe" => Level::Safe,
+            "1" | "panic-free" | "never-panics" => Level::PanicFree,
+            "2" | "total" => Level::Total,
+            "3" | "correct" => Level::Correct,
+            other => bail!("unknown level `{other}`: use safe, panic-free, total or correct (0-3)"),
+        })
+    }
+
+    pub fn number(self) -> u8 {
+        self as u8
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Safe => "safe",
+            Level::PanicFree => "panic-free",
+            Level::Total => "total",
+            Level::Correct => "correct",
+        }
+    }
+
+    pub fn claim(self) -> &'static str {
+        match self {
+            Level::Safe => "no undefined behavior (memory safe); may panic or loop",
+            Level::PanicFree => "no undefined behavior, no overflow, no bad index, no panic",
+            Level::Total => "no panic, and it always returns",
+            Level::Correct => "always returns, and its result meets the spec",
+        }
+    }
+
+    pub fn file(self) -> &'static str {
+        if self == Level::Safe {
+            "src/lib.rs"
+        } else {
+            "src/lib.rt"
+        }
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "L{} {}", self.number(), self.name())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Original {
+    /// python, typescript, javascript, rust, or cmd
+    pub lang: String,
+    /// The original's file, relative to the crate when it was given relative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub function: String,
+    /// A command that speaks the wire format, for any other language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Lock {
+    pub hash: String,
+    /// The contract as it was reviewed.
+    pub contract: String,
+    /// Recorded inputs where the original fails or its value doesn't fit, that the port may
+    /// leave out of its domain. Only the user sets this.
+    #[serde(default)]
+    pub accepted_excluded: usize,
+    #[serde(default)]
+    pub axioms: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub version: u32,
+    pub unit: String,
+    pub signature: String,
+    pub level: Level,
+    pub original: Original,
+    /// The folder that holds Rattle's repository (with `rattle/` and `antt/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rattle_home: Option<String>,
+    pub seed: u64,
+    pub cases: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<Lock>,
+}
+
+pub struct Project {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
+}
+
+impl Project {
+    pub fn load(dir: &Path) -> Result<Project> {
+        let path = dir.join(MANIFEST);
+        let text = std::fs::read_to_string(&path).with_context(|| {
+            format!(
+                "no {MANIFEST} in {}: run `rattle-anything bridge` first",
+                dir.display()
+            )
+        })?;
+        let manifest: Manifest =
+            serde_json::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
+        Ok(Project {
+            dir: dir.to_path_buf(),
+            manifest,
+        })
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let text = serde_json::to_string_pretty(&self.manifest)? + "\n";
+        std::fs::write(self.dir.join(MANIFEST), text)?;
+        Ok(())
+    }
+
+    pub fn sig(&self) -> Result<Signature> {
+        Signature::parse(&self.manifest.signature)
+    }
+
+    pub fn state(&self) -> PathBuf {
+        self.dir.join(STATE_DIR)
+    }
+
+    pub fn cases_path(&self) -> PathBuf {
+        self.state().join("cases.jsonl")
+    }
+
+    /// The port's root file: `src/lib.rt` or `src/lib.rs`, whichever exists.
+    pub fn port_root(&self) -> Result<PathBuf> {
+        for f in ["src/lib.rt", "src/lib.rs"] {
+            let p = self.dir.join(f);
+            if p.exists() {
+                return Ok(p);
+            }
+        }
+        bail!("no src/lib.rt or src/lib.rs in {}", self.dir.display())
+    }
+
+    pub fn original_path(&self) -> Option<PathBuf> {
+        let p = self.manifest.original.path.as_ref()?;
+        let p = Path::new(p);
+        Some(if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            self.dir.join(p)
+        })
+    }
+
+    pub fn rattle_home(&self) -> Option<PathBuf> {
+        self.manifest
+            .rattle_home
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("RATTLE_HOME").map(PathBuf::from))
+    }
+}
+
+/// `path` relative to `base` if it is inside or near it, else absolute.
+pub fn relative_to(path: &Path, base: &Path) -> String {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    let pc: Vec<_> = path.components().collect();
+    let bc: Vec<_> = base.components().collect();
+    let common = pc.iter().zip(&bc).take_while(|(a, b)| a == b).count();
+    if common < 2 || bc.len() - common > 4 {
+        return path.display().to_string();
+    }
+    let mut out = PathBuf::new();
+    for _ in common..bc.len() {
+        out.push("..");
+    }
+    for c in &pc[common..] {
+        out.push(c);
+    }
+    out.display().to_string()
+}

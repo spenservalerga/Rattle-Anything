@@ -1,0 +1,216 @@
+<h1 align="center">Rattle Anything</h1>
+
+<p align="center"><b>Port code to Rattle, and prove it.</b></p>
+
+Rattle Anything moves functions from Python, TypeScript/JavaScript and Rust into
+[Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose programs
+come with machine-checked proofs. It records what the original does, replays the same inputs
+against the Rattle port, and only calls the port done when its behavior matches **and**
+Rattle's own build checks every proof **and** the contract those proofs prove is the one you
+reviewed.
+
+It follows the shape of [rust-anything](https://github.com/erkamyaman/rust-anything) (record,
+port, diff, gate) and of [REA](https://github.com/morluto/rea) and
+[Craft Anything](https://github.com/storytold/craft-anything) (one engine, driven from a CLI,
+an MCP server or an agent skill), rebuilt around the thing that makes Rattle different: a port
+can be proved, and the easiest way for an agent to get a proof to pass is to prove less.
+
+> [!WARNING]
+> Rattle is a research preview, not security audited, and its authors say not to use it to
+> verify untrusted code. Rattle Anything inherits every limit of Rattle's
+> [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+> It is also new: see [Status](#status) for what has and hasn't been run.
+
+## Try it
+
+You need Rust. Python is used by the selftest; Node.js 22.6+ handles TypeScript originals.
+
+```sh
+cargo install --git https://github.com/spenservalerga/Rattle-Anything
+rattle-anything doctor
+rattle-anything selftest
+```
+
+`selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
+plants wrong Rattle ports to check that each check refuses its port:
+
+```text
+ok    record               expected values from Python: 80 returned a value, 0 failed ...
+ok    wrong port           expected diff fails: 66/80 recorded cases match
+ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 35/60 match
+ok    good port            expected recorded and held-out pass: held-out 60/60 match
+ok    proved = False       expected lint refuses: RA012
+ok    weakened contract    expected the lock notices: changed since the lock
+```
+
+The "memorized table" port copies every recorded answer into a `match`. It passes the
+recording, then fails on inputs it hasn't seen, which come from another seed and from nudging
+the recorded ones.
+
+## The verification ladder
+
+A port picks a rung and can climb later. The gate checks that the source really reaches the
+rung it claims.
+
+| Level | Port | Rattle proves | You write |
+| --- | --- | --- | --- |
+| **L0 safe** | `src/lib.rs`, Rattle's Rust dialect | no undefined behavior | ordinary Rust. For a Rust original, `bridge` copies the function and this is often free. |
+| **L1 panic-free** | `src/lib.rt`, `#[never_panics]` | no overflow, no bad index, no panic | proofs for each `+`, `[i]` and `as` |
+| **L2 total** | `#[total]` | it also always returns | loop invariants and measures |
+| **L3 correct** | `#[total]` + `ensures { result ≡ specs.f x y }` | the result meets a spec, for **every** input | a spec in AnTT, invariants, lemmas |
+
+At L3 the recorded cases stop being the definition of correct and become a cross-check: the
+proof covers every input, and the cases check that the spec says what the original does.
+
+## The loop
+
+```sh
+rattle-anything analyze .                              # rank functions, suggest a level for each
+rattle-anything bridge clamp.py clamp --level total    # scaffold rattle/clamp-rt
+rattle-anything record rattle/clamp-rt                 # ground truth from the original
+#   ...write the port in rattle/clamp-rt/src/lib.rt...
+rattle-anything diff rattle/clamp-rt --runner preview  # seconds: behavior only
+rattle-anything lint rattle/clamp-rt                   # Rattle traps
+(cd rattle/clamp-rt && bazel run //:port.dev)          # Rattle's open goals, with their facts
+rattle-anything contract lock rattle/clamp-rt          # you review the contract; the gate holds it fixed
+rattle-anything mutate rattle/clamp-rt --proofs        # planted bugs must fail the cases or the proof
+rattle-anything gate rattle/clamp-rt                   # done only when this passes
+```
+
+`bridge` writes a whole Bazel module for the port: `src/lib.rt` with a contract skeleton,
+`specs/Lib.antt`, `proofs/Lib.antt` with the default tactic, `proofs/Invariants.antt`, a
+generated harness in Rattle's Rust dialect, BUILD files, and a `TASK.md` for the agent doing
+the port.
+
+### What the gate checks
+
+This is the shipped example, [`examples/ports/larger-rt`](examples/ports/larger-rt), at L3,
+on a machine without Rattle's toolchain:
+
+```text
+Gate for `larger` at L3 correct: always returns, and its result meets the spec
+
+pass  level     claims L3 correct, the source reaches L3 correct (#[total] with an ensures clause)
+pass  lint      no Rattle traps that the gate refuses
+pass  contract  unchanged since the user locked it
+pass  recorded  120/120 match
+pass  domain    every recorded input is in the port's domain
+pass  held-out  100/100 fresh and perturbed inputs match
+FAIL  proofs    not checked: the runner is preview (rustc, contracts stripped). Only Rattle's own build (`--runner rattle`) checks proofs
+
+Not passed: every behavior check passes, but no proof was checked. Run the gate with Rattle's toolchain (`--runner rattle`).
+```
+
+The gate never passes on a preview. With Rattle's toolchain, the `proofs` step runs
+`bazel build //:port`, which checks every proof and prints any axioms the build assumed.
+
+## Why a lock, lint and mutants
+
+A proof is only as good as the claim it proves. Rattle's own skill for agents warns: "Never get
+a pass by weakening a contract, strengthening a `requires`, or adding `proved = False`,
+`unproved` or `axioms`", and "A contract can be too weak and still prove." Rattle Anything
+turns those warnings into checks:
+
+- **Contract lock.** `contract lock` hashes the function's marks, header and clauses, the
+  crate's inner attributes, and the specs. Afterwards the gate refuses any change, and shows
+  the diff. Locking is your decision: the MCP server has no tool for it.
+- **Lint.** 20 rules (`rattle-anything explain rules`). The gate refuses errors such as
+  `proved = False`, `unproved` or an unlisted axiom on `//:port`, an `extern` block whose
+  contract becomes an axiom, an AnTT `axiom`, `requires { ⊥ }`, `panics_only_if { ⊤ }`, and a
+  clause pattern like `Some LIMIT ↦` that binds a new variable instead of comparing with the
+  constant. Other rules flag Rust habits that fail in Rattle: `xs.len()` in a clause, a `&`
+  parameter without `.now`, linear structs, `Box<dyn S>` without `+ Drop`, iterator chains in
+  total code.
+- **Domain.** Where the original raises, or returns a value that doesn't fit the Rattle type
+  (a Python int past `i64`), a port at L1 and up can't panic. It leaves those inputs out with a
+  `requires`, or returns `Option`/`Result`. The gate counts them, and you accept the count in
+  the lock.
+- **Mutants.** `mutate` swaps operators and literals in the port's body. Each mutant must fail
+  the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves** means
+  the contract lets a wrong program through.
+
+## Runners
+
+| Runner | What it does | What it proves |
+| --- | --- | --- |
+| `rattle` | builds the harness and port with Rattle through Bazel, then `bazel build //:port` | behavior, and every proof |
+| `preview` | strips contracts, ghost code, `prove!` and Rattle's marks, and compiles with rustc, overflow checks on | behavior only |
+| `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
+
+`auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
+through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
+so the preview exists to get behavior right first, and proofs follow.
+
+A Rattle panic aborts the process with SIGILL, and there is no unwinding. Each harness reports
+a failure by dying, and the runner marks the case that had no answer and restarts after it.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust and Go by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
+| `bridge FILE FN [--level L] [--sig S]` | Scaffolds the Rattle crate for one function. `--refresh DIR` regenerates the harness and BUILD files. |
+| `record [DIR] [--inputs FILE]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
+| `diff [DIR] [--runner R]` | Replays the recording against the port. |
+| `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
+| `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
+| `mutate [DIR] [--proofs]` | Plants bugs, each of which must be caught. |
+| `gate [DIR]` | Decides whether the port is done. |
+| `level DIR LEVEL` | Changes the level a unit aims for. |
+| `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
+| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`. |
+| `selftest` | Checks that the checks catch planted wrong ports. |
+| `mcp` | Serves the same steps as MCP tools over stdio. |
+
+Every command takes `--json`.
+
+## Agents
+
+- **Skill.** [`skills/rattle-anything`](skills/rattle-anything/SKILL.md) follows the Agent
+  Skills format. It tells an agent the loop, the ladder and the rules, and points it at
+  Rattle's own `rattle` and `antt` skills for the proof language.
+- **MCP.** `rattle-anything mcp`, also declared in [`.mcp.json`](.mcp.json).
+- **Claude Code plugin.** This repository is a plugin marketplace:
+  `/plugin marketplace add spenservalerga/Rattle-Anything`, then
+  `/plugin install rattle-anything@rattle-anything`.
+
+## Other languages
+
+Python, TypeScript/JavaScript and Rust originals are recorded by built-in harnesses. For any
+other language, write a small program that reads cases on stdin and answers on stdout in the
+wire format, and pass it with `--original-cmd`:
+
+```text
+request    <id> TAB <arg> TAB ...       ints as decimal, bools t/f, strings x<hex>, lists [a,b],
+response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>
+```
+
+`rattle-anything explain wire` has the full format.
+
+## Status
+
+Version 0.1. What has been run:
+
+- The CLI, all of its checks, and its unit and integration tests (36), on Linux with Rust
+  1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
+  on every push.
+- Recording Python, TypeScript and Rust originals, and the preview runner.
+
+What hasn't, yet:
+
+- **Rattle's own toolchain.** The `rattle` runner, the generated Bazel modules and harness, and
+  the shipped example's spec and proof haven't been built with Rattle's compiler. They follow
+  Rattle's guide, skills and tests (the example mirrors the guide's own `max`), and the
+  harness sticks to library calls that Rattle's standard library has, but until a run with
+  Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
+  toolchain are very welcome.
+
+Known limits: the wire format covers integers, `bool`, `f64`, `String`/`&str`,
+`Vec<T>`/`&[T]`, `Option<T>` and `()` for free functions; methods, generics, structs, `&mut`
+parameters and IO need a wrapper. Comparisons are on return values. The preview can't compile
+code that only Rattle has, such as `std::slot` or `&pin`.
+
+## License
+
+MIT or Apache-2.0, at your option. Rattle is Copyright Anthropic PBC under Apache-2.0; this
+project is independent and not affiliated with Anthropic.

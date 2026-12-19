@@ -1,0 +1,307 @@
+//! Builds the harness for each side: the original (Python, JS/TS, Rust or any command) and the
+//! port (Rattle through Bazel, a rustc preview, or any command).
+
+use crate::harness;
+use crate::project::Project;
+use crate::runner::Harness;
+use crate::sig::Signature;
+use crate::source;
+use crate::strip;
+use anyhow::{Context, Result, bail};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join(program);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn types_json(sig: &Signature) -> (String, String) {
+    let types: Vec<_> = sig.params.iter().map(|p| p.ty.descriptor()).collect();
+    (
+        serde_json::to_string(&types).unwrap(),
+        serde_json::to_string(&sig.ret.descriptor()).unwrap(),
+    )
+}
+
+pub fn original(project: &Project) -> Result<Harness> {
+    let sig = project.sig()?;
+    let o = &project.manifest.original;
+    let dir = project.state().join("harness");
+    std::fs::create_dir_all(&dir)?;
+    if let Some(cmd) = &o.cmd {
+        let (program, args) = cmd.split_first().context("empty original command")?;
+        let mut h = Harness::new(program.clone(), args.to_vec());
+        h.cwd = Some(project.dir.clone());
+        return Ok(h);
+    }
+    let path = project
+        .original_path()
+        .context("the manifest names no original file or command")?;
+    let path = std::fs::canonicalize(&path)
+        .with_context(|| format!("the original {} is missing", path.display()))?;
+    let (types, ret) = types_json(&sig);
+    match o.lang.as_str() {
+        "python" => {
+            let script = dir.join("original.py");
+            std::fs::write(&script, harness::PYTHON)?;
+            let py = if which("python3").is_some() {
+                "python3"
+            } else {
+                "python"
+            };
+            Ok(Harness::new(
+                py,
+                vec![
+                    script.display().to_string(),
+                    types,
+                    ret,
+                    path.display().to_string(),
+                    o.function.clone(),
+                ],
+            ))
+        }
+        "typescript" | "javascript" => {
+            let script = dir.join("original.mjs");
+            std::fs::write(&script, harness::NODE)?;
+            let mut args = vec!["--no-warnings".to_string()];
+            if path
+                .extension()
+                .is_some_and(|e| e == "ts" || e == "mts" || e == "cts")
+            {
+                args.push("--experimental-strip-types".into());
+            }
+            args.extend([
+                script.display().to_string(),
+                types,
+                ret,
+                path.display().to_string(),
+                o.function.clone(),
+            ]);
+            Ok(Harness::new("node", args))
+        }
+        "rust" => {
+            let bin = build_rust_original(&sig, &path, &dir.join("original-rs"))?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        other => bail!(
+            "no built-in harness for {other}: give the original as a command that speaks the wire format (`--original-cmd`)"
+        ),
+    }
+}
+
+/// Compiles a Rust original with the same harness that the Rattle port uses.
+fn build_rust_original(sig: &Signature, path: &Path, dir: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let src = std::fs::read_to_string(path)?;
+    let f = source::find_fn(&src, &sig.name)
+        .with_context(|| format!("no `fn {}` in {}", sig.name, path.display()))?;
+    // Make the function reachable from the harness.
+    let mut module = src.clone();
+    let before = &src[..f.fn_start];
+    if !before.trim_end().ends_with("pub") && !before.trim_end().ends_with(")") {
+        module.insert_str(f.fn_start, "pub ");
+    }
+    // Inner attributes such as `#![no_std]` belong to a crate, not a module.
+    let module: String = module
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("#!["))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(dir.join("original.rs"), module)?;
+    let main = harness::rust(sig, "original", "mod original;\n\n");
+    std::fs::write(dir.join("main.rs"), main)?;
+    let bin = dir.join("original-bin");
+    rustc(dir, &["--edition", "2021", "-O", "-A", "warnings", "-C", "overflow-checks=on", "main.rs", "-o", "original-bin"])
+        .context("compiling the Rust original with its harness. If it needs crates, record it with --original-cmd instead")?;
+    Ok(bin)
+}
+
+fn rustc(dir: &Path, args: &[&str]) -> Result<()> {
+    let out = Command::new("rustc")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .context("running rustc. Is Rust installed?")?;
+    if !out.status.success() {
+        bail!(
+            "rustc failed:\n{}",
+            crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+        );
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PortRunner {
+    /// Rattle's own build, through Bazel: what the gate trusts.
+    Rattle,
+    /// Contracts stripped and compiled with rustc. Behavior only.
+    Preview,
+    Cmd(Vec<String>),
+}
+
+impl PortRunner {
+    pub fn parse(s: &str, project: &Project) -> Result<PortRunner> {
+        Ok(match s {
+            "rattle" => PortRunner::Rattle,
+            "preview" => PortRunner::Preview,
+            "auto" => {
+                if rattle_available(project) {
+                    PortRunner::Rattle
+                } else {
+                    PortRunner::Preview
+                }
+            }
+            other => {
+                if let Some(cmd) = other.strip_prefix("cmd:") {
+                    PortRunner::Cmd(cmd.split_whitespace().map(String::from).collect())
+                } else {
+                    bail!("unknown runner `{other}`: use auto, rattle, preview or cmd:<command>")
+                }
+            }
+        })
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            PortRunner::Rattle => "rattle".into(),
+            PortRunner::Preview => "preview (rustc, contracts stripped)".into(),
+            PortRunner::Cmd(c) => format!("cmd: {}", c.join(" ")),
+        }
+    }
+}
+
+/// Whether Rattle's toolchain can build this crate: Bazel is installed and the Rattle folder
+/// that MODULE.bazel points at has a bootstrapped compiler.
+pub fn rattle_available(project: &Project) -> bool {
+    which("bazel").is_some() && compiler_path(project).is_some()
+}
+
+pub fn compiler_path(project: &Project) -> Option<PathBuf> {
+    let home = project.rattle_home()?;
+    let p = home.join("rattle/build/rattle");
+    p.is_file().then_some(p)
+}
+
+pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
+    let sig = project.sig()?;
+    match runner {
+        PortRunner::Cmd(cmd) => {
+            let (program, args) = cmd.split_first().context("empty port command")?;
+            let mut h = Harness::new(program.clone(), args.to_vec());
+            h.cwd = Some(project.dir.clone());
+            Ok(h)
+        }
+        PortRunner::Rattle => {
+            if which("bazel").is_none() {
+                bail!(
+                    "bazel isn't installed: Rattle builds through Bazel (Bazelisk as `bazel`). Use --runner preview for a behavior-only check"
+                );
+            }
+            let out = Command::new("bazel")
+                .args(["build", "//harness"])
+                .current_dir(&project.dir)
+                .output()
+                .context("running bazel")?;
+            if !out.status.success() {
+                bail!(
+                    "`bazel build //harness` failed:\n{}",
+                    crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+                );
+            }
+            let bin = project.dir.join("bazel-bin/harness/harness");
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        PortRunner::Preview => {
+            let bin = build_preview(project, &project.dir, &sig)?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+    }
+}
+
+/// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.
+pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Result<PathBuf> {
+    let out_dir = project.state().join("preview");
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(out_dir.join("src"))?;
+    copy_stripped(&crate_dir.join("src"), &out_dir.join("src"))?;
+    let root = out_dir.join("src/lib.rs");
+    if !root.exists() {
+        bail!("no src/lib.rt or src/lib.rs to preview");
+    }
+    rustc(
+        &out_dir,
+        &[
+            "--edition",
+            "2021",
+            "--crate-type",
+            "rlib",
+            "--crate-name",
+            "port",
+            "-O",
+            "-A",
+            "warnings",
+            "-C",
+            "overflow-checks=on",
+            "src/lib.rs",
+            "-o",
+            "libport.rlib",
+        ],
+    )
+    .context(
+        "the preview couldn't compile the port. Rattle-only code that the preview can't strip \
+         (a Model's view in code, std::slot, &pin) needs --runner rattle",
+    )?;
+    std::fs::write(out_dir.join("main.rs"), harness::rust(sig, "port", ""))?;
+    rustc(
+        &out_dir,
+        &[
+            "--edition",
+            "2021",
+            "-O",
+            "-A",
+            "warnings",
+            "-C",
+            "overflow-checks=on",
+            "main.rs",
+            "--extern",
+            "port=libport.rlib",
+            "-o",
+            "harness",
+        ],
+    )?;
+    Ok(out_dir.join("harness"))
+}
+
+fn copy_stripped(from: &Path, to: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))? {
+        let entry = entry?;
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if p.is_dir() {
+            std::fs::create_dir_all(to.join(&name))?;
+            copy_stripped(&p, &to.join(&name))?;
+            continue;
+        }
+        let text = std::fs::read_to_string(&p)?;
+        let (stem_name, rattle_syntax) = if let Some(stem) = name.strip_suffix(".rt") {
+            let dialect_rust = source::inner_attrs(&text)
+                .iter()
+                .any(|a| a.contains("dialect(Rust)"));
+            (format!("{stem}.rs"), !dialect_rust)
+        } else if name.ends_with(".rs") {
+            (name.clone(), false)
+        } else {
+            continue;
+        };
+        std::fs::write(to.join(stem_name), strip::strip(&text, rattle_syntax))?;
+    }
+    Ok(())
+}

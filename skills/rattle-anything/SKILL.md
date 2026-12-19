@@ -1,0 +1,107 @@
+---
+name: rattle-anything
+description: Port Python, TypeScript/JavaScript or Rust functions to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
+license: MIT OR Apache-2.0
+---
+
+# Porting to Rattle with rattle-anything
+
+rattle-anything gives you ground truth and a gate; you write the Rattle. Port one function at a
+time, and call a port done only when `rattle-anything gate` passes. A gate passes only when
+the port matches the original on recorded and held-out inputs, reaches the level it claims,
+has no lint errors, Rattle's own build checks every proof, and the contract that those proofs
+prove is the one the user locked.
+
+Rattle's contracts and proofs are written in AnTT, a proof assistant, not in Rust. Before
+writing any `requires`, `ensures`, spec or proof, read Rattle's own skills in its repository:
+`skills/rattle/SKILL.md` (then `rattle/docs/GUIDE.md` once) and `skills/antt/SKILL.md`. This
+page covers the workflow around them, not the proof language.
+
+## The ladder
+
+Pick the level with the user; `analyze` suggests one per function. Each level keeps the ones
+below it, and a port can climb later (`rattle-anything level DIR LEVEL`).
+
+| Level | File and marks | What Rattle proves | Your work |
+| --- | --- | --- | --- |
+| `safe` (L0) | `src/lib.rs`, Rust dialect | memory safety | write ordinary Rust; often free for Rust originals |
+| `panic-free` (L1) | `src/lib.rt`, `#[never_panics]` | no overflow, bad index or panic | every `+`, `[i]`, `as` becomes a goal |
+| `total` (L2) | `#[total]` | also always returns | loop invariants and measures |
+| `correct` (L3) | `#[total]` + `ensures { result ≡ specs.f .. }` | result meets the spec for every input | a spec in AnTT, invariants, lemmas |
+
+## The loop
+
+```sh
+rattle-anything doctor                         # what this machine can do (Rattle builds need hours of setup)
+rattle-anything analyze .                      # rank candidates, with a starting level each
+rattle-anything bridge FILE FN --level total   # scaffold rattle/FN-rt: port stub, harness, specs, proofs, TASK.md
+rattle-anything record rattle/FN-rt            # ground truth: generated inputs (add --inputs real.jsonl)
+# write the port in rattle/FN-rt/src/lib.rt (or lib.rs at L0)
+rattle-anything diff rattle/FN-rt --runner preview   # seconds: behavior only, contracts stripped
+rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear types, BUILD cheats
+(cd rattle/FN-rt && bazel run //:port.dev)     # open goals with the facts each may use (Rattle's loop)
+rattle-anything diff rattle/FN-rt              # through Rattle's own build
+rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
+rattle-anything gate rattle/FN-rt              # done only when this passes
+```
+
+Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
+language in [languages/](languages/): [python.md](languages/python.md),
+[typescript.md](languages/typescript.md), [rust.md](languages/rust.md). They list the semantic
+traps that make recorded cases differ (integer width, floor division, bytes vs code points).
+
+`rattle-anything explain <topic>` covers `ladder`, `loop`, `wire`, `clauses`, `runners`,
+`gate` and `rules`.
+
+## Runners
+
+- `preview` strips contracts and ghost code and compiles with rustc, overflow checks on. Use
+  it to get behavior right in seconds before proving. It never passes the gate.
+- `rattle` builds through Bazel with Rattle's compiler, and the gate then runs
+  `bazel build //:port` to check every proof. It needs `RATTLE_HOME` (a clone of
+  github.com/anthropics/rattle with a bootstrapped compiler, 4-6 hours to build) and Bazel.
+- `auto` (the default) picks `rattle` when the toolchain is there.
+
+If Rattle's toolchain isn't available, say so plainly: you can bridge, record, lint and get
+behavior right in preview, and the gate will report that proofs are unchecked. Never describe
+a preview result as verified.
+
+## Rules
+
+- **Never get a pass by weakening the claim.** Don't weaken an `ensures` or the spec,
+  strengthen a `requires`, lower the level, or add `proved = False`, `unproved`, `axioms`,
+  `proves_on_build = False`, an `extern` contract, an AnTT `axiom`, or
+  `panics_only_if { ⊤ }`. Lint and the gate refuse these. If a goal can't be proved, say which
+  goal is open and why.
+- **The contract lock is the user's decision.** `rattle-anything contract lock` records the
+  contract and specs as reviewed, how many recorded inputs the port may leave out of its
+  domain (`--accept-excluded N`), and any allowed axioms. Show the user `contract show`, ask
+  them to review it, and let them run the lock. There is no MCP tool for it, on purpose.
+  After the lock, don't edit the contract or specs; the gate compares them with the lock.
+- **Where the original fails, decide with the user.** An exception, an abort, or a value that
+  doesn't fit the Rattle type: at L0 the port panics there too; from L1 up it can't panic, so
+  it either leaves those inputs out with a `requires` (the user accepts the count) or returns
+  `Option`/`Result`.
+- **A contract can be too weak and still prove.** Run `mutate --proofs` at L3. A mutant that
+  STILL PROVES means the contract lets a wrong body through: strengthen it and ask the user to
+  relock. A mutant missed by cases means the recording is thin: record more inputs.
+- **Don't edit `harness/` or the BUILD files.** `bridge --refresh DIR` regenerates them.
+- **Keep the spec independent of the port.** Write what the original returns, as plainly as
+  possible, not the port's algorithm. A spec that restates the code proves nothing useful.
+
+## Tools
+
+The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
+`record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
+`explain`. If neither is available, ask the user to install it:
+`cargo install --git https://github.com/spenservalerga/Rattle-Anything`, then restart the agent.
+
+Languages without a built-in harness (Go, C, Java...) can still be ported: write a small
+program that speaks the wire format (`rattle-anything explain wire`) and pass it as
+`bridge --original-cmd "./harness" --sig "fn f(x: u32) -> u32"`.
+
+## Limits
+
+The wire format covers integers, `bool`, `f64`, `String`/`&str`, `Vec<T>`/`&[T]`, `Option<T>`
+and `()`, for free functions. Methods, generics, `&mut` parameters, structs and IO need a
+wrapper function with such a signature. Comparisons are on return values only.
