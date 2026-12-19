@@ -103,6 +103,9 @@ pub struct Manifest {
     pub version: u32,
     pub unit: String,
     pub signature: String,
+    /// Declarations of the structs the signature names, in Rust syntax.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
     pub level: Level,
     pub original: Original,
     /// The folder that holds Rattle's repository (with `rattle/` and `antt/`).
@@ -143,7 +146,8 @@ impl Project {
     }
 
     pub fn sig(&self) -> Result<Signature> {
-        Signature::parse(&self.manifest.signature)
+        let env = crate::sig::parse_decls(&self.manifest.types)?;
+        Signature::parse_with(&self.manifest.signature, &env)
     }
 
     pub fn state(&self) -> PathBuf {

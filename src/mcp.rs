@@ -23,6 +23,7 @@ fn tools() -> Value {
             "original": {"type": "string", "description": "The original's source file"},
             "function": {"type": "string"},
             "sig": {"type": "string", "description": "Rattle signature, e.g. fn clamp(x: i64, lo: i64, hi: i64) -> i64"},
+            "types": {"type": "array", "items": {"type": "string"}, "description": "Struct declarations the signature names, e.g. struct Point { x: i32, y: i32 }"},
             "level": {"type": "string", "description": "safe, panic-free, total or correct"},
             "out": {"type": "string"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"}},
@@ -82,6 +83,15 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             rattle_home: None,
             original_cmd: s(args, "original_cmd")
                 .map(|c| c.split_whitespace().map(String::from).collect()),
+            types: args
+                .get("types")
+                .and_then(|t| t.as_array())
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
             cases: 200,
             seed: 1,
             force: false,

@@ -2,7 +2,12 @@
 //!
 //! The canonical form of a unit's interface is always a Rattle signature, whatever the
 //! original's language. Each type here has a wire encoding, an input generator and a view in
-//! contracts (`ℕ`, `ℤ`, `Bool`, `List ℕ`...).
+//! contracts (`ℕ`, `ℤ`, `Bool`, `List ℕ`, `ℕ × Bool`...).
+//!
+//! Structs are plain data: a name and named fields, declared in Rust syntax
+//! (`struct Point { x: i32, y: i32 }`). They come from the original's source (Rust structs,
+//! Python dataclasses, TypeScript interfaces) or from `--types`, and a project keeps their
+//! declarations in its manifest.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -86,11 +91,15 @@ impl IntKind {
     }
 }
 
+/// The longest array that a harness decodes. Its decoder is unrolled, element by element.
+pub const MAX_ARRAY: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ty {
     Int(IntKind),
     Bool,
     F64,
+    Char,
     /// `String` when owned, `&str` when borrowed.
     Str {
         borrowed: bool,
@@ -101,7 +110,21 @@ pub enum Ty {
         borrowed: bool,
         vec_ref: bool,
     },
+    /// `[T; N]`.
+    Array {
+        elem: Box<Ty>,
+        len: usize,
+    },
     Option(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    /// `(A, B, ...)`, with at least two elements.
+    Tuple(Vec<Ty>),
+    Struct {
+        name: String,
+        fields: Vec<(String, Ty)>,
+    },
+    /// `&T` for a type that isn't a string or a slice: `&Point`, `&(u8, u8)`, `&[u8; 4]`.
+    Ref(Box<Ty>),
     Unit,
 }
 
@@ -109,8 +132,24 @@ impl Ty {
     pub fn is_borrowed(&self) -> bool {
         matches!(
             self,
-            Ty::Str { borrowed: true } | Ty::List { borrowed: true, .. }
+            Ty::Str { borrowed: true } | Ty::List { borrowed: true, .. } | Ty::Ref(_)
         )
+    }
+
+    /// Whether the type, or a part of it, is borrowed.
+    fn has_borrow(&self) -> bool {
+        self.is_borrowed() || self.children().iter().any(|c| c.has_borrow())
+    }
+
+    fn children(&self) -> Vec<&Ty> {
+        match self {
+            Ty::List { elem, .. } | Ty::Array { elem, .. } => vec![elem],
+            Ty::Option(t) | Ty::Ref(t) => vec![t],
+            Ty::Result(a, b) => vec![a, b],
+            Ty::Tuple(ts) => ts.iter().collect(),
+            Ty::Struct { fields, .. } => fields.iter().map(|(_, t)| t).collect(),
+            _ => vec![],
+        }
     }
 
     /// The owned type that holds a value of this type in a harness.
@@ -122,20 +161,38 @@ impl Ty {
                 borrowed: false,
                 vec_ref: false,
             },
+            Ty::Array { elem, len } => Ty::Array {
+                elem: Box::new(elem.owned()),
+                len: *len,
+            },
             Ty::Option(t) => Ty::Option(Box::new(t.owned())),
+            Ty::Result(a, b) => Ty::Result(Box::new(a.owned()), Box::new(b.owned())),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(Ty::owned).collect()),
+            Ty::Ref(t) => t.owned(),
             t => t.clone(),
         }
     }
 
-    /// A short, unique name for generated helper functions.
+    /// A short, unique name for generated helper functions. Each prefix says how many names
+    /// follow it, so the names can't collide.
     pub fn mangle(&self) -> String {
         match self {
             Ty::Int(k) => k.name().to_string(),
             Ty::Bool => "bool".into(),
             Ty::F64 => "f64".into(),
+            Ty::Char => "char".into(),
             Ty::Str { .. } => "str".into(),
             Ty::List { elem, .. } => format!("list_{}", elem.mangle()),
+            Ty::Array { elem, len } => format!("arr{len}_{}", elem.mangle()),
             Ty::Option(t) => format!("opt_{}", t.mangle()),
+            Ty::Result(a, b) => format!("res_{}_{}", a.mangle(), b.mangle()),
+            Ty::Tuple(ts) => format!(
+                "tup{}_{}",
+                ts.len(),
+                ts.iter().map(Ty::mangle).collect::<Vec<_>>().join("_")
+            ),
+            Ty::Struct { name, .. } => format!("st_{name}"),
+            Ty::Ref(t) => t.mangle(),
             Ty::Unit => "unit".into(),
         }
     }
@@ -144,13 +201,42 @@ impl Ty {
     pub fn antt(&self) -> String {
         match self {
             Ty::Int(k) if k.signed() => "ℤ".into(),
-            Ty::Int(_) => "ℕ".into(),
+            Ty::Int(_) | Ty::Char => "ℕ".into(),
             Ty::Bool => "Bool".into(),
             Ty::F64 => "Float".into(),
             Ty::Str { .. } => "List ℕ".into(),
-            Ty::List { elem, .. } => format!("List {}", paren(&elem.antt())),
+            Ty::List { elem, .. } | Ty::Array { elem, .. } => {
+                format!("List {}", paren(&elem.antt()))
+            }
             Ty::Option(t) => format!("Option {}", paren(&t.antt())),
+            Ty::Result(a, b) => format!("Result {} {}", paren(&a.antt()), paren(&b.antt())),
+            Ty::Tuple(ts) => ts
+                .iter()
+                .map(|t| paren(&t.antt()))
+                .collect::<Vec<_>>()
+                .join(" × "),
+            Ty::Struct { name, .. } => name.clone(),
+            Ty::Ref(t) => t.antt(),
             Ty::Unit => "⊤".into(),
+        }
+    }
+
+    /// The names a spec file has to import for this type: `Result` and its constructors from
+    /// the prelude, and structs from the port's `types`.
+    pub fn antt_imports(&self, prelude: &mut Vec<String>, structs: &mut Vec<String>) {
+        match self {
+            Ty::Result(..) => {
+                for n in ["Err", "Ok", "Result"] {
+                    if !prelude.iter().any(|p| p == n) {
+                        prelude.push(n.to_string());
+                    }
+                }
+            }
+            Ty::Struct { name, .. } if !structs.contains(name) => structs.push(name.clone()),
+            _ => {}
+        }
+        for c in self.children() {
+            c.antt_imports(prelude, structs);
         }
     }
 
@@ -162,19 +248,81 @@ impl Ty {
             }
             Ty::Bool => json!({"k": "bool"}),
             Ty::F64 => json!({"k": "f64"}),
+            Ty::Char => json!({"k": "char"}),
             Ty::Str { .. } => json!({"k": "str"}),
             Ty::List { elem, .. } => json!({"k": "list", "elem": elem.descriptor()}),
+            Ty::Array { elem, len } => {
+                json!({"k": "list", "elem": elem.descriptor(), "len": len})
+            }
             Ty::Option(t) => json!({"k": "opt", "inner": t.descriptor()}),
+            Ty::Result(a, b) => json!({"k": "res", "ok": a.descriptor(), "err": b.descriptor()}),
+            Ty::Tuple(ts) => {
+                json!({"k": "tup", "elems": ts.iter().map(Ty::descriptor).collect::<Vec<_>>()})
+            }
+            Ty::Struct { name, fields } => json!({
+                "k": "struct",
+                "name": name,
+                "fields": fields.iter().map(|(n, t)| json!([n, t.descriptor()])).collect::<Vec<_>>(),
+            }),
+            Ty::Ref(t) => t.descriptor(),
             Ty::Unit => json!({"k": "unit"}),
         }
     }
 
     pub fn contains_f64(&self) -> bool {
+        matches!(self, Ty::F64) || self.children().iter().any(|c| c.contains_f64())
+    }
+
+    pub fn contains_result(&self) -> bool {
+        matches!(self, Ty::Result(..)) || self.children().iter().any(|c| c.contains_result())
+    }
+
+    /// The type in Rust syntax, with structs named under `prefix` (`port::Point`).
+    pub fn rust(&self, prefix: &str) -> String {
         match self {
-            Ty::F64 => true,
-            Ty::List { elem, .. } => elem.contains_f64(),
-            Ty::Option(t) => t.contains_f64(),
-            _ => false,
+            Ty::Int(k) => k.name().into(),
+            Ty::Bool => "bool".into(),
+            Ty::F64 => "f64".into(),
+            Ty::Char => "char".into(),
+            Ty::Str { borrowed: true } => "&str".into(),
+            Ty::Str { borrowed: false } => "String".into(),
+            Ty::List {
+                elem,
+                borrowed: true,
+                vec_ref: true,
+            } => format!("&Vec<{}>", elem.rust(prefix)),
+            Ty::List {
+                elem,
+                borrowed: true,
+                vec_ref: false,
+            } => format!("&[{}]", elem.rust(prefix)),
+            Ty::List { elem, .. } => format!("Vec<{}>", elem.rust(prefix)),
+            Ty::Array { elem, len } => format!("[{}; {len}]", elem.rust(prefix)),
+            Ty::Option(t) => format!("Option<{}>", t.rust(prefix)),
+            Ty::Result(a, b) => format!("Result<{}, {}>", a.rust(prefix), b.rust(prefix)),
+            Ty::Tuple(ts) => format!(
+                "({})",
+                ts.iter()
+                    .map(|t| t.rust(prefix))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Ty::Struct { name, .. } if prefix.is_empty() => name.clone(),
+            Ty::Struct { name, .. } => format!("{prefix}::{name}"),
+            Ty::Ref(t) => format!("&{}", t.rust(prefix)),
+            Ty::Unit => "()".into(),
+        }
+    }
+
+    /// Every struct this type mentions, each after the structs its fields use.
+    pub fn collect_structs(&self, out: &mut Vec<(String, Vec<(String, Ty)>)>) {
+        for c in self.children() {
+            c.collect_structs(out);
+        }
+        if let Ty::Struct { name, fields } = self
+            && !out.iter().any(|(n, _)| n == name)
+        {
+            out.push((name.clone(), fields.clone()));
         }
     }
 }
@@ -189,26 +337,7 @@ fn paren(s: &str) -> String {
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Ty::Int(k) => write!(f, "{}", k.name()),
-            Ty::Bool => write!(f, "bool"),
-            Ty::F64 => write!(f, "f64"),
-            Ty::Str { borrowed: true } => write!(f, "&str"),
-            Ty::Str { borrowed: false } => write!(f, "String"),
-            Ty::List {
-                elem,
-                borrowed: true,
-                vec_ref: true,
-            } => write!(f, "&Vec<{elem}>"),
-            Ty::List {
-                elem,
-                borrowed: true,
-                vec_ref: false,
-            } => write!(f, "&[{elem}]"),
-            Ty::List { elem, .. } => write!(f, "Vec<{elem}>"),
-            Ty::Option(t) => write!(f, "Option<{t}>"),
-            Ty::Unit => write!(f, "()"),
-        }
+        write!(f, "{}", self.rust(""))
     }
 }
 
@@ -216,6 +345,27 @@ impl fmt::Display for Ty {
 pub struct Param {
     pub name: String,
     pub ty: Ty,
+    /// A `&mut` parameter. Its type is then the owned type (`Vec<T>`, `String`, `Point`), or
+    /// a borrowed list for `&mut [T]`. Its value after the call is part of the output.
+    pub mutable: bool,
+}
+
+impl Param {
+    pub fn new(name: impl Into<String>, ty: Ty) -> Param {
+        Param {
+            name: name.into(),
+            ty,
+            mutable: false,
+        }
+    }
+
+    pub fn ty_text(&self) -> String {
+        match (&self.ty, self.mutable) {
+            (Ty::List { elem, .. }, true) if self.ty.is_borrowed() => format!("&mut [{elem}]"),
+            (t, true) => format!("&mut {t}"),
+            (t, false) => t.to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,7 +382,7 @@ impl fmt::Display for Signature {
             if i > 0 {
                 write!(f, ", ")?;
             }
-            write!(f, "{}: {}", p.name, p.ty)?;
+            write!(f, "{}: {}", p.name, p.ty_text())?;
         }
         write!(f, ")")?;
         if self.ret != Ty::Unit {
@@ -242,8 +392,32 @@ impl fmt::Display for Signature {
     }
 }
 
+/// A struct declaration as written, before its field types are resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StructDecl {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
+}
+
+impl StructDecl {
+    pub fn text(&self) -> String {
+        let fields: Vec<String> = self
+            .fields
+            .iter()
+            .map(|(n, t)| format!("{n}: {t}"))
+            .collect();
+        format!("struct {} {{ {} }}", self.name, fields.join(", "))
+    }
+}
+
 impl Signature {
+    #[cfg(test)]
     pub fn parse(text: &str) -> Result<Signature> {
+        Signature::parse_with(text, &[])
+    }
+
+    /// Parses a signature whose types may name the structs in `env`.
+    pub fn parse_with(text: &str, env: &[StructDecl]) -> Result<Signature> {
         let t = text.trim();
         let t = t.strip_prefix("pub ").unwrap_or(t).trim_start();
         let t = t
@@ -272,17 +446,9 @@ impl Signature {
             if pname == "self" || pname.ends_with("self") {
                 bail!("methods can't be bridged yet: wrap `{name}` in a free function");
             }
-            let ty = parse_ty(part[colon + 1..].trim())
+            let param = parse_param(pname, part[colon + 1..].trim(), env)
                 .with_context(|| format!("in parameter `{pname}`"))?;
-            if let Ty::List { elem, .. } = &ty
-                && elem.is_borrowed()
-            {
-                bail!("a list of borrowed values (`{ty}`) can't be bridged; use Vec<String>");
-            }
-            params.push(Param {
-                name: pname.to_string(),
-                ty,
-            });
+            params.push(param);
         }
         let rest = t[close + 1..].trim();
         let rest = rest.split(" where ").next().unwrap_or(rest);
@@ -294,22 +460,24 @@ impl Signature {
         let ret = if let Some(r) = rest.strip_prefix("->") {
             // Stop at a contract clause, if a whole Rattle header was given.
             let r = cut_at_clause(r);
-            parse_ty(r.trim()).context("in the return type")?
+            parse_ty_in(r.trim(), env).context("in the return type")?
         } else {
             Ty::Unit
         };
-        if ret.is_borrowed() {
+        if ret.has_borrow() {
             bail!("a borrowed return type (`{ret}`) can't be bridged; return an owned value");
         }
         Ok(Signature { name, params, ret })
     }
 
-    /// The arguments as a clause names them: `x`, `xs.now` for a `&`.
+    /// The arguments as a clause names them: `x`, `xs.now` for a `&`, `v.old` for a `&mut`.
     pub fn clause_args(&self) -> Vec<String> {
         self.params
             .iter()
             .map(|p| {
-                if p.ty.is_borrowed() {
+                if p.mutable {
+                    format!("{}.old", p.name)
+                } else if p.ty.is_borrowed() {
                     format!("{}.now", p.name)
                 } else {
                     p.name.clone()
@@ -318,9 +486,89 @@ impl Signature {
             .collect()
     }
 
+    pub fn mutables(&self) -> Vec<&Param> {
+        self.params.iter().filter(|p| p.mutable).collect()
+    }
+
+    /// What a call gives back: the return value, and then the final value of each `&mut`
+    /// parameter, as a tuple. Without `&mut` parameters it is just the return type.
+    pub fn out_ty(&self) -> Ty {
+        let muts = self.mutables();
+        if muts.is_empty() {
+            return self.ret.clone();
+        }
+        let mut ts = vec![self.ret.clone()];
+        ts.extend(muts.iter().map(|p| p.ty.owned()));
+        Ty::Tuple(ts)
+    }
+
     pub fn contains_f64(&self) -> bool {
         self.ret.contains_f64() || self.params.iter().any(|p| p.ty.contains_f64())
     }
+
+    /// The declarations of every struct the signature uses, each after those it depends on.
+    pub fn struct_decls(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for p in &self.params {
+            p.ty.collect_structs(&mut found);
+        }
+        self.ret.collect_structs(&mut found);
+        found
+            .into_iter()
+            .map(|(name, fields)| {
+                let fields: Vec<(String, String)> = fields
+                    .into_iter()
+                    .map(|(n, t)| (n, t.to_string()))
+                    .collect();
+                StructDecl { name, fields }.text()
+            })
+            .collect()
+    }
+}
+
+fn parse_param(pname: &str, ty_text: &str, env: &[StructDecl]) -> Result<Param> {
+    let ty_text = strip_lifetimes(ty_text.trim());
+    if let Some(inner) = ty_text.strip_prefix("&mut ") {
+        let inner = inner.trim();
+        let ty = if let Some(elem) = inner.strip_prefix('[').and_then(|r| r.strip_suffix(']'))
+            && !elem.contains(';')
+        {
+            Ty::List {
+                elem: Box::new(parse_ty_in(elem, env)?),
+                borrowed: true,
+                vec_ref: false,
+            }
+        } else {
+            let t = parse_ty_in(inner, env)?;
+            if t.has_borrow() {
+                bail!(
+                    "`&mut {inner}` can't be bridged: a `&mut` parameter has to own its value (`&mut String`, `&mut Vec<T>`, `&mut [T]`)"
+                );
+            }
+            t
+        };
+        if let Ty::List { elem, .. } = &ty
+            && elem.has_borrow()
+        {
+            bail!("a list of borrowed values can't be bridged");
+        }
+        return Ok(Param {
+            name: pname.to_string(),
+            ty,
+            mutable: true,
+        });
+    }
+    let ty = parse_ty_in(&ty_text, env)?;
+    let inner_borrow = match &ty {
+        Ty::List { elem, .. } => elem.has_borrow(),
+        Ty::Ref(t) => t.has_borrow(),
+        Ty::Str { .. } => false,
+        t => t.has_borrow(),
+    };
+    if inner_borrow {
+        bail!("`{ty}` holds a borrowed value, which can't be bridged; use owned values inside");
+    }
+    Ok(Param::new(pname, ty))
 }
 
 fn cut_at_clause(r: &str) -> &str {
@@ -397,11 +645,24 @@ pub fn split_top(s: &str, sep: char) -> Vec<String> {
     out
 }
 
+#[cfg(test)]
 pub fn parse_ty(s: &str) -> Result<Ty> {
+    parse_ty_in(s, &[])
+}
+
+pub fn parse_ty_in(s: &str, env: &[StructDecl]) -> Result<Ty> {
+    resolve(s, env, 0)
+}
+
+fn resolve(s: &str, env: &[StructDecl], depth: usize) -> Result<Ty> {
+    if depth > 32 {
+        bail!("types nest too deeply (is a struct recursive? recursive types can't be bridged)");
+    }
     let s = s.trim();
     // Drop lifetimes: `&'a str` → `&str`.
     let s = strip_lifetimes(s);
     let s = s.as_str();
+    let sub = |t: &str| resolve(t, env, depth + 1);
     if s == "()" || s.is_empty() {
         return Ok(Ty::Unit);
     }
@@ -411,49 +672,127 @@ pub fn parse_ty(s: &str) -> Result<Ty> {
     match s {
         "bool" => return Ok(Ty::Bool),
         "f64" => return Ok(Ty::F64),
+        "char" => return Ok(Ty::Char),
         "String" => return Ok(Ty::Str { borrowed: false }),
         "&str" | "&String" => return Ok(Ty::Str { borrowed: true }),
         "f32" => bail!("f32 isn't supported by the wire format yet; use f64"),
-        "char" => bail!("char isn't supported by the wire format yet; use u32 or String"),
         _ => {}
     }
     if let Some(inner) = s.strip_prefix("&mut ") {
-        bail!("`&mut {inner}` parameters can't be bridged yet: return the new value instead");
+        bail!("`&mut {inner}` is only bridged as a parameter, not inside another type");
     }
-    if let Some(inner) = s.strip_prefix("&[").and_then(|r| r.strip_suffix(']')) {
+    if let Some(inner) = s.strip_prefix("&[").and_then(|r| r.strip_suffix(']'))
+        && !inner.contains(';')
+    {
         return Ok(Ty::List {
-            elem: Box::new(parse_ty(inner)?),
+            elem: Box::new(sub(inner)?),
             borrowed: true,
             vec_ref: false,
         });
     }
     if let Some(inner) = s.strip_prefix("&Vec<").and_then(|r| r.strip_suffix('>')) {
         return Ok(Ty::List {
-            elem: Box::new(parse_ty(inner)?),
+            elem: Box::new(sub(inner)?),
             borrowed: true,
             vec_ref: true,
         });
     }
-    if let Some(inner) = s.strip_prefix("Vec<").and_then(|r| r.strip_suffix('>')) {
+    if let Some(inner) = s.strip_prefix('&') {
+        let t = sub(inner)?;
+        if t.is_borrowed() {
+            bail!("`&{inner}` borrows a borrow, which can't be bridged");
+        }
+        return Ok(Ty::Ref(Box::new(t)));
+    }
+    if let Some(inner) = generic(s, "Vec") {
         return Ok(Ty::List {
-            elem: Box::new(parse_ty(inner)?),
+            elem: Box::new(sub(inner)?),
             borrowed: false,
             vec_ref: false,
         });
     }
-    if let Some(inner) = s.strip_prefix("Option<").and_then(|r| r.strip_suffix('>')) {
-        let t = parse_ty(inner)?;
+    if let Some(inner) = generic(s, "Box") {
+        bail!("`Box<{inner}>` can't be bridged; take the value itself");
+    }
+    if let Some(inner) = generic(s, "Option") {
+        let t = sub(inner)?;
         if matches!(t, Ty::Option(_)) {
             bail!("nested Option can't be bridged");
         }
-        if t.is_borrowed() {
-            bail!("Option of a borrowed value can't be bridged; use Option<String>");
-        }
         return Ok(Ty::Option(Box::new(t)));
     }
+    if let Some(inner) = generic(s, "Result") {
+        let parts = split_top(inner, ',');
+        if parts.len() != 2 {
+            bail!("`Result<{inner}>` needs both types, as in Result<u32, String>");
+        }
+        return Ok(Ty::Result(
+            Box::new(sub(&parts[0])?),
+            Box::new(sub(&parts[1])?),
+        ));
+    }
+    if let Some(inner) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        let parts = split_top(inner, ';');
+        if parts.len() != 2 {
+            bail!("`[{inner}]` is a slice: write `&[{inner}]`, or `[T; N]` for an array");
+        }
+        let len: usize = parts[1]
+            .trim()
+            .parse()
+            .with_context(|| format!("the length of `{s}` has to be a number"))?;
+        if len > MAX_ARRAY {
+            bail!("arrays longer than {MAX_ARRAY} can't be bridged; take a slice");
+        }
+        return Ok(Ty::Array {
+            elem: Box::new(sub(&parts[0])?),
+            len,
+        });
+    }
+    if let Some(inner) = s.strip_prefix('(').and_then(|r| r.strip_suffix(')')) {
+        let parts: Vec<String> = split_top(inner, ',')
+            .into_iter()
+            .filter(|p| !p.trim().is_empty())
+            .collect();
+        if parts.len() == 1 {
+            return sub(&parts[0]);
+        }
+        let ts = parts.iter().map(|p| sub(p)).collect::<Result<Vec<_>>>()?;
+        return Ok(Ty::Tuple(ts));
+    }
+    // A struct, possibly named with a path: `crate::geo::Point`.
+    let last = s.rsplit("::").next().unwrap_or(s);
+    if is_ident(last) {
+        if let Some(d) = env.iter().find(|d| d.name == last) {
+            let mut fields = Vec::new();
+            for (n, t) in &d.fields {
+                let ft = sub(t).with_context(|| format!("in field `{n}` of `{last}`"))?;
+                if ft.has_borrow() {
+                    bail!("field `{n}` of `{last}` is borrowed, which can't be bridged");
+                }
+                fields.push((n.clone(), ft));
+            }
+            if fields.is_empty() {
+                bail!("`{last}` has no fields to compare");
+            }
+            return Ok(Ty::Struct {
+                name: last.to_string(),
+                fields,
+            });
+        }
+        if last.starts_with(|c: char| c.is_ascii_uppercase()) {
+            bail!(
+                "type `{s}` isn't declared: pass its declaration with --types \"struct {last} {{ field: T, .. }}\""
+            );
+        }
+    }
     bail!(
-        "type `{s}` isn't supported by the wire format. Supported: integers, bool, f64, String/&str, Vec<T>/&[T], Option<T>, ()"
+        "type `{s}` isn't supported by the wire format. Supported: integers, bool, f64, char, String/&str, Vec<T>/&[T], [T; N], tuples, Option<T>, Result<T, E>, plain structs, ()"
     )
+}
+
+/// `Name<inner>` → `inner`.
+fn generic<'a>(s: &'a str, name: &str) -> Option<&'a str> {
+    s.strip_prefix(name)?.strip_prefix('<')?.strip_suffix('>')
 }
 
 fn strip_lifetimes(s: &str) -> String {
@@ -475,28 +814,140 @@ fn strip_lifetimes(s: &str) -> String {
         }
         out.push(c);
     }
-    out.replace("& ", "&")
+    let out = out.replace("& ", "&").replace("&mut", "&mut ");
+    // `&mut  T` from the line above.
+    out.replace("&mut  ", "&mut ")
+}
+
+/// Reads `struct Name { field: T, .. }` declarations from Rust text. Tuple structs, unit
+/// structs and generic structs are skipped: they can't be bridged as plain data.
+pub fn parse_structs(text: &str) -> Vec<StructDecl> {
+    let code = crate::source::mask(text);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "struct", from) {
+        from = at + 6;
+        let rest = &code[from..];
+        let name_len = rest
+            .trim_start()
+            .find(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
+            .unwrap_or(rest.trim_start().len());
+        let lead = rest.len() - rest.trim_start().len();
+        let name = rest[lead..lead + name_len].to_string();
+        let after = rest[lead + name_len..].trim_start();
+        if !is_ident(&name) || !after.starts_with('{') {
+            continue;
+        }
+        let open = from + lead + name_len + (rest[lead + name_len..].len() - after.len());
+        let Some(close) = matching(&code, open) else {
+            continue;
+        };
+        let body = &code[open + 1..close];
+        let mut fields = Vec::new();
+        let mut ok = true;
+        for part in split_top(&strip_attrs(body), ',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            let part = part.strip_prefix("pub(crate)").unwrap_or(part).trim();
+            let part = part.strip_prefix("pub ").unwrap_or(part).trim();
+            let Some((n, t)) = part.split_once(':') else {
+                ok = false;
+                break;
+            };
+            fields.push((
+                n.trim().to_string(),
+                crate::source::collapse(t.trim()).to_string(),
+            ));
+        }
+        if ok && !fields.is_empty() {
+            out.push(StructDecl { name, fields });
+        }
+        from = close;
+    }
+    out
+}
+
+/// Removes `#[..]` attributes from a struct's body, which is already masked.
+fn strip_attrs(body: &str) -> String {
+    let mut out = String::new();
+    let b = body.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'#'
+            && b.get(i + 1) == Some(&b'[')
+            && let Some(close) = matching(body, i + 1)
+        {
+            i = close + 1;
+            continue;
+        }
+        let ch = body[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Reads declarations given on the command line or kept in a manifest. Each is
+/// `struct Name { field: T, .. }`; several can be given in one text.
+pub fn parse_decls(texts: &[String]) -> Result<Vec<StructDecl>> {
+    let mut out = Vec::new();
+    for t in texts {
+        let found = parse_structs(t);
+        if found.is_empty() {
+            bail!("`{t}` isn't a struct declaration like `struct Point {{ x: i32, y: i32 }}`");
+        }
+        out.extend(found);
+    }
+    Ok(out)
+}
+
+/// What inference found: the signature, and the declarations of the structs it uses.
+pub struct Inferred {
+    pub sig: Signature,
+    pub types: Vec<String>,
 }
 
 /// Infers a signature from the original's source, for the languages that carry types.
-pub fn infer(lang: &str, source: &str, function: &str) -> Result<Signature> {
-    match lang {
-        "rust" => infer_rust(source, function),
-        "python" => infer_python(source, function),
-        "typescript" | "javascript" => infer_ts(source, function),
+/// `extra` declarations take precedence over structs found in the source.
+pub fn infer(lang: &str, source: &str, function: &str, extra: &[StructDecl]) -> Result<Inferred> {
+    let mut env: Vec<StructDecl> = extra.to_vec();
+    for d in source_structs(lang, source) {
+        if !env.iter().any(|e| e.name == d.name) {
+            env.push(d);
+        }
+    }
+    let sig = match lang {
+        "rust" => infer_rust(source, function, &env)?,
+        "python" => infer_python(source, function, &env)?,
+        "typescript" | "javascript" => infer_ts(source, function, &env)?,
         other => {
             bail!("can't infer a signature from {other}: pass --sig \"fn {function}(..) -> ..\"")
         }
+    };
+    let types = sig.struct_decls();
+    Ok(Inferred { sig, types })
+}
+
+/// The structs that a source file declares, as Rust declarations: Rust structs, Python
+/// dataclasses and named tuples, TypeScript interfaces and object types.
+pub fn source_structs(lang: &str, source: &str) -> Vec<StructDecl> {
+    match lang {
+        "rust" => parse_structs(source),
+        "python" => python_dataclasses(source),
+        "typescript" | "javascript" => ts_interfaces(source),
+        _ => vec![],
     }
 }
 
-fn infer_rust(source: &str, function: &str) -> Result<Signature> {
+fn infer_rust(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
     let header = crate::source::rust_fn_header(source, function)
         .with_context(|| format!("no `fn {function}` in the Rust source"))?;
-    Signature::parse(&header)
+    Signature::parse_with(&header, env)
 }
 
-fn infer_python(source: &str, function: &str) -> Result<Signature> {
+fn infer_python(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
     let needle = format!("def {function}(");
     let start = source
         .find(&needle)
@@ -519,13 +970,10 @@ fn infer_python(source: &str, function: &str) -> Result<Signature> {
                 "parameter `{part}` of `{function}` has no type hint: add one, or pass --sig \"fn {function}(..) -> ..\""
             );
         };
-        params.push(Param {
-            name: pname.trim().to_string(),
-            ty: py_ty(ann.trim(), true)?,
-        });
+        params.push(Param::new(pname.trim(), py_ty(ann.trim(), true, env)?));
     }
     let ret = match ret_text.strip_prefix("->") {
-        Some(r) => py_ty(r.trim(), false)?,
+        Some(r) => py_ty(r.trim(), false, env)?,
         None => bail!("`{function}` has no return annotation: add one, or pass --sig"),
     };
     Ok(Signature {
@@ -535,26 +983,52 @@ fn infer_python(source: &str, function: &str) -> Result<Signature> {
     })
 }
 
-fn py_ty(ann: &str, arg: bool) -> Result<Ty> {
-    let a = ann.replace(' ', "");
+/// The Rattle type for a Python annotation. `arg`: a parameter, which borrows strings and
+/// lists.
+fn py_ty(ann: &str, arg: bool, env: &[StructDecl]) -> Result<Ty> {
+    let a = ann.replace(' ', "").replace(['"', '\''], "");
     if let Some(inner) = a
         .strip_prefix("Optional[")
         .and_then(|r| r.strip_suffix(']'))
     {
-        return Ok(Ty::Option(Box::new(py_ty(inner, false)?)));
+        return Ok(Ty::Option(Box::new(py_ty(inner, false, env)?)));
     }
     if let Some(inner) = a.strip_suffix("|None").or_else(|| a.strip_prefix("None|")) {
-        return Ok(Ty::Option(Box::new(py_ty(inner, false)?)));
+        return Ok(Ty::Option(Box::new(py_ty(inner, false, env)?)));
     }
-    for prefix in ["list[", "List[", "Sequence[", "tuple[", "Tuple["] {
+    for prefix in ["tuple[", "Tuple["] {
         if let Some(inner) = a.strip_prefix(prefix).and_then(|r| r.strip_suffix(']')) {
-            let inner = inner.trim_end_matches(",...");
+            if let Some(elem) = inner.strip_suffix(",...") {
+                return Ok(Ty::List {
+                    elem: Box::new(py_ty(elem, false, env)?),
+                    borrowed: arg,
+                    vec_ref: false,
+                });
+            }
+            let ts = split_top(inner, ',')
+                .iter()
+                .map(|t| py_ty(t, false, env))
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(match ts.len() {
+                0 => Ty::Unit,
+                1 => ts.into_iter().next().unwrap(),
+                _ if arg => Ty::Ref(Box::new(Ty::Tuple(ts))),
+                _ => Ty::Tuple(ts),
+            });
+        }
+    }
+    for prefix in ["list[", "List[", "Sequence["] {
+        if let Some(inner) = a.strip_prefix(prefix).and_then(|r| r.strip_suffix(']')) {
             return Ok(Ty::List {
-                elem: Box::new(py_ty(inner, false)?),
+                elem: Box::new(py_ty(inner, false, env)?),
                 borrowed: arg,
                 vec_ref: false,
             });
         }
+    }
+    if let Some(d) = env.iter().find(|d| d.name == a) {
+        let t = resolve(&d.name, env, 0)?;
+        return Ok(if arg { Ty::Ref(Box::new(t)) } else { t });
     }
     Ok(match a.as_str() {
         "int" => Ty::Int(IntKind::I64),
@@ -562,11 +1036,115 @@ fn py_ty(ann: &str, arg: bool) -> Result<Ty> {
         "float" => Ty::F64,
         "str" => Ty::Str { borrowed: arg },
         "None" => Ty::Unit,
-        other => bail!("Python type `{other}` has no default mapping; pass --sig"),
+        other => bail!(
+            "Python type `{other}` has no default mapping; pass --sig (and --types for a class)"
+        ),
     })
 }
 
-fn infer_ts(source: &str, function: &str) -> Result<Signature> {
+/// `@dataclass` classes and `NamedTuple`s, as Rust struct declarations.
+fn python_dataclasses(source: &str) -> Vec<StructDecl> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim_start();
+        let indent = lines[i].len() - line.len();
+        let decorated = i > 0 && lines[i - 1].trim_start().starts_with("@dataclass");
+        if let Some(rest) = line.strip_prefix("class ") {
+            let name: String = rest
+                .chars()
+                .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+                .collect();
+            let named_tuple = rest.contains("NamedTuple");
+            if (decorated || named_tuple) && !name.is_empty() {
+                let mut fields = Vec::new();
+                let mut j = i + 1;
+                while j < lines.len() {
+                    let l = lines[j];
+                    let t = l.trim_start();
+                    if t.is_empty() || t.starts_with('#') || t.starts_with("\"\"\"") {
+                        j += 1;
+                        continue;
+                    }
+                    if l.len() - t.len() <= indent {
+                        break;
+                    }
+                    if t.starts_with("def ") || t.starts_with('@') {
+                        break;
+                    }
+                    if let Some((n, ann)) = t.split_once(':') {
+                        let n = n.trim();
+                        let ann = ann.split('=').next().unwrap_or("").trim();
+                        if is_ident(n) && !ann.is_empty() {
+                            fields.push((n.to_string(), ann.to_string()));
+                        }
+                    }
+                    j += 1;
+                }
+                if !fields.is_empty() {
+                    out.push((name, fields));
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Field annotations are Python: map them now that every class name is known.
+    let names: Vec<StructDecl> = out
+        .iter()
+        .map(|(n, _)| StructDecl {
+            name: n.clone(),
+            fields: vec![],
+        })
+        .collect();
+    out.into_iter()
+        .filter_map(|(name, fields)| {
+            let mut mapped = Vec::new();
+            for (n, ann) in fields {
+                let t = py_field(&ann, &names)?;
+                mapped.push((n, t));
+            }
+            Some(StructDecl {
+                name,
+                fields: mapped,
+            })
+        })
+        .collect()
+}
+
+/// A Python field annotation as Rust type text, naming other classes by name.
+fn py_field(ann: &str, classes: &[StructDecl]) -> Option<String> {
+    let a = ann.replace(' ', "").replace(['"', '\''], "");
+    if classes.iter().any(|c| c.name == a) {
+        return Some(a);
+    }
+    if let Some(inner) = a
+        .strip_prefix("Optional[")
+        .and_then(|r| r.strip_suffix(']'))
+        .or_else(|| a.strip_suffix("|None"))
+    {
+        return Some(format!("Option<{}>", py_field(inner, classes)?));
+    }
+    for prefix in ["list[", "List[", "Sequence["] {
+        if let Some(inner) = a.strip_prefix(prefix).and_then(|r| r.strip_suffix(']')) {
+            return Some(format!("Vec<{}>", py_field(inner, classes)?));
+        }
+    }
+    Some(
+        match a.as_str() {
+            "int" => "i64",
+            "bool" => "bool",
+            "float" => "f64",
+            "str" => "String",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+fn infer_ts(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
     let candidates = [
         format!("function {function}("),
         format!("function {function} ("),
@@ -593,20 +1171,17 @@ fn infer_ts(source: &str, function: &str) -> Result<Signature> {
             bail!("parameter `{part}` has no type: pass --sig \"fn {function}(..) -> ..\"");
         };
         let optional = pname.trim().ends_with('?');
-        let mut ty = ts_ty(ann.trim(), true, true)?;
+        let mut ty = ts_ty(ann.trim(), true, true, env)?;
         if optional {
             ty = Ty::Option(Box::new(ty.owned()));
         }
-        params.push(Param {
-            name: pname.trim().trim_end_matches('?').to_string(),
-            ty,
-        });
+        params.push(Param::new(pname.trim().trim_end_matches('?'), ty));
     }
     let after = source[close + 1..].trim_start();
     let ret = match after.strip_prefix(':') {
         Some(r) => {
-            let end = r.find(['{', '=']).unwrap_or(r.len());
-            ts_ty(r[..end].trim(), false, false)?
+            let end = ts_type_end(r);
+            ts_ty(r[..end].trim(), false, false, env)?
         }
         None => bail!("`{function}` has no return type: add one, or pass --sig"),
     };
@@ -617,18 +1192,40 @@ fn infer_ts(source: &str, function: &str) -> Result<Signature> {
     })
 }
 
+/// Where a return type annotation ends: at the body's `{` or an arrow's `=>`, outside of
+/// brackets (`[number, string]` and `{ x: number }` are types).
+fn ts_type_end(r: &str) -> usize {
+    let mut depth = 0i32;
+    let b = r.as_bytes();
+    let mut seen = false;
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'[' | b'(' | b'<' => depth += 1,
+            b']' | b')' | b'>' if !(c == b'>' && i > 0 && b[i - 1] == b'=') => depth -= 1,
+            b'{' if depth == 0 && seen => return i,
+            b'=' if depth == 0 && b.get(i + 1) == Some(&b'>') => return i,
+            _ => {}
+        }
+        if !c.is_ascii_whitespace() {
+            seen = true;
+        }
+    }
+    r.len()
+}
+
 /// `arg`: a borrowed parameter. `narrow`: an input, where a JS number maps to `i32`, since
 /// every `i32` is exact as a double and bitwise operators work on 32 bits.
-fn ts_ty(ann: &str, arg: bool, narrow: bool) -> Result<Ty> {
+fn ts_ty(ann: &str, arg: bool, narrow: bool, env: &[StructDecl]) -> Result<Ty> {
     let a = ann.replace(' ', "");
+    let a = a.strip_prefix("readonly").unwrap_or(&a);
     for suffix in ["|null", "|undefined"] {
         if let Some(inner) = a.strip_suffix(suffix) {
-            return Ok(Ty::Option(Box::new(ts_ty(inner, false, narrow)?)));
+            return Ok(Ty::Option(Box::new(ts_ty(inner, false, narrow, env)?)));
         }
     }
     if let Some(inner) = a.strip_suffix("[]") {
         return Ok(Ty::List {
-            elem: Box::new(ts_ty(inner, false, narrow)?),
+            elem: Box::new(ts_ty(inner, false, narrow, env)?),
             borrowed: arg,
             vec_ref: false,
         });
@@ -639,12 +1236,29 @@ fn ts_ty(ann: &str, arg: bool, narrow: bool) -> Result<Ty> {
         .and_then(|r| r.strip_suffix('>'))
     {
         return Ok(Ty::List {
-            elem: Box::new(ts_ty(inner, false, narrow)?),
+            elem: Box::new(ts_ty(inner, false, narrow, env)?),
             borrowed: arg,
             vec_ref: false,
         });
     }
-    Ok(match a.as_str() {
+    if let Some(inner) = a.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+        let ts = split_top(inner, ',')
+            .iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| ts_ty(t, false, narrow, env))
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(match ts.len() {
+            0 => Ty::Unit,
+            1 => ts.into_iter().next().unwrap(),
+            _ if arg => Ty::Ref(Box::new(Ty::Tuple(ts))),
+            _ => Ty::Tuple(ts),
+        });
+    }
+    if let Some(d) = env.iter().find(|d| d.name == a) {
+        let t = resolve(&d.name, env, 0)?;
+        return Ok(if arg { Ty::Ref(Box::new(t)) } else { t });
+    }
+    Ok(match a {
         // A JS number is a double. Integers are the common case for ports; --sig says otherwise.
         "number" if narrow => Ty::Int(IntKind::I32),
         "number" => Ty::Int(IntKind::I64),
@@ -652,8 +1266,97 @@ fn ts_ty(ann: &str, arg: bool, narrow: bool) -> Result<Ty> {
         "boolean" => Ty::Bool,
         "string" => Ty::Str { borrowed: arg },
         "void" | "undefined" => Ty::Unit,
-        other => bail!("TypeScript type `{other}` has no default mapping; pass --sig"),
+        other => bail!(
+            "TypeScript type `{other}` has no default mapping; pass --sig (and --types for an interface)"
+        ),
     })
+}
+
+/// `interface Name { a: T; b: U }` and `type Name = { a: T, b: U }`, as Rust declarations.
+/// Numbers in fields are `i32`, as in parameters, so every value is exact in JS.
+fn ts_interfaces(source: &str) -> Vec<StructDecl> {
+    let code = crate::source::mask(source);
+    let mut raw = Vec::new();
+    for kw in ["interface", "type"] {
+        let mut from = 0;
+        while let Some(at) = crate::source::find_word(&code, kw, from) {
+            from = at + kw.len();
+            let rest = code[from..].trim_start();
+            let name: String = rest
+                .chars()
+                .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+                .collect();
+            let after = rest[name.len()..].trim_start();
+            let after = if kw == "type" {
+                match after.strip_prefix('=') {
+                    Some(a) => a.trim_start(),
+                    None => continue,
+                }
+            } else {
+                after
+            };
+            if name.is_empty() || !after.starts_with('{') {
+                continue;
+            }
+            let open = code.len() - after.len();
+            let Some(close) = matching(&code, open) else {
+                continue;
+            };
+            let body = source[open + 1..close].replace([';', '\n'], ",");
+            let mut fields = Vec::new();
+            for part in split_top(&body, ',') {
+                let part = part.trim();
+                if let Some((n, t)) = part.split_once(':') {
+                    let n = n.trim().trim_start_matches("readonly ").trim();
+                    if is_ident(n) {
+                        fields.push((n.to_string(), t.trim().to_string()));
+                    }
+                }
+            }
+            if !fields.is_empty() {
+                raw.push((name, fields));
+            }
+            from = close;
+        }
+    }
+    let names: Vec<String> = raw.iter().map(|(n, _)| n.clone()).collect();
+    raw.into_iter()
+        .filter_map(|(name, fields)| {
+            let mut mapped = Vec::new();
+            for (n, t) in fields {
+                mapped.push((n, ts_field(&t, &names)?));
+            }
+            Some(StructDecl {
+                name,
+                fields: mapped,
+            })
+        })
+        .collect()
+}
+
+fn ts_field(t: &str, names: &[String]) -> Option<String> {
+    let a = t.replace(' ', "");
+    if names.contains(&a) {
+        return Some(a);
+    }
+    for suffix in ["|null", "|undefined"] {
+        if let Some(inner) = a.strip_suffix(suffix) {
+            return Some(format!("Option<{}>", ts_field(inner, names)?));
+        }
+    }
+    if let Some(inner) = a.strip_suffix("[]") {
+        return Some(format!("Vec<{}>", ts_field(inner, names)?));
+    }
+    Some(
+        match a.as_str() {
+            "number" => "i32",
+            "bigint" => "i64",
+            "boolean" => "bool",
+            "string" => "String",
+            _ => return None,
+        }
+        .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -691,23 +1394,79 @@ mod tests {
     }
 
     #[test]
+    fn new_types_round_trip_as_text() {
+        for text in [
+            "fn f(c: char, t: (u8, String), a: [i16; 3]) -> Result<(bool, char), String>",
+            "fn g(p: &(u8, u8), xs: &[u8; 4]) -> Option<[u8; 2]>",
+            "fn h(v: &mut Vec<u32>, s: &mut [i8], n: &mut String) -> usize",
+            "fn k(r: Result<u8, ()>) -> ()",
+        ] {
+            let s = Signature::parse(text).unwrap();
+            let text = text.trim_end_matches(" -> ()");
+            assert_eq!(s.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn mutable_params_join_the_output() {
+        let s = Signature::parse("fn push_twice(v: &mut Vec<u8>, x: u8)").unwrap();
+        assert!(s.params[0].mutable);
+        assert_eq!(s.clause_args(), vec!["v.old", "x"]);
+        assert_eq!(s.out_ty().to_string(), "((), Vec<u8>)");
+        let s = Signature::parse("fn sort(xs: &mut [i32]) -> bool").unwrap();
+        assert_eq!(s.out_ty().to_string(), "(bool, Vec<i32>)");
+        assert!(Signature::parse("fn f(x: &mut &str)").is_err());
+    }
+
+    #[test]
+    fn structs_resolve_from_declarations() {
+        let env = parse_structs(
+            "#[derive(Clone)]\npub struct Point { pub x: i32, /* y */ pub y: i32 }\nstruct Seg { a: Point, b: Point, tag: Option<String> }\nstruct Wrap(u8);",
+        );
+        assert_eq!(env.len(), 2);
+        let s = Signature::parse_with("fn len(s: &Seg) -> Point", &env).unwrap();
+        assert!(matches!(&s.params[0].ty, Ty::Ref(t) if matches!(**t, Ty::Struct { .. })));
+        assert_eq!(
+            s.struct_decls(),
+            vec![
+                "struct Point { x: i32, y: i32 }",
+                "struct Seg { a: Point, b: Point, tag: Option<String> }"
+            ]
+        );
+        assert_eq!(s.params[0].ty.antt(), "Seg");
+        let err = Signature::parse("fn f(p: Point) -> u8").unwrap_err();
+        assert!(format!("{err:#}").contains("--types"));
+    }
+
+    #[test]
     fn infers_python() {
         let src = "def clamp(x: int, lo: int, hi: int) -> int:\n    return max(lo, min(x, hi))\n";
-        let s = infer("python", src, "clamp").unwrap();
+        let s = infer("python", src, "clamp", &[]).unwrap().sig;
         assert_eq!(s.to_string(), "fn clamp(x: i64, lo: i64, hi: i64) -> i64");
         let src = "def pick(xs: list[int], k: str | None = None) -> Optional[str]:\n    pass\n";
-        let s = infer("python", src, "pick").unwrap();
+        let s = infer("python", src, "pick", &[]).unwrap().sig;
         assert_eq!(
             s.to_string(),
             "fn pick(xs: &[i64], k: Option<String>) -> Option<String>"
         );
+        let src = "from dataclasses import dataclass\n\n@dataclass\nclass Point:\n    x: int\n    y: int = 0\n\ndef swap(p: Point, q: tuple[int, str]) -> tuple[Point, bool]:\n    pass\n";
+        let i = infer("python", src, "swap", &[]).unwrap();
+        assert_eq!(
+            i.sig.to_string(),
+            "fn swap(p: &Point, q: &(i64, String)) -> (Point, bool)"
+        );
+        assert_eq!(i.types, vec!["struct Point { x: i64, y: i64 }"]);
     }
 
     #[test]
     fn infers_typescript() {
         let src = "export function hasAt(text: string): boolean { return text.includes('@'); }";
-        let s = infer("typescript", src, "hasAt").unwrap();
+        let s = infer("typescript", src, "hasAt", &[]).unwrap().sig;
         assert_eq!(s.to_string(), "fn hasAt(text: &str) -> bool");
+        let src = "interface Box2 { w: number; h: number }\nexport function area(b: Box2): [number, boolean] { return [b.w * b.h, true]; }";
+        let i = infer("typescript", src, "area", &[]).unwrap();
+        assert_eq!(i.sig.to_string(), "fn area(b: &Box2) -> (i64, bool)");
+        assert_eq!(i.types, vec!["struct Box2 { w: i32, h: i32 }"]);
     }
 
     #[test]
@@ -715,5 +1474,11 @@ mod tests {
         assert_eq!(parse_ty("&[u32]").unwrap().antt(), "List ℕ");
         assert_eq!(parse_ty("Option<i32>").unwrap().antt(), "Option ℤ");
         assert_eq!(parse_ty("Vec<Vec<u8>>").unwrap().antt(), "List (List ℕ)");
+        assert_eq!(parse_ty("(u8, Vec<i8>)").unwrap().antt(), "ℕ × (List ℤ)");
+        assert_eq!(
+            parse_ty("Result<char, String>").unwrap().antt(),
+            "Result ℕ (List ℕ)"
+        );
+        assert_eq!(parse_ty("[bool; 4]").unwrap().antt(), "List Bool");
     }
 }

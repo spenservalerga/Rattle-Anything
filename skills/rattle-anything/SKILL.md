@@ -102,6 +102,9 @@ program that speaks the wire format (`rattle-anything explain wire`) and pass it
 
 ## Limits
 
-The wire format covers integers, `bool`, `f64`, `String`/`&str`, `Vec<T>`/`&[T]`, `Option<T>`
-and `()`, for free functions. Methods, generics, `&mut` parameters, structs and IO need a
-wrapper function with such a signature. Comparisons are on return values only.
+The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`, `Vec<T>`/`&[T]`,
+`[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs (named fields of these types),
+`&T` of any of them, and `()`, for free functions. A `&mut` parameter is compared by its final
+value as well as the return value. Structs are read from Rust structs, Python dataclasses and
+named tuples, and TypeScript interfaces; give others with `--types "struct P { x: i32 }"`.
+Methods, generics, trait objects and IO still need a wrapper function with such a signature.

@@ -93,6 +93,10 @@ const STRINGS: &[&str] = &[
     "crab 🦀",
     "0123456789",
     "a,b,,c",
+    "1,2",
+    "-7,40",
+    "3.5",
+    "42",
 ];
 
 const F64S: &[f64] = &[
@@ -145,6 +149,107 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             v
         }
         Ty::Unit => vec![Value::Null],
+        Ty::Char => CHARS.iter().map(|c| Value::String(c.to_string())).collect(),
+        Ty::Ref(t) => edge_values(t, opts),
+        Ty::Array { elem, len } => {
+            let e = edge_values(elem, opts);
+            let mut v = Vec::new();
+            for x in e.iter().take(4) {
+                v.push(Value::Array(vec![x.clone(); *len]));
+            }
+            if *len > 1 && e.len() > 1 {
+                v.push(Value::Array(
+                    (0..*len).map(|i| e[i % e.len()].clone()).collect(),
+                ));
+                v.push(Value::Array(
+                    (0..*len)
+                        .map(|i| e[(len - 1 - i) % e.len()].clone())
+                        .collect(),
+                ));
+            }
+            dedupe(v)
+        }
+        Ty::Tuple(ts) => {
+            let parts: Vec<Vec<Value>> = ts.iter().map(|t| edge_values(t, opts)).collect();
+            combos(&parts, Value::Array)
+        }
+        Ty::Struct { fields, .. } => {
+            let parts: Vec<Vec<Value>> = fields.iter().map(|(_, t)| edge_values(t, opts)).collect();
+            combos(&parts, |items| {
+                Value::Object(
+                    fields
+                        .iter()
+                        .zip(items)
+                        .map(|((f, _), x)| (f.clone(), x))
+                        .collect(),
+                )
+            })
+        }
+        Ty::Result(ok, err) => {
+            let mut v: Vec<Value> = edge_values(ok, opts)
+                .into_iter()
+                .take(4)
+                .map(|x| serde_json::json!({"ok": x}))
+                .collect();
+            v.extend(
+                edge_values(err, opts)
+                    .into_iter()
+                    .take(3)
+                    .map(|x| serde_json::json!({"err": x})),
+            );
+            v
+        }
+    }
+}
+
+const CHARS: &[char] = &[
+    'a',
+    'Z',
+    '0',
+    ' ',
+    '\n',
+    '@',
+    '\0',
+    'é',
+    'ß',
+    '日',
+    '🦀',
+    '\u{7f}',
+    '\u{d7ff}',
+    '\u{e000}',
+    '\u{10ffff}',
+];
+
+/// Each part's first edge, then each part across its edges with the others at their first.
+fn combos(parts: &[Vec<Value>], make: impl Fn(Vec<Value>) -> Value) -> Vec<Value> {
+    let first: Vec<Value> = parts.iter().map(|p| p[0].clone()).collect();
+    let mut v = vec![make(first.clone())];
+    for (i, p) in parts.iter().enumerate() {
+        for x in p.iter().skip(1).take(6) {
+            let mut items = first.clone();
+            items[i] = x.clone();
+            v.push(make(items));
+        }
+    }
+    dedupe(v)
+}
+
+fn dedupe(v: Vec<Value>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    v.into_iter()
+        .filter(|x| seen.insert(x.to_string()))
+        .collect()
+}
+
+fn random_char(rng: &mut Rng) -> char {
+    match rng.below(4) {
+        0 | 1 => (b' ' + rng.below(95) as u8) as char,
+        2 => CHARS[rng.below(CHARS.len() as u64) as usize],
+        _ => loop {
+            if let Some(c) = char::from_u32(rng.below(0x11_0000) as u32) {
+                break c;
+            }
+        },
     }
 }
 
@@ -199,6 +304,25 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
             }
         }
         Ty::Unit => Value::Null,
+        Ty::Char => Value::String(random_char(rng).to_string()),
+        Ty::Ref(t) => random_value(t, rng, opts),
+        Ty::Array { elem, len } => {
+            Value::Array((0..*len).map(|_| random_value(elem, rng, opts)).collect())
+        }
+        Ty::Tuple(ts) => Value::Array(ts.iter().map(|t| random_value(t, rng, opts)).collect()),
+        Ty::Struct { fields, .. } => Value::Object(
+            fields
+                .iter()
+                .map(|(f, t)| (f.clone(), random_value(t, rng, opts)))
+                .collect(),
+        ),
+        Ty::Result(ok, err) => {
+            if rng.chance(70) {
+                serde_json::json!({"ok": random_value(ok, rng, opts)})
+            } else {
+                serde_json::json!({"err": random_value(err, rng, opts)})
+            }
+        }
     }
 }
 
@@ -338,6 +462,35 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
         (Ty::Option(inner), Value::Null) => random_value(inner, rng, opts),
         (Ty::Option(_), _) if rng.chance(30) => Value::Null,
         (Ty::Option(inner), other) => nudge(inner, other, rng, opts),
+        (Ty::Ref(t), v) => nudge(t, v, rng, opts),
+        (Ty::Char, Value::String(c)) => {
+            let n = c.chars().next().map(|c| c as u32).unwrap_or(97);
+            let d = [1i64, -1, 32, -32][rng.below(4) as usize];
+            let m = (n as i64 + d).clamp(0, 0x10_ffff) as u32;
+            Value::String(char::from_u32(m).unwrap_or('a').to_string())
+        }
+        (Ty::Array { elem, .. }, Value::Array(items)) if !items.is_empty() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            items[i] = nudge(elem, &items[i], rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Tuple(ts), Value::Array(items)) if items.len() == ts.len() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            items[i] = nudge(&ts[i], &items[i], rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Struct { fields, .. }, Value::Object(map)) => {
+            let mut map = map.clone();
+            let (f, t) = &fields[rng.below(fields.len() as u64) as usize];
+            let old = map.get(f).cloned().unwrap_or(Value::Null);
+            map.insert(f.clone(), nudge(t, &old, rng, opts));
+            Value::Object(map)
+        }
+        (Ty::Result(ok, _), Value::Object(map)) if map.contains_key("ok") && rng.chance(70) => {
+            serde_json::json!({"ok": nudge(ok, &map["ok"], rng, opts)})
+        }
         _ => random_value(ty, rng, opts),
     }
 }
@@ -373,6 +526,29 @@ mod tests {
         assert!(!p.is_empty());
         for x in &p {
             assert!(!base.contains(x));
+        }
+    }
+
+    #[test]
+    fn new_types_generate_valid_values() {
+        let env = crate::sig::parse_structs("struct P { x: u8, tag: Option<char> }");
+        let sig = Signature::parse_with(
+            "fn f(a: (u8, char), b: [i8; 3], c: Result<u8, String>, p: &P, v: &mut Vec<u8>) -> u8",
+            &env,
+        )
+        .unwrap();
+        let cases = generate(&sig, 200, 4, &Options::default());
+        assert_eq!(cases.len(), 200);
+        for args in &cases {
+            for (p, a) in sig.params.iter().zip(args) {
+                let w = wire::encode(&p.ty, a).unwrap();
+                assert!(wire::same(&p.ty, a, &wire::decode(&p.ty, &w).unwrap()));
+            }
+        }
+        for args in perturb(&sig, &cases, 50, 5, &Options::default()) {
+            for (p, a) in sig.params.iter().zip(&args) {
+                wire::encode(&p.ty, a).unwrap();
+            }
         }
     }
 

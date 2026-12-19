@@ -23,7 +23,18 @@ pub fn which(program: &str) -> Option<PathBuf> {
 }
 
 fn types_json(sig: &Signature) -> (String, String) {
-    let types: Vec<_> = sig.params.iter().map(|p| p.ty.descriptor()).collect();
+    // A `&mut` parameter is marked, so the harness answers with its final value too.
+    let types: Vec<_> = sig
+        .params
+        .iter()
+        .map(|p| {
+            let mut d = p.ty.descriptor();
+            if p.mutable {
+                d["mut"] = serde_json::Value::Bool(true);
+            }
+            d
+        })
+        .collect();
     (
         serde_json::to_string(&types).unwrap(),
         serde_json::to_string(&sig.ret.descriptor()).unwrap(),

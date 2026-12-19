@@ -16,9 +16,12 @@ pub fn rust(sig: &Signature, call_prefix: &str, preamble: &str) -> String {
     let mut decoders = BTreeMap::new();
     let mut encoders = BTreeMap::new();
     for p in &sig.params {
-        decoder(&p.ty.owned(), &mut decoders);
+        decoder(&p.ty.owned(), call_prefix, &mut decoders);
     }
-    encoder(&sig.ret, &mut encoders);
+    encoder(&sig.ret, call_prefix, &mut encoders);
+    for p in sig.mutables() {
+        encoder(&p.ty.owned(), call_prefix, &mut encoders);
+    }
 
     let mut s = String::new();
     s.push_str(
@@ -62,17 +65,24 @@ pub fn rust(sig: &Signature, call_prefix: &str, preamble: &str) -> String {
         let _ = writeln!(s, "        expect(&mut p, b'\\t');");
         let _ = writeln!(
             s,
-            "        let a{i} = d_{}(&mut p);",
+            "        let {}a{i} = d_{}(&mut p);",
+            if prm.mutable { "mut " } else { "" },
             prm.ty.owned().mangle()
         );
-        call_args.push(match &prm.ty {
-            Ty::Str { borrowed: true } => format!("a{i}.as_str()"),
-            Ty::List {
-                borrowed: true,
-                vec_ref: true,
-                ..
-            } => format!("&a{i}"),
-            Ty::List { borrowed: true, .. } => format!("a{i}.as_slice()"),
+        call_args.push(match (&prm.ty, prm.mutable) {
+            (Ty::List { borrowed: true, .. }, true) => format!("a{i}.as_mut_slice()"),
+            (_, true) => format!("&mut a{i}"),
+            (Ty::Str { borrowed: true }, _) => format!("a{i}.as_str()"),
+            (
+                Ty::List {
+                    borrowed: true,
+                    vec_ref: true,
+                    ..
+                },
+                _,
+            ) => format!("&a{i}"),
+            (Ty::List { borrowed: true, .. }, _) => format!("a{i}.as_slice()"),
+            (Ty::Ref(_), _) => format!("&a{i}"),
             _ => format!("a{i}"),
         });
     }
@@ -85,7 +95,25 @@ pub fn rust(sig: &Signature, call_prefix: &str, preamble: &str) -> String {
     let _ = writeln!(s, "        let mut out = String::new();");
     let _ = writeln!(s, "        out.push_str(&format!(\"{{}}\", id));");
     let _ = writeln!(s, "        out.push_str(\"\\tok\\t\");");
-    let _ = writeln!(s, "        e_{}(&r, &mut out);", sig.ret.mangle());
+    let muts: Vec<usize> = (0..sig.params.len())
+        .filter(|i| sig.params[*i].mutable)
+        .collect();
+    if muts.is_empty() {
+        let _ = writeln!(s, "        e_{}(&r, &mut out);", sig.ret.mangle());
+    } else {
+        // The output is a tuple: the return value, then each `&mut` parameter's final value.
+        let _ = writeln!(s, "        out.push_str(\"(\");");
+        let _ = writeln!(s, "        e_{}(&r, &mut out);", sig.ret.mangle());
+        for i in muts {
+            let _ = writeln!(s, "        out.push_str(\",\");");
+            let _ = writeln!(
+                s,
+                "        e_{}(&a{i}, &mut out);",
+                sig.params[i].ty.owned().mangle()
+            );
+        }
+        let _ = writeln!(s, "        out.push_str(\")\");");
+    }
     let _ = writeln!(s, "        println!(\"{{}}\", out);");
     let _ = writeln!(s, "        flush();");
     let _ = writeln!(s, "    }}");
@@ -200,6 +228,14 @@ fn d_unit(p: &mut Input) {
     expect(p, b'u');
 }
 
+fn d_char(p: &mut Input) -> char {
+    expect(p, b'c');
+    match char::from_u32(read_u64(p) as u32) {
+        Some(c) => c,
+        None => bad(p),
+    }
+}
+
 const HEX: &[u8] = b"0123456789abcdef";
 
 fn push_hex_byte(b: u8, out: &mut String) {
@@ -238,13 +274,33 @@ fn e_unit(_v: &(), out: &mut String) {
     out.push_str("u");
 }
 
+fn e_char(v: &char, out: &mut String) {
+    out.push_str("c");
+    out.push_str(&format!("{}", *v as u32));
+}
+
 "#;
 
-fn decoder(ty: &Ty, out: &mut BTreeMap<String, String>) {
+/// Elements separated by commas between `open` and `close`, decoded one by one into
+/// `x0`, `x1`, ... Arrays and structs are unrolled, so no library call builds them.
+fn unrolled(open: char, close: char, parts: &[String]) -> String {
+    let mut b = format!("    expect(p, b'{open}');\n");
+    for (i, d) in parts.iter().enumerate() {
+        if i > 0 {
+            b.push_str("    expect(p, b',');\n");
+        }
+        let _ = writeln!(b, "    let x{i} = d_{d}(p);");
+    }
+    let _ = writeln!(b, "    expect(p, b'{close}');");
+    b
+}
+
+fn decoder(ty: &Ty, prefix: &str, out: &mut BTreeMap<String, String>) {
     let name = ty.mangle();
     if out.contains_key(&name) {
         return;
     }
+    let rty = ty.rust(prefix);
     let body = match ty {
         Ty::Int(k) => {
             let read = if k.signed() { "read_i64" } else { "read_u64" };
@@ -254,52 +310,137 @@ fn decoder(ty: &Ty, out: &mut BTreeMap<String, String>) {
             )
         }
         Ty::List { elem, .. } => {
-            decoder(elem, out);
+            decoder(elem, prefix, out);
             format!(
-                "fn d_{name}(p: &mut Input) -> {ty} {{\n    expect(p, b'[');\n    let mut v = Vec::new();\n    if peek(p) == b']' {{\n        p.i += 1;\n        return v;\n    }}\n    loop {{\n        v.push(d_{e}(p));\n        if peek(p) == b',' {{\n            p.i += 1;\n        }} else {{\n            expect(p, b']');\n            return v;\n        }}\n    }}\n}}\n\n",
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n    expect(p, b'[');\n    let mut v = Vec::new();\n    if peek(p) == b']' {{\n        p.i += 1;\n        return v;\n    }}\n    loop {{\n        v.push(d_{e}(p));\n        if peek(p) == b',' {{\n            p.i += 1;\n        }} else {{\n            expect(p, b']');\n            return v;\n        }}\n    }}\n}}\n\n",
                 e = elem.mangle()
             )
         }
         Ty::Option(inner) => {
-            decoder(inner, out);
+            decoder(inner, prefix, out);
             format!(
-                "fn d_{name}(p: &mut Input) -> {ty} {{\n    if peek(p) == b'n' {{\n        p.i += 1;\n        None\n    }} else {{\n        expect(p, b's');\n        Some(d_{i}(p))\n    }}\n}}\n\n",
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n    if peek(p) == b'n' {{\n        p.i += 1;\n        None\n    }} else {{\n        expect(p, b's');\n        Some(d_{i}(p))\n    }}\n}}\n\n",
                 i = inner.mangle()
             )
         }
+        Ty::Result(ok, err) => {
+            decoder(ok, prefix, out);
+            decoder(err, prefix, out);
+            format!(
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n    if peek(p) == b'k' {{\n        p.i += 1;\n        Ok(d_{o}(p))\n    }} else {{\n        expect(p, b'e');\n        Err(d_{e}(p))\n    }}\n}}\n\n",
+                o = ok.mangle(),
+                e = err.mangle()
+            )
+        }
+        Ty::Array { elem, len } => {
+            decoder(elem, prefix, out);
+            let parts = vec![elem.mangle(); *len];
+            let items: Vec<String> = (0..*len).map(|i| format!("x{i}")).collect();
+            format!(
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n{}    [{}]\n}}\n\n",
+                unrolled('[', ']', &parts),
+                items.join(", ")
+            )
+        }
+        Ty::Tuple(ts) => {
+            for t in ts {
+                decoder(t, prefix, out);
+            }
+            let parts: Vec<String> = ts.iter().map(Ty::mangle).collect();
+            let items: Vec<String> = (0..ts.len()).map(|i| format!("x{i}")).collect();
+            format!(
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n{}    ({})\n}}\n\n",
+                unrolled('(', ')', &parts),
+                items.join(", ")
+            )
+        }
+        Ty::Struct { fields, .. } => {
+            for (_, t) in fields {
+                decoder(t, prefix, out);
+            }
+            let parts: Vec<String> = fields.iter().map(|(_, t)| t.mangle()).collect();
+            let items: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, (f, _))| format!("{f}: x{i}"))
+                .collect();
+            format!(
+                "fn d_{name}(p: &mut Input) -> {rty} {{\n{}    {rty} {{ {} }}\n}}\n\n",
+                unrolled('{', '}', &parts),
+                items.join(", ")
+            )
+        }
+        Ty::Ref(t) => return decoder(t, prefix, out),
         // In the runtime.
-        Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Unit => String::new(),
+        Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Char | Ty::Unit => String::new(),
     };
     out.insert(name, body);
 }
 
-fn encoder(ty: &Ty, out: &mut BTreeMap<String, String>) {
+fn encoder(ty: &Ty, prefix: &str, out: &mut BTreeMap<String, String>) {
     let name = ty.mangle();
     if out.contains_key(&name) {
         return;
     }
+    let owned = ty.owned().rust(prefix);
     let body = match ty {
         Ty::Int(k) => format!(
             "fn e_{name}(v: &{k}, out: &mut String) {{\n    out.push_str(&format!(\"{{}}\", v));\n}}\n\n",
             k = k.name()
         ),
-        Ty::List { elem, .. } => {
-            encoder(elem, out);
+        Ty::List { elem, .. } | Ty::Array { elem, .. } => {
+            encoder(elem, prefix, out);
             format!(
                 "fn e_{name}(v: &{owned}, out: &mut String) {{\n    out.push_str(\"[\");\n    let mut i = 0;\n    while i < v.len() {{\n        if i > 0 {{\n            out.push_str(\",\");\n        }}\n        e_{e}(&v[i], out);\n        i += 1;\n    }}\n    out.push_str(\"]\");\n}}\n\n",
-                owned = ty.owned(),
                 e = elem.mangle()
             )
         }
         Ty::Option(inner) => {
-            encoder(inner, out);
+            encoder(inner, prefix, out);
             format!(
                 "fn e_{name}(v: &{owned}, out: &mut String) {{\n    match v {{\n        None => out.push_str(\"n\"),\n        Some(x) => {{\n            out.push_str(\"s\");\n            e_{i}(x, out);\n        }}\n    }}\n}}\n\n",
-                owned = ty.owned(),
                 i = inner.mangle()
             )
         }
-        Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Unit => String::new(),
+        Ty::Result(ok, err) => {
+            encoder(ok, prefix, out);
+            encoder(err, prefix, out);
+            format!(
+                "fn e_{name}(v: &{owned}, out: &mut String) {{\n    match v {{\n        Ok(x) => {{\n            out.push_str(\"k\");\n            e_{o}(x, out);\n        }}\n        Err(x) => {{\n            out.push_str(\"e\");\n            e_{e}(x, out);\n        }}\n    }}\n}}\n\n",
+                o = ok.mangle(),
+                e = err.mangle()
+            )
+        }
+        Ty::Tuple(ts) => {
+            let mut b = format!(
+                "fn e_{name}(v: &{owned}, out: &mut String) {{\n    out.push_str(\"(\");\n"
+            );
+            for (i, t) in ts.iter().enumerate() {
+                encoder(t, prefix, out);
+                if i > 0 {
+                    b.push_str("    out.push_str(\",\");\n");
+                }
+                let _ = writeln!(b, "    e_{}(&v.{i}, out);", t.mangle());
+            }
+            b.push_str("    out.push_str(\")\");\n}\n\n");
+            b
+        }
+        Ty::Struct { fields, .. } => {
+            let mut b = format!(
+                "fn e_{name}(v: &{owned}, out: &mut String) {{\n    out.push_str(\"{{\");\n"
+            );
+            for (i, (f, t)) in fields.iter().enumerate() {
+                encoder(t, prefix, out);
+                if i > 0 {
+                    b.push_str("    out.push_str(\",\");\n");
+                }
+                let _ = writeln!(b, "    e_{}(&v.{f}, out);", t.mangle());
+            }
+            b.push_str("    out.push_str(\"}\");\n}\n\n");
+            b
+        }
+        Ty::Ref(t) => return encoder(t, prefix, out),
+        Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Char | Ty::Unit => String::new(),
     };
     out.insert(name, body);
 }
@@ -310,6 +451,8 @@ import importlib.util, json, os, struct, sys
 
 class Range(Exception):
     pass
+
+MOD = None
 
 def parse(t, s, i):
     k = t["k"]
@@ -345,7 +488,39 @@ def parse(t, s, i):
         return parse(t["inner"], s, i + 1)
     if k == "unit":
         return None, i + 1
+    if k == "char":
+        j = i + 1
+        while j < len(s) and s[j].isdigit():
+            j += 1
+        return chr(int(s[i+1:j])), j
+    if k == "tup":
+        i += 1
+        out = []
+        for n, e in enumerate(t["elems"]):
+            if n:
+                i += 1
+            v, i = parse(e, s, i)
+            out.append(v)
+        return tuple(out), i + 1
+    if k == "struct":
+        i += 1
+        vals = {}
+        for n, (f, e) in enumerate(t["fields"]):
+            if n:
+                i += 1
+            vals[f], i = parse(e, s, i)
+        cls = getattr(MOD, t["name"], None)
+        return (cls(**vals) if isinstance(cls, type) else vals), i + 1
     raise ValueError("unknown type " + k)
+
+def field(v, f):
+    if isinstance(v, dict):
+        if f not in v:
+            raise Range("the value has no field %r" % f)
+        return v[f]
+    if not hasattr(v, f):
+        raise Range("%s has no field %r" % (type(v).__name__, f))
+    return getattr(v, f)
 
 def enc(t, v):
     k = t["k"]
@@ -372,12 +547,33 @@ def enc(t, v):
     if k == "list":
         if not isinstance(v, (list, tuple)):
             raise Range("expected a list, got %s" % type(v).__name__)
+        if "len" in t and len(v) != t["len"]:
+            raise Range("expected %d elements, got %d" % (t["len"], len(v)))
         return "[" + ",".join(enc(t["elem"], x) for x in v) + "]"
     if k == "opt":
         return "n" if v is None else "s" + enc(t["inner"], v)
     if k == "unit":
         return "u"
+    if k == "char":
+        if not isinstance(v, str) or len(v) != 1:
+            raise Range("expected a one-character str, got %r" % (v,))
+        return "c%d" % ord(v)
+    if k == "tup":
+        if not isinstance(v, (list, tuple)) or len(v) != len(t["elems"]):
+            raise Range("expected a %d-tuple, got %r" % (len(t["elems"]), v))
+        return "(" + ",".join(enc(e, x) for e, x in zip(t["elems"], v)) + ")"
+    if k == "struct":
+        return "{" + ",".join(enc(e, field(v, f)) for f, e in t["fields"]) + "}"
+    if k == "res":
+        return "k" + enc(t["ok"], v)
     raise ValueError("unknown type " + k)
+
+def out(ret, r, types, args):
+    """The answer: the return value, then each `&mut` argument after the call."""
+    muts = [i for i, t in enumerate(types) if t.get("mut")]
+    if not muts:
+        return r
+    return "(" + ",".join([r] + [enc(types[i], args[i]) for i in muts]) + ")"
 
 def emit(cid, status, payload):
     sys.stdout.write("%s\t%s\t%s\n" % (cid, status, payload))
@@ -391,7 +587,10 @@ def main():
     sys.setrecursionlimit(20000)
     spec = importlib.util.spec_from_file_location("rattle_anything_original", path)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules["rattle_anything_original"] = mod
     spec.loader.exec_module(mod)
+    global MOD
+    MOD = mod
     fn = getattr(mod, name)
     emit("ready", "", "")
     for line in sys.stdin:
@@ -404,10 +603,17 @@ def main():
         try:
             r = fn(*args)
         except Exception as e:
+            if ret["k"] == "res":
+                # An exception is the original's error: a Result port answers Err(_).
+                try:
+                    emit(cid, "ok", out(ret, "e", types, args))
+                except Range as e2:
+                    emit(cid, "range", str(e2).encode("utf-8", "replace").hex())
+                continue
             emit(cid, "err", ("%s: %s" % (type(e).__name__, e)).encode("utf-8", "replace").hex())
             continue
         try:
-            emit(cid, "ok", enc(ret, r))
+            emit(cid, "ok", out(ret, enc(ret, r), types, args))
         except Range as e:
             emit(cid, "range", str(e).encode("utf-8", "replace").hex())
 
@@ -457,8 +663,40 @@ function parse(t, s, i) {
       if (s[i] === "n") return [null, i + 1];
       return parse(t.inner, s, i + 1);
     case "unit": return [undefined, i + 1];
+    case "char": {
+      let j = i + 1;
+      while (j < s.length && s[j] >= "0" && s[j] <= "9") j++;
+      return [String.fromCodePoint(Number(s.slice(i + 1, j))), j];
+    }
+    case "tup": {
+      i++;
+      const out = [];
+      t.elems.forEach((e, n) => {
+        if (n) i++;
+        const [v, k] = parse(e, s, i);
+        out.push(v);
+        i = k;
+      });
+      return [out, i + 1];
+    }
+    case "struct": {
+      i++;
+      const out = {};
+      t.fields.forEach(([f, e], n) => {
+        if (n) i++;
+        const [v, k] = parse(e, s, i);
+        out[f] = v;
+        i = k;
+      });
+      return [out, i + 1];
+    }
   }
   throw new Error("unknown type " + t.k);
+}
+
+function field(v, f) {
+  if (v === null || typeof v !== "object" || !(f in v)) throw new Range(`the value has no field ${f}`);
+  return v[f];
 }
 
 function enc(t, v) {
@@ -466,7 +704,9 @@ function enc(t, v) {
     case "int": {
       let b;
       if (typeof v === "bigint") b = v;
-      else if (typeof v === "number" && Number.isInteger(v)) b = BigInt(v);
+      else if (typeof v === "number" && Number.isSafeInteger(v)) b = BigInt(v);
+      else if (typeof v === "number" && Number.isInteger(v))
+        throw new Range(`${v} is past 2^53, where JS numbers aren't exact: the original's value may be rounded`);
       else throw new Range(`expected an integer, got ${typeof v} ${String(v)}`);
       if (b < BigInt(t.min) || b > BigInt(t.max)) throw new Range(`${b} does not fit ${t.name}`);
       if (Object.is(v, -0)) return "0";
@@ -486,12 +726,30 @@ function enc(t, v) {
       return "x" + Buffer.from(v, "utf8").toString("hex");
     case "list":
       if (!Array.isArray(v)) throw new Range(`expected an array, got ${typeof v}`);
+      if (t.len !== undefined && v.length !== t.len) throw new Range(`expected ${t.len} elements, got ${v.length}`);
       return "[" + v.map((x) => enc(t.elem, x)).join(",") + "]";
     case "opt":
       return v === null || v === undefined ? "n" : "s" + enc(t.inner, v);
     case "unit": return "u";
+    case "char":
+      if (typeof v !== "string" || [...v].length !== 1) throw new Range(`expected a one-character string, got ${JSON.stringify(v)}`);
+      return "c" + v.codePointAt(0);
+    case "tup":
+      if (!Array.isArray(v) || v.length !== t.elems.length) throw new Range(`expected a ${t.elems.length}-tuple`);
+      return "(" + t.elems.map((e, n) => enc(e, v[n])).join(",") + ")";
+    case "struct":
+      return "{" + t.fields.map(([f, e]) => enc(e, field(v, f))).join(",") + "}";
+    case "res":
+      return "k" + enc(t.ok, v);
   }
   throw new Error("unknown type " + t.k);
+}
+
+// The answer: the return value, then each `&mut` argument after the call.
+function out(types, r, args) {
+  const muts = types.map((t, i) => (t.mut ? i : -1)).filter((i) => i >= 0);
+  if (!muts.length) return r;
+  return "(" + [r, ...muts.map((i) => enc(types[i], args[i]))].join(",") + ")";
 }
 
 const hex = (s) => Buffer.from(s, "utf8").toString("hex");
@@ -522,11 +780,20 @@ for await (const line of rl) {
   try {
     r = fn(...args);
   } catch (e) {
+    if (ret.k === "res") {
+      // A throw is the original's error: a Result port answers Err(_).
+      try {
+        emit(id, "ok", out(types, "e", args));
+      } catch (e2) {
+        emit(id, "range", hex(String(e2.message)));
+      }
+      continue;
+    }
     emit(id, "err", hex(`${e?.name ?? "Error"}: ${e?.message ?? String(e)}`));
     continue;
   }
   try {
-    emit(id, "ok", enc(ret, r));
+    emit(id, "ok", out(types, enc(ret, r), args));
   } catch (e) {
     emit(id, "range", hex(String(e.message)));
   }
@@ -545,5 +812,22 @@ mod tests {
         assert!(h.contains("let r = port::f(a0.as_slice(), a1.as_str(), a2);"));
         assert_eq!(h.matches("fn d_list_u32(").count(), 1);
         assert!(h.contains("fn e_list_str(v: &Vec<String>"));
+    }
+
+    #[test]
+    fn rust_harness_for_new_types() {
+        let env = crate::sig::parse_structs("struct P { x: u8, c: char }");
+        let sig = Signature::parse_with(
+            "fn f(p: &P, t: (u8, [i8; 2]), v: &mut Vec<u8>, s: &mut [u8]) -> Result<P, String>",
+            &env,
+        )
+        .unwrap();
+        let h = rust(&sig, "port", "");
+        assert!(h.contains("let r = port::f(&a0, a1, &mut a2, a3.as_mut_slice());"));
+        assert!(h.contains("fn d_st_P(p: &mut Input) -> port::P {"));
+        assert!(h.contains("    port::P { x: x0, c: x1 }"));
+        assert!(h.contains("fn d_arr2_i8(p: &mut Input) -> [i8; 2] {"));
+        assert!(h.contains("e_list_u8(&a3, &mut out);"));
+        assert!(h.contains("fn e_res_st_P_str(v: &Result<port::P, String>"));
     }
 }

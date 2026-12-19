@@ -230,7 +230,7 @@ pub fn compare(sig: &Signature, level: Level, expected: &Outcome, got: &Outcome)
     match (expected, got) {
         (Outcome::Timeout(_), _) => Verdict::Skipped,
         (Outcome::Ok(a), Outcome::Ok(b)) => {
-            if wire::same(&sig.ret, a, b) {
+            if wire::same(&sig.out_ty(), a, b) {
                 Verdict::Match
             } else {
                 Verdict::Mismatch

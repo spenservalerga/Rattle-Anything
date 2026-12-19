@@ -112,11 +112,20 @@ Every harness reads one case per line on stdin and answers on stdout, after prin
   list    [v,v,...]           [] is empty
   option  n | s<v>            s42 is Some(42)
   unit    u
+  char    c<decimal>          the Unicode scalar value: c97 is 'a'
+  tuple   (v,v,...)           (1,t) is (1, true)
+  array   [v,...]             as a list, of the array's length
+  struct  {v,v,...}           the fields in their declared order
+  result  k<v> | e<v> | e     Ok, Err, and an error whose value the original can't name
 
   request    <id> TAB <arg> TAB <arg> ...
   response   <id> TAB ok TAB <value>
              <id> TAB err TAB <hex of a message>     raised or returned an error
              <id> TAB range TAB <hex of a message>   a value that doesn't fit the Rattle type
+
+A function with `&mut` parameters answers with a tuple: its return value (u for `()`), then
+the final value of each `&mut` parameter, in order. A Python exception or a JS throw, from a
+function whose Rattle type returns a Result, is the answer `e`: it matches any `Err`.
 
 A harness reports a panic by dying: the runner marks the case without a response as an abort
 and restarts the harness after it. Rattle panics abort with SIGILL, and stack overflows with
@@ -133,11 +142,14 @@ Contracts are AnTT, not Rust. How clauses see values:
   i8..i64               ℤ: x <ℤ pos 100, x +ℤ pos 1, pos 0 -ℤ pos 5
   bool                  Bool, which isn't a proposition: result ≡ true, result ≡ ltb a 3
   Vec<T>, [T; N], &[T]  List T. xs[i] gives get_elem? xs i ≡ Some v
-  &str, String          the list of its bytes (not chars)
+  &str, String          the list of its bytes (not chars); char is ℕ
   f64                   Float, which the default tactic doesn't know
   x: &T                 x.now
   x: &mut T             x.old (on entry), x.new (when the borrow ends)
   Option<T>             Option T: None, Some v
+  Result<T, E>          Result T E: Ok v, Err e (Ok, Err and Result come from the prelude)
+  (A, B), [T; N]        A × B, flat, with .0 and .1; an array is a List T
+  struct P              P, imported from Rattle.port.types, with fields as p.x
   f(a, b), xs.len()     f a b, length xs.now. Put spaces around every operator.
 
   ≡ equal   ≢ not equal   × and   ⊎ or   → implies   ⊥ false   ⊤ true   λ x. e  a function

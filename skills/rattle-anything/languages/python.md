@@ -7,7 +7,15 @@ the traps that make recorded cases differ.
 
 `bridge` infers the signature from type hints: `int` → `i64`, `bool`, `float` → `f64`,
 `str` → `&str` (or `String` when returned), `list[T]` → `&[T]` (or `Vec<T>`),
-`Optional[T]` / `T | None` → `Option<T>`. Unhinted parameters need `--sig`.
+`Optional[T]` / `T | None` → `Option<T>`, `tuple[A, B]` → `(A, B)` (borrowed as a
+parameter), a `@dataclass` or `NamedTuple` class → a struct with the same fields. Unhinted
+parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`.
+
+- **A struct parameter is built from the class** when the module defines one by that name
+  (`Point(x=.., y=..)`), else passed as a dict. A struct result is read by attribute or key.
+- **`Result<T, E>` results**: a returned value is `Ok`, and an exception is `Err(_)`, which
+  matches any `Err` the port returns. That is how a port that can't panic keeps the original's
+  failures: return `Err` where Python raised.
 
 - **Python ints never overflow; Rattle's do.** Pick the narrowest type that holds every real
   value, and pass it with `--sig`. A result that doesn't fit is recorded as `range`, and a
@@ -24,8 +32,9 @@ the traps that make recorded cases differ.
   from zero.
 - **Exceptions become failures.** At L0, a Python exception matches a Rattle panic. From L1
   up the port can't panic: return `Option`/`Result`, or exclude those inputs with a `requires`.
-- **Mutation of arguments** isn't recorded: the harness compares return values only. If the
-  original mutates a list in place, port a function that returns the new list.
+- **Mutation of arguments** is recorded for `&mut` parameters: with
+  `--sig "fn push_sorted(xs: &mut Vec<i64>, x: i64)"`, the list's value after the call is
+  compared as well as the return value.
 
 ## Constructs
 

@@ -8,7 +8,10 @@ later, which strips the types.
 
 `bridge` infers the signature from TypeScript types: `number` → `i32` for parameters and
 `i64` for results, `boolean` → `bool`, `string` → `&str`/`String`, `T[]` → `&[T]`/`Vec<T>`,
-`T | null` and optional parameters → `Option<T>`. Plain JavaScript needs `--sig`.
+`T | null` and optional parameters → `Option<T>`, `[A, B]` → `(A, B)`, an `interface` or
+object `type` → a struct (its `number` fields are `i32`). Plain JavaScript needs `--sig`, which
+can also name `char` (a one-character string), `[T; N]`, `Result<T, E>` (a throw is `Err(_)`)
+and `&mut` parameters (an array mutated in place).
 
 - **A JS `number` is a double.** It is exact for integers up to 2^53, so parameters default to
   `i32`, where every value is exact and `|`, `&`, `>>` behave as in JS. If the original works
@@ -16,7 +19,8 @@ later, which strips the types.
 - **Bitwise operators work on 32-bit signed integers.** `x | 0` truncates, `>>>` is unsigned.
   Port them with `i32` and `u32` and the `wrapping_*` methods.
 - **Integer overflow doesn't exist in JS**: results grow past 2^31 and lose precision past
-  2^53. A result that doesn't fit the Rattle type is recorded as `range`.
+  2^53. A result that doesn't fit the Rattle type is recorded as `range`, and so is an integer
+  past 2^53, which may already have been rounded.
 - **`string.length` counts UTF-16 code units; Rattle strings are UTF-8 bytes.** `"🦀".length`
   is 2 in JS, 4 bytes in Rattle, and 1 char.
 - **`-0` and `NaN`.** The wire format keeps `-0.0` distinct from `0.0`. A JS integer result of

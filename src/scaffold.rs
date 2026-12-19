@@ -19,6 +19,9 @@ pub struct BridgeArgs {
     pub out: Option<PathBuf>,
     pub rattle_home: Option<PathBuf>,
     pub original_cmd: Option<Vec<String>>,
+    /// Struct declarations, `struct Point { x: i32, y: i32 }`, for types the source doesn't
+    /// declare in a way that can be read.
+    pub types: Vec<String>,
     pub cases: usize,
     pub seed: u64,
     pub force: bool,
@@ -51,11 +54,34 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         }
         None => None,
     };
-    let sig = match (&a.sig, &source_text) {
-        (Some(s), _) => Signature::parse(s)?,
-        (None, Some(src)) => sig::infer(&lang, src, &a.function)?,
+    let given = sig::parse_decls(&a.types)?;
+    let (sig, types) = match (&a.sig, &source_text) {
+        (Some(s), src) => {
+            let mut env = given.clone();
+            if let Some(src) = src {
+                for d in sig::source_structs(&lang, src) {
+                    if !env.iter().any(|e| e.name == d.name) {
+                        env.push(d);
+                    }
+                }
+            }
+            let sig = Signature::parse_with(s, &env)?;
+            let types = sig.struct_decls();
+            (sig, types)
+        }
+        (None, Some(src)) => {
+            let i = sig::infer(&lang, src, &a.function, &given)?;
+            (i.sig, i.types)
+        }
         (None, None) => bail!("with --original-cmd, give the signature with --sig"),
     };
+    if matches!(lang.as_str(), "python" | "typescript" | "javascript")
+        && sig.params.iter().any(|p| p.ty.contains_result())
+    {
+        bail!(
+            "{lang} has no Result to pass in: a Result parameter can only be recorded from a Rust original or --original-cmd"
+        );
+    }
     if sig.name != a.function {
         bail!(
             "the signature names `{}`, but the function is `{}`",
@@ -91,6 +117,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         version: 1,
         unit: sig.name.clone(),
         signature: sig.to_string(),
+        types,
         level: a.level,
         original: Original {
             lang: lang.clone(),
@@ -260,6 +287,7 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
         .path
         .clone()
         .unwrap_or_else(|| "the original command".into());
+    let structs = struct_items(sig, level);
     if level == Level::Safe {
         let mut s = format!(
             "//! Port of `{}` from {from}, in Rattle's Rust dialect. Rattle proves it memory safe\n\
@@ -267,6 +295,7 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
              //! lib.rt (`rattle-anything explain ladder`).\n\n",
             sig.name
         );
+        s.push_str(&structs);
         match original_item {
             Some((_, item)) => {
                 let item = if item.contains(&format!("pub fn {}", sig.name)) {
@@ -299,6 +328,7 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
         level.claim()
     );
     let _ = writeln!(s, "#![targets(\"x86_64-linux\")]\n");
+    s.push_str(&structs);
     let mark = if level == Level::PanicFree {
         "#[never_panics]"
     } else {
@@ -306,9 +336,19 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     };
     let _ = writeln!(s, "{mark}");
     let _ = writeln!(s, "pub {sig}");
-    if level == Level::Correct && sig.ret != Ty::Unit {
-        let args = sig.clause_args().join(" ");
-        let _ = writeln!(s, "    ensures {{ result ≡ specs.{} {args} }}", sig.name);
+    let outs = outputs(sig);
+    if level == Level::Correct && !outs.is_empty() {
+        let call = format!("specs.{} {}", sig.name, sig.clause_args().join(" "));
+        if outs.len() == 1 {
+            let _ = writeln!(s, "    ensures {{ {} ≡ {call} }}", outs[0].0);
+        } else {
+            let parts: Vec<String> = outs
+                .iter()
+                .enumerate()
+                .map(|(i, (o, _))| format!("({o} ≡ ({call}).{i})"))
+                .collect();
+            let _ = writeln!(s, "    ensures {{ {} }}", parts.join(" × "));
+        }
     }
     match original_item {
         Some((body, _)) => {
@@ -317,6 +357,41 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
         None => {
             let _ = writeln!(s, "{{\n    todo!(\"port {} from {from}\")\n}}", sig.name);
         }
+    }
+    s
+}
+
+/// What a call gives back, as clauses name it: `result` unless the function returns `()`,
+/// then `v.new` for each `&mut` parameter.
+fn outputs(sig: &Signature) -> Vec<(String, Ty)> {
+    let mut outs = Vec::new();
+    if sig.ret != Ty::Unit {
+        outs.push(("result".to_string(), sig.ret.clone()));
+    }
+    for p in sig.mutables() {
+        outs.push((format!("{}.new", p.name), p.ty.owned()));
+    }
+    outs
+}
+
+/// The structs a signature names, declared with public fields. In plain Rattle a type is
+/// linear unless it derives `Drop`; plain data should drop like it does in the original.
+fn struct_items(sig: &Signature, level: Level) -> String {
+    let mut found = Vec::new();
+    for p in &sig.params {
+        p.ty.collect_structs(&mut found);
+    }
+    sig.ret.collect_structs(&mut found);
+    let mut s = String::new();
+    for (name, fields) in found {
+        if level > Level::Safe {
+            s.push_str("#[derive(Drop)]\n");
+        }
+        let _ = writeln!(s, "pub struct {name} {{");
+        for (f, t) in fields {
+            let _ = writeln!(s, "    pub {f}: {t},");
+        }
+        s.push_str("}\n\n");
     }
     s
 }
@@ -343,9 +418,31 @@ fn specs_lib(sig: &Signature, level: Level) -> String {
     );
     s.push_str(ANTT_IMPORTS);
     s.push('\n');
-    if level == Level::Correct && sig.ret != Ty::Unit {
+    let outs = outputs(sig);
+    let mut prelude = Vec::new();
+    let mut structs = Vec::new();
+    for p in &sig.params {
+        p.ty.antt_imports(&mut prelude, &mut structs);
+    }
+    sig.ret.antt_imports(&mut prelude, &mut structs);
+    if !structs.is_empty() {
+        let _ = writeln!(s, "from Rattle.port.types use {}\n", structs.join(", "));
+    }
+    if level == Level::Correct && !outs.is_empty() {
         let mut tys: Vec<String> = sig.params.iter().map(|p| p.ty.antt()).collect();
-        tys.push(sig.ret.antt());
+        let out = outs
+            .iter()
+            .map(|(_, t)| {
+                let a = t.antt();
+                if outs.len() > 1 && a.contains(' ') {
+                    format!("({a})")
+                } else {
+                    a
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" × ");
+        tys.push(out);
         let args: Vec<String> = sig.params.iter().map(|p| p.name.clone()).collect();
         let _ = writeln!(
             s,
@@ -495,6 +592,7 @@ mod tests {
                 version: 1,
                 unit: "find".into(),
                 signature: sig.to_string(),
+                types: vec![],
                 level: Level::Correct,
                 original: Original {
                     lang: "python".into(),

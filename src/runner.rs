@@ -35,7 +35,7 @@ impl Outcome {
 
     pub fn describe(&self, sig: &Signature) -> String {
         match self {
-            Outcome::Ok(v) => wire::render(&sig.ret, v),
+            Outcome::Ok(v) => wire::render(&sig.out_ty(), v),
             Outcome::Err(m) => format!("error ({m})"),
             Outcome::Range(m) => format!("a value outside the type ({m})"),
             Outcome::Abort(m) => format!("abort ({m})"),
@@ -84,6 +84,7 @@ pub struct Case<'a> {
 
 pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, Outcome>> {
     let mut results = HashMap::new();
+    let out_ty = sig.out_ty();
     let mut lines = Vec::with_capacity(cases.len());
     for c in cases {
         let mut line = c.id.to_string();
@@ -117,7 +118,7 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
             let Ok(id) = id.parse::<u64>() else { continue };
             let payload = payload.unwrap_or("");
             let outcome = match status {
-                "ok" => match wire::decode(&sig.ret, payload) {
+                "ok" => match wire::decode(&out_ty, payload) {
                     Ok(v) => Outcome::Ok(v),
                     Err(e) => Outcome::Range(format!("unreadable result `{payload}`: {e}")),
                 },

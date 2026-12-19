@@ -468,7 +468,9 @@ fn assess(
     let body = &f.body;
     let mut notes = Vec::new();
     let mut score: i32 = 100;
-    let signature = sig::infer(lang, text, &f.name).ok().map(|s| s.to_string());
+    let signature = sig::infer(lang, text, &f.name, &[])
+        .ok()
+        .map(|i| i.sig.to_string());
     if signature.is_none() {
         score -= 25;
         notes.push("needs --sig (untyped or unsupported types)".into());

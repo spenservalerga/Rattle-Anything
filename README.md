@@ -182,7 +182,8 @@ wire format, and pass it with `--original-cmd`:
 
 ```text
 request    <id> TAB <arg> TAB ...       ints as decimal, bools t/f, strings x<hex>, lists [a,b],
-response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>
+response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>,
+                                        chars c<n>, tuples (a,b), structs {a,b}, results k<v> / e<v>
 ```
 
 `rattle-anything explain wire` has the full format.
@@ -191,7 +192,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.1. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (36), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (46), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript and Rust originals, and the preview runner.
@@ -205,10 +206,11 @@ What hasn't, yet:
   Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
   toolchain are very welcome.
 
-Known limits: the wire format covers integers, `bool`, `f64`, `String`/`&str`,
-`Vec<T>`/`&[T]`, `Option<T>` and `()` for free functions; methods, generics, structs, `&mut`
-parameters and IO need a wrapper. Comparisons are on return values. The preview can't compile
-code that only Rattle has, such as `std::slot` or `&pin`.
+Known limits: the wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
+`Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs and `()`, for
+free functions; `&mut` parameters are compared by their final value. Methods, generics, trait
+objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as
+`std::slot` or `&pin`.
 
 ## License
 

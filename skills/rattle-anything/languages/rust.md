@@ -10,7 +10,10 @@ where Rattle proves it memory safe with no contracts. Overflow and bad indices p
 debug build of Rust, and a panic aborts: there is no unwinding and no `catch_unwind`.
 
 The original is recorded by compiling it with rustc and the same harness as the port, so it
-must build alone with `std`. If it needs crates, record it through a small program that speaks
+must build alone with `std`. Structs the signature names are read from the file, and the
+port gets a copy with public fields (with `#[derive(Drop)]` from L1 up). `Result` errors are
+compared by value, so a port must produce the same error, message included; `&mut` parameters
+are compared by their value after the call. If it needs crates, record it through a small program that speaks
 the wire format (`--original-cmd`).
 
 ## What changes from L1 up

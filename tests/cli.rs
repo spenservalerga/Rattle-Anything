@@ -289,3 +289,124 @@ fn analyze_ranks_examples() {
         assert!(names.contains(&f), "{f} in {names:?}");
     }
 }
+
+/// Writes `body` in place of the `todo!` that `bridge` put in a port. A copy of the port as
+/// bridged is kept beside it, so a port can be filled again.
+fn fill_port(file: &Path, body: &str) {
+    let pristine = file.with_extension("bridged");
+    if !pristine.exists() {
+        std::fs::copy(file, &pristine).unwrap();
+    }
+    let s = std::fs::read_to_string(&pristine).unwrap();
+    let start = s.find("{\n    todo!(").expect("a todo! body");
+    let end = start + s[start..].find("\n}").unwrap() + 2;
+    std::fs::write(file, format!("{}{{\n{body}\n}}{}", &s[..start], &s[end..])).unwrap();
+}
+
+#[test]
+fn python_structs_and_mutation_round_trip() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/geometry.py");
+    let orig = orig.to_str().unwrap();
+    let o = run(&["bridge", orig, "midpoint", "--out", "mid"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("fn midpoint(a: &Point, b: &Point) -> Point"));
+    let o = run(&["record", "mid", "--cases", "60"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    // Truncating division differs from Python's floor division on negative sums.
+    fill_port(
+        &tmp.path().join("mid/src/lib.rs"),
+        "    Point { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }",
+    );
+    let o = run(&["diff", "mid", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("expected Point { x: "), "{}", text(&o));
+
+    let o = run(
+        &[
+            "bridge",
+            orig,
+            "push_sorted",
+            "--sig",
+            "fn push_sorted(xs: &mut Vec<i64>, x: i64)",
+            "--out",
+            "push",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["record", "push", "--cases", "40"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    fill_port(
+        &tmp.path().join("push/src/lib.rs"),
+        "    xs.push(x);\n    xs.sort();",
+    );
+    let o = run(&["diff", "push", "--runner", "preview"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("40/40 recorded cases match"),
+        "{}",
+        text(&o)
+    );
+    // Forgetting to sort is caught through the final value of the `&mut` parameter.
+    fill_port(&tmp.path().join("push/src/lib.rs"), "    xs.push(x);");
+    let o = run(&["diff", "push", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+}
+
+#[test]
+fn rust_results_arrays_and_chars_round_trip() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/inventory.rs");
+    for f in ["take", "rotate", "sum4"] {
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), f, "--out", f],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", f, "--cases", "50"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", f, "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{f}: {}", text(&o));
+    }
+    // An error message that differs is a mismatch: Err values are compared.
+    let lib = tmp.path().join("take/src/lib.rs");
+    let s = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, s.replace("only {} of {}", "only {} of {}!")).unwrap();
+    let o = run(&["diff", "take", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("Err("), "{}", text(&o));
+}
+
+#[test]
+fn typescript_interfaces_and_inexact_numbers() {
+    if !has("node") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/shapes.ts");
+    let o = run(
+        &[
+            "--json",
+            "bridge",
+            orig.to_str().unwrap(),
+            "grow",
+            "--out",
+            "g",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["record", "g", "--cases", "60"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let cases = std::fs::read_to_string(tmp.path().join("g/.rattle-anything/cases.jsonl")).unwrap();
+    assert!(cases.contains("past 2^53"), "{cases}");
+    assert!(cases.contains("does not fit i32"), "{cases}");
+}
