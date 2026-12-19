@@ -97,6 +97,10 @@ The loop for one unit:
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
 
+Several functions in one crate: bridge the first, then `bridge FILE FN --into DIR` for each
+of the others. Each is a unit with its own pub fn, recording and spec; record, diff and
+mutate take --unit NAME, and the gate checks every unit.
+
 Never get a pass by weakening a contract, strengthening a requires, or adding
 proved = False, unproved or axioms. The gate and lint refuse those, and the lock keeps the
 contract as the user reviewed it.
@@ -154,8 +158,13 @@ Contracts are AnTT, not Rust. How clauses see values:
 
   ≡ equal   ≢ not equal   × and   ⊎ or   → implies   ⊥ false   ⊤ true   λ x. e  a function
 
+In a spec's body, cond needs a Bool: test signed values with ltb_ℤ, leb_ℤ and eqb_ℤ from
+RattleIntegers.Integer (the scaffold imports them when a signature has signed integers), and
+unsigned ones with ltb, leb and eqb. <ℤ and ≤ℤ are types, for clauses and proofs.
+
 An AnTT file imports nothing by itself, not even ℕ or ≡. The scaffold pastes the import block
-from Rattle's `rattle` skill into each file; unused imports are harmless.
+from Rattle's `rattle` skill into each file; unused imports only draw warnings. Every `from`
+line stands at the top of its file, above the first declaration.
 ";
 
 const RUNNERS: &str = "\

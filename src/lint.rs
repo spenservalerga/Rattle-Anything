@@ -208,7 +208,7 @@ pub fn lint_project(project: &Project) -> Result<Vec<Finding>> {
 
 /// Every `specs.NAME` that a `.rt` file's clauses use, against the names that specs/ defines.
 /// `specs.M.x` counts as defined when specs/ has a module `M` (a file or a folder).
-fn undefined_specs(dir: &Path) -> Result<Vec<Finding>> {
+pub fn undefined_specs(dir: &Path) -> Result<Vec<Finding>> {
     let mut defined = std::collections::HashSet::new();
     let mut modules = std::collections::HashSet::new();
     for f in files_under(&dir.join("specs")) {

@@ -2,7 +2,7 @@
 
 use crate::check::Report;
 use crate::harness;
-use crate::project::{Level, MANIFEST, Manifest, Original, Project, relative_to};
+use crate::project::{Level, MANIFEST, Manifest, Original, Project, UnitSpec, relative_to};
 use crate::sig::{self, Signature, Ty};
 use crate::source;
 use anyhow::{Context, Result, bail};
@@ -39,7 +39,15 @@ pub fn detect_lang(path: &Path) -> Option<&'static str> {
     })
 }
 
-pub fn bridge(a: BridgeArgs) -> Result<Report> {
+/// What a unit's original is, and its signature: shared by `bridge` and `bridge --into`.
+struct Resolved {
+    lang: String,
+    source_text: Option<String>,
+    sig: Signature,
+    types: Vec<String>,
+}
+
+fn resolve(a: &BridgeArgs) -> Result<Resolved> {
     let lang = match (&a.lang, &a.original, &a.original_cmd) {
         (Some(l), _, _) => l.clone(),
         (None, _, Some(_)) => "cmd".to_string(),
@@ -94,6 +102,123 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
             "{lang} has no built-in harness yet: build a small program that speaks the wire format (`rattle-anything explain wire`) and pass it as --original-cmd"
         );
     }
+    Ok(Resolved {
+        lang,
+        source_text,
+        sig,
+        types,
+    })
+}
+
+/// Adds a unit to the project in `dir`: its function goes into the same port file, at the
+/// project's level, and the harness is rewritten to serve every unit.
+pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
+    let mut project = Project::load(dir)?;
+    let Resolved {
+        lang,
+        source_text,
+        sig,
+        types,
+    } = resolve(&a)?;
+    if project.all_units().iter().any(|u| u.unit == sig.name) {
+        bail!("`{}` is already a unit of {}", sig.name, dir.display());
+    }
+    // Two units can't give the same struct different fields: the port declares it once.
+    let mut known = sig::parse_decls(
+        &project
+            .all_units()
+            .iter()
+            .flat_map(|u| u.types.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    for d in sig::parse_decls(&types)? {
+        if let Some(k) = known.iter().find(|k| k.name == d.name) {
+            if k.fields != d.fields {
+                bail!(
+                    "`{}` is declared differently by another unit: `{}` against `{}`",
+                    d.name,
+                    k.text(),
+                    d.text()
+                );
+            }
+        } else {
+            known.push(d);
+        }
+    }
+    let original = Original {
+        lang: lang.clone(),
+        path: a.original.as_ref().map(|p| relative_to(p, dir)),
+        function: a.function.clone(),
+        cmd: a.original_cmd.clone(),
+    };
+    project.manifest.units.push(UnitSpec {
+        unit: sig.name.clone(),
+        signature: sig.to_string(),
+        types,
+        original,
+    });
+    let level = project.manifest.level;
+    let root = project.port_root()?;
+    let mut port = std::fs::read_to_string(&root)?;
+    let from = original_label(&project, project.manifest.units.len());
+    let rust_original = (lang == "rust").then_some(source_text.as_deref()).flatten();
+    if !port.ends_with('\n') {
+        port.push('\n');
+    }
+    port.push('\n');
+    port.push_str(&struct_items(&sig, level, &port.clone()));
+    port.push_str(&unit_item(level, &sig, rust_original, &from));
+    std::fs::write(&root, port)?;
+    let specs = dir.join("specs/Lib.antt");
+    if level > Level::Safe && specs.exists() {
+        let text = std::fs::read_to_string(&specs)?;
+        std::fs::write(
+            &specs,
+            extend_specs(&text, std::slice::from_ref(&sig), level),
+        )?;
+    }
+    project.save()?;
+    write_generated(&project, &sig)?;
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "Added `{}` to {} ({} units now), at {level}.",
+        sig.name,
+        dir.display(),
+        project.all_units().len()
+    );
+    let _ = writeln!(text, "  signature  {sig}");
+    let _ = writeln!(text, "  port       {}", root.display());
+    if project.manifest.lock.is_some() {
+        let _ = writeln!(
+            text,
+            "\nThe contract now has a new function, so it no longer matches its lock: the user relocks it after review."
+        );
+    }
+    let _ = writeln!(
+        text,
+        "\nNext: rattle-anything record {} --unit {}",
+        dir.display(),
+        sig.name
+    );
+    Ok(Report {
+        text,
+        ok: true,
+        json: json!({"dir": dir, "unit": sig.name, "signature": sig.to_string(), "units": project.all_units().len()}),
+    })
+}
+
+fn original_label(project: &Project, index: usize) -> String {
+    origin_label(&project.view(index))
+}
+
+pub fn bridge(a: BridgeArgs) -> Result<Report> {
+    let Resolved {
+        lang,
+        source_text,
+        sig,
+        types,
+    } = resolve(&a)?;
     let dir = a
         .out
         .clone()
@@ -129,10 +254,13 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         seed: a.seed,
         cases: a.cases,
         lock: None,
+        units: vec![],
     };
     let project = Project {
         dir: dir.clone(),
         manifest,
+        sel: 0,
+        base: None,
     };
     project.save()?;
 
@@ -185,7 +313,7 @@ fn write_crate(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     write_generated(project, sig)?;
     write_new(
         &dir.join(".gitignore"),
-        "bazel-*\n.rattle-anything/*\n!.rattle-anything/cases.jsonl\n",
+        "bazel-*\n.rattle-anything/*\n!.rattle-anything/cases*.jsonl\n",
     )?;
     write_new(
         &dir.join(level.file()),
@@ -203,7 +331,19 @@ pub fn write_proof_files(project: &Project, sig: &Signature) -> Result<()> {
     let level = project.manifest.level;
     std::fs::create_dir_all(dir.join("specs"))?;
     std::fs::create_dir_all(dir.join("proofs"))?;
-    write_new(&dir.join("specs/Lib.antt"), &specs_lib(sig, level))?;
+    let specs = dir.join("specs/Lib.antt");
+    let sigs = project.all_sigs()?;
+    if specs.exists() {
+        let text = std::fs::read_to_string(&specs)?;
+        let new = extend_specs(&text, &sigs, level);
+        if new != text {
+            std::fs::write(&specs, new)?;
+        }
+    } else {
+        let mut text = specs_lib(sig, level);
+        text = extend_specs(&text, &sigs[1.min(sigs.len())..], level);
+        std::fs::write(&specs, text)?;
+    }
     write_new(&dir.join("proofs/Lib.antt"), &proofs_lib(project))?;
     write_new(&dir.join("proofs/Invariants.antt"), &invariants(project))?;
     write_generated(project, sig)
@@ -264,9 +404,11 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
          # skips proofs to build fast; //:port is proved on its own by `bazel build //:port`.\n\
          rattle_binary(\n    name = \"harness\",\n    deps = [\"//:port\", \"@rattle//library/std\"],\n    proved = False,\n    o3 = True,\n)\n",
     )?;
+    let sigs = project.all_sigs()?;
+    let _ = sig;
     std::fs::write(
         dir.join("harness/src/main.rs"),
-        harness::rust(sig, "port", ""),
+        harness::rust_units(&sigs, "port", ""),
     )?;
     std::fs::write(dir.join("TASK.md"), task(project, sig))?;
     Ok(())
@@ -274,6 +416,38 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
 
 fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) -> String {
     let level = project.manifest.level;
+    let from = origin_label(project);
+    let mut s = if level == Level::Safe {
+        format!(
+            "//! Port of `{}` from {from}, in Rattle's Rust dialect. Rattle proves it memory safe\n\
+             //! with no contracts; it may still panic. Climb the ladder by renaming this file to\n\
+             //! lib.rt (`rattle-anything explain ladder`).\n\n",
+            sig.name
+        )
+    } else {
+        format!(
+            "//! Port of `{}` from {from}, at {level}: {}.\n\n#![targets(\"x86_64-linux\")]\n\n",
+            sig.name,
+            level.claim()
+        )
+    };
+    s.push_str(&struct_items(sig, level, ""));
+    s.push_str(&unit_item(level, sig, rust_original, &from));
+    s
+}
+
+fn origin_label(project: &Project) -> String {
+    project
+        .manifest
+        .original
+        .path
+        .clone()
+        .unwrap_or_else(|| "the original command".into())
+}
+
+/// One unit's function in the port: copied from a Rust original, or a `todo!` stub, with the
+/// level's mark and, at L3, an `ensures` that names the spec.
+fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &str) -> String {
     let original_item = rust_original.and_then(|src| {
         let f = source::find_fn(src, &sig.name)?;
         Some((
@@ -281,21 +455,8 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
             src[f.item_start..=f.body_close].to_string(),
         ))
     });
-    let from = project
-        .manifest
-        .original
-        .path
-        .clone()
-        .unwrap_or_else(|| "the original command".into());
-    let structs = struct_items(sig, level);
+    let mut s = String::new();
     if level == Level::Safe {
-        let mut s = format!(
-            "//! Port of `{}` from {from}, in Rattle's Rust dialect. Rattle proves it memory safe\n\
-             //! with no contracts; it may still panic. Climb the ladder by renaming this file to\n\
-             //! lib.rt (`rattle-anything explain ladder`).\n\n",
-            sig.name
-        );
-        s.push_str(&structs);
         match original_item {
             Some((_, item)) => {
                 let item = if item.contains(&format!("pub fn {}", sig.name)) {
@@ -320,15 +481,6 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
         }
         return s;
     }
-    let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "//! Port of `{}` from {from}, at {level}: {}.\n",
-        sig.name,
-        level.claim()
-    );
-    let _ = writeln!(s, "#![targets(\"x86_64-linux\")]\n");
-    s.push_str(&structs);
     let mark = if level == Level::PanicFree {
         "#[never_panics]"
     } else {
@@ -374,16 +526,24 @@ fn outputs(sig: &Signature) -> Vec<(String, Ty)> {
     outs
 }
 
-/// The structs a signature names, declared with public fields. In plain Rattle a type is
-/// linear unless it derives `Drop`; plain data should drop like it does in the original.
-fn struct_items(sig: &Signature, level: Level) -> String {
+/// The structs a signature names, declared with public fields, leaving out those that
+/// `existing` (the port's text) already declares. In plain Rattle a type is linear unless it
+/// derives `Drop`; plain data should drop like it does in the original.
+fn struct_items(sig: &Signature, level: Level, existing: &str) -> String {
     let mut found = Vec::new();
     for p in &sig.params {
         p.ty.collect_structs(&mut found);
     }
     sig.ret.collect_structs(&mut found);
+    let declared: Vec<String> = sig::parse_structs(existing)
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
     let mut s = String::new();
     for (name, fields) in found {
+        if declared.contains(&name) {
+            continue;
+        }
         if level > Level::Safe {
             s.push_str("#[derive(Drop)]\n");
         }
@@ -417,7 +577,22 @@ fn specs_lib(sig: &Signature, level: Level) -> String {
         "-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.\n",
     );
     s.push_str(ANTT_IMPORTS);
+    let (imports, todo) = spec_todo(sig, level, "");
+    for line in imports {
+        s.push_str(&line);
+        s.push('\n');
+    }
     s.push('\n');
+    s.push_str(&todo);
+    s
+}
+
+/// The `from` lines for a spec of `sig` that `existing` lacks (the port's structs, and the
+/// comparisons on ℤ that the prelude leaves out), and at L3 the commented-out spec to fill in.
+/// AnTT wants every `from` line above the first declaration: see [`insert_imports`].
+fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, String) {
+    let mut s = String::new();
+    let mut imports = Vec::new();
     let outs = outputs(sig);
     let mut prelude = Vec::new();
     let mut structs = Vec::new();
@@ -425,8 +600,19 @@ fn specs_lib(sig: &Signature, level: Level) -> String {
         p.ty.antt_imports(&mut prelude, &mut structs);
     }
     sig.ret.antt_imports(&mut prelude, &mut structs);
+    let imported = |module: &str, n: &str| {
+        let head = format!("from {module} use");
+        existing
+            .lines()
+            .any(|l| l.starts_with(&head) && l.split([' ', ',']).any(|w| w == n))
+    };
+    structs.retain(|n| !imported("Rattle.port.types", n));
     if !structs.is_empty() {
-        let _ = writeln!(s, "from Rattle.port.types use {}\n", structs.join(", "));
+        imports.push(format!("from Rattle.port.types use {}", structs.join(", ")));
+    }
+    let signed = sig.ret.contains_signed() || sig.params.iter().any(|p| p.ty.contains_signed());
+    if level == Level::Correct && signed && !imported(INTEGERS, "ltb_ℤ") {
+        imports.push(format!("from {INTEGERS} use {INTEGER_NAMES}"));
     }
     if level == Level::Correct && !outs.is_empty() {
         let mut tys: Vec<String> = sig.params.iter().map(|p| p.ty.antt()).collect();
@@ -461,7 +647,64 @@ fn specs_lib(sig: &Signature, level: Level) -> String {
             s.push_str("--\n-- Floats: the default tactic doesn't know `Float`. See the Floats section of the rattle\n-- skill's references/lemmas.md, and rattle/tests/programs/quadratic/roots.\n");
         }
     }
-    s
+    (imports, s)
+}
+
+/// Where ℤ's Boolean comparisons, division and remainder live: the prelude has only `+ - *`
+/// and the comparisons that are types.
+const INTEGERS: &str = "RattleIntegers.Integer";
+const INTEGER_NAMES: &str = "eqb_ℤ, leb_ℤ, ltb_ℤ, magnitude, neg_ℤ, ◌%ℤ◌, ◌/ℤ◌";
+
+/// `text` (a specs file) with what each of `sigs` needs at `level` and lacks: its imports in
+/// the header, and its commented-out spec at the end unless the file mentions one already.
+fn extend_specs(text: &str, sigs: &[Signature], level: Level) -> String {
+    let mut text = text.to_string();
+    for sig in sigs {
+        let (imports, todo) = spec_todo(sig, level, &text);
+        text = insert_imports(&text, &imports);
+        let mentioned = text.contains(&format!("abbrev pub {} ", sig.name));
+        if !todo.is_empty() && !mentioned {
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push('\n');
+            text.push_str(&todo);
+        }
+    }
+    text
+}
+
+/// `text` with `lines` placed after its last `from`/`use` line (and that line's indented
+/// continuation), above every declaration, as AnTT requires.
+fn insert_imports(text: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        return text.to_string();
+    }
+    let all: Vec<&str> = text.lines().collect();
+    let mut at = 0;
+    for (i, l) in all.iter().enumerate() {
+        let t = l.trim_start();
+        let import = t.starts_with("from ") || t.starts_with("use ") || t.starts_with("pub from ");
+        if import || (l.starts_with(' ') && at == i && i > 0) {
+            at = i + 1;
+        } else if !(t.is_empty() || t.starts_with("--")) {
+            break;
+        }
+    }
+    let mut out = String::new();
+    for l in &all[..at] {
+        out.push_str(l);
+        out.push('\n');
+    }
+    for l in lines {
+        out.push_str(l);
+        out.push('\n');
+    }
+    for l in &all[at..] {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
 }
 
 fn proofs_lib(project: &Project) -> String {
@@ -510,18 +753,44 @@ fn task(project: &Project, sig: &Signature) -> String {
         .or_else(|| m.original.cmd.as_ref().map(|c| c.join(" ")))
         .unwrap_or_default();
     let mut s = String::new();
-    let _ = writeln!(s, "# Port `{}` to Rattle at {level}\n", sig.name);
-    let _ = writeln!(
-        s,
-        "- Original: `{original}` ({}), function `{}`",
-        m.original.lang, m.original.function
-    );
-    let _ = writeln!(s, "- Signature: `{sig}`");
-    let _ = writeln!(s, "- Claim when done: {}", level.claim());
-    let _ = writeln!(
-        s,
-        "- Write the port in `{file}`. Don't edit `harness/` or the BUILD files.\n"
-    );
+    let units = project.all_units();
+    if units.len() > 1 {
+        let names: Vec<String> = units.iter().map(|u| format!("`{}`", u.unit)).collect();
+        let _ = writeln!(s, "# Port {} to Rattle at {level}\n", names.join(", "));
+        let _ = writeln!(s, "- Claim when done: {}, for every unit", level.claim());
+        let _ = writeln!(
+            s,
+            "- Write the port in `{file}`, one `pub fn` for each unit. Don't edit `harness/` or the BUILD files.\n"
+        );
+        s.push_str("## Units\n\n");
+        for u in &units {
+            let from = u
+                .original
+                .path
+                .clone()
+                .or_else(|| u.original.cmd.as_ref().map(|c| c.join(" ")))
+                .unwrap_or_default();
+            let _ = writeln!(
+                s,
+                "- `{}`: `{}`, from `{from}` ({})",
+                u.unit, u.signature, u.original.lang
+            );
+        }
+        s.push_str("\nEach command below works on every unit; add `--unit NAME` for one.\n\n");
+    } else {
+        let _ = writeln!(s, "# Port `{}` to Rattle at {level}\n", sig.name);
+        let _ = writeln!(
+            s,
+            "- Original: `{original}` ({}), function `{}`",
+            m.original.lang, m.original.function
+        );
+        let _ = writeln!(s, "- Signature: `{sig}`");
+        let _ = writeln!(s, "- Claim when done: {}", level.claim());
+        let _ = writeln!(
+            s,
+            "- Write the port in `{file}`. Don't edit `harness/` or the BUILD files.\n"
+        );
+    }
     s.push_str("## The loop\n\n```sh\n");
     let _ = writeln!(
         s,
@@ -574,6 +843,7 @@ fn task(project: &Project, sig: &Signature) -> String {
         s.push_str("- Every loop needs an invariant in `proofs/Invariants.antt`; a `while` in total code also needs a measure.\n");
         s.push_str("- Structs and enums are linear unless they `#[derive(Drop)]`.\n");
         s.push_str("- Clauses are AnTT: `length xs.now`, not `xs.len()`; `≡`, not `==`; `x <ℤ pos 100` for signed values.\n");
+        s.push_str("- In a spec's body, test signed values with `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ` (from `RattleIntegers.Integer`), which give a `Bool` for `cond`; `<ℤ` is a type, for clauses and proofs.\n");
         s.push_str("- Read the `rattle` skill (rattle/skills/rattle/SKILL.md in Rattle's repository) before writing contracts or proofs.\n");
     }
     s
@@ -604,7 +874,10 @@ mod tests {
                 seed: 1,
                 cases: 10,
                 lock: None,
+                units: vec![],
             },
+            sel: 0,
+            base: None,
         };
         let s = port_source(&project, &sig, None);
         assert!(s.contains("#![targets(\"x86_64-linux\")]"));
@@ -612,5 +885,20 @@ mod tests {
         assert!(s.contains("ensures { result ≡ specs.find items.now key }"));
         let spec = specs_lib(&sig, Level::Correct);
         assert!(spec.contains("abbrev pub find : List ℕ → ℕ → Option ℕ"));
+    }
+
+    #[test]
+    fn imports_go_above_the_first_declaration() {
+        let text = "-- about\nfrom A use b,\n    c\nuse D\n\nabbrev pub f : ℕ\nf = 1\n";
+        let out = insert_imports(text, &["from E use g".to_string()]);
+        assert_eq!(
+            out,
+            "-- about\nfrom A use b,\n    c\nuse D\nfrom E use g\n\nabbrev pub f : ℕ\nf = 1\n"
+        );
+        let sig = Signature::parse("fn neg(x: i32) -> i32").unwrap();
+        let once = extend_specs(text, std::slice::from_ref(&sig), Level::Correct);
+        assert!(once.contains("from RattleIntegers.Integer use eqb_ℤ"));
+        assert!(once.contains("-- abbrev pub neg : ℤ → ℤ"));
+        assert_eq!(extend_specs(&once, &[sig], Level::Correct), once);
     }
 }

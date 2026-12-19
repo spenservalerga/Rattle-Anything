@@ -90,6 +90,9 @@ enum Cmd {
         /// Rewrite the harness, BUILD files and TASK.md of an existing unit (give its folder).
         #[arg(long, value_name = "DIR", conflicts_with_all = ["original", "function"])]
         refresh: Option<PathBuf>,
+        /// Add the function to the project in DIR, as another unit of the same port.
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["out", "refresh"])]
+        into: Option<PathBuf>,
     },
     /// Run the original on generated (and given) inputs, and save the results as ground truth.
     Record {
@@ -102,6 +105,9 @@ enum Cmd {
         /// Real inputs: a JSONL file with one JSON array of arguments per line.
         #[arg(long)]
         inputs: Option<PathBuf>,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Replay the recording against the port and show where they differ.
     Diff {
@@ -110,6 +116,9 @@ enum Cmd {
         /// auto, rattle, preview or cmd:<command>
         #[arg(long, default_value = "auto")]
         runner: String,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Find Rattle traps in the port, its specs and BUILD file.
     Lint {
@@ -132,6 +141,9 @@ enum Cmd {
         /// Also build each mutant with Rattle: at L3 it must fail to prove.
         #[arg(long)]
         proofs: bool,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Decide whether the port is done.
     Gate {
@@ -173,6 +185,9 @@ enum ContractCmd {
         /// Recorded inputs that the port may leave out of its domain (the original fails there).
         #[arg(long)]
         accept_excluded: Option<usize>,
+        /// The unit that --accept-excluded is for, in a project with several (default: the first).
+        #[arg(long)]
+        unit: Option<String>,
         /// An axiom that //:port may list in BUILD.bazel. Repeat for several.
         #[arg(long)]
         allow_axiom: Vec<String>,
@@ -223,6 +238,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             seed,
             force,
             refresh,
+            into,
         } => {
             if let Some(dir) = refresh {
                 let mut p = Project::load(&dir)?;
@@ -244,7 +260,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     bail!("usage: rattle-anything bridge FILE FUNCTION [--level ..]")
                 }
             };
-            scaffold::bridge(scaffold::BridgeArgs {
+            let args = scaffold::BridgeArgs {
                 original,
                 function,
                 lang,
@@ -258,23 +274,30 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 cases,
                 seed,
                 force,
-            })?
+            };
+            match into {
+                Some(dir) => scaffold::add_unit(&dir, args)?,
+                None => scaffold::bridge(args)?,
+            }
         }
         Cmd::Record {
             dir,
             cases,
             seed,
             inputs,
+            unit,
         } => {
             let p = Project::load(&dir)?;
             let cases = cases.unwrap_or(p.manifest.cases);
             let seed = seed.unwrap_or(p.manifest.seed);
-            check::record(&p, cases, seed, inputs.as_deref())?
+            check::each_unit(&p, unit.as_deref(), |v| {
+                check::record(v, cases, seed, inputs.as_deref())
+            })?
         }
-        Cmd::Diff { dir, runner } => {
+        Cmd::Diff { dir, runner, unit } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
-            check::diff(&p, &r)?
+            check::each_unit(&p, unit.as_deref(), |v| check::diff(v, &r))?
         }
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
         Cmd::Contract { action } => match action {
@@ -282,10 +305,11 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             ContractCmd::Lock {
                 dir,
                 accept_excluded,
+                unit,
                 allow_axiom,
             } => {
                 let mut p = Project::load(&dir)?;
-                gate::lock(&mut p, accept_excluded, allow_axiom)?
+                gate::lock(&mut p, accept_excluded, unit.as_deref(), allow_axiom)?
             }
             ContractCmd::Check { dir } => gate::show(&Project::load(&dir)?)?,
         },
@@ -294,10 +318,11 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             runner,
             max,
             proofs,
+            unit,
         } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
-            mutate::run(&p, &r, max, proofs)?
+            check::each_unit(&p, unit.as_deref(), |v| mutate::run(v, &r, max, proofs))?
         }
         Cmd::Gate {
             dir,

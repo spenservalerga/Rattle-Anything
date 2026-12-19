@@ -273,6 +273,11 @@ impl Ty {
         matches!(self, Ty::F64) || self.children().iter().any(|c| c.contains_f64())
     }
 
+    pub fn contains_signed(&self) -> bool {
+        matches!(self, Ty::Int(k) if k.signed())
+            || self.children().iter().any(|c| c.contains_signed())
+    }
+
     pub fn contains_result(&self) -> bool {
         matches!(self, Ty::Result(..)) || self.children().iter().any(|c| c.contains_result())
     }

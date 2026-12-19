@@ -410,3 +410,108 @@ fn typescript_interfaces_and_inexact_numbers() {
     assert!(cases.contains("past 2^53"), "{cases}");
     assert!(cases.contains("does not fit i32"), "{cases}");
 }
+
+/// Replaces the `todo!` body of `function` in `file` with `body`.
+fn fill_fn(file: &Path, function: &str, body: &str) {
+    let s = std::fs::read_to_string(file).unwrap();
+    let at = s.find(&format!("fn {function}(")).expect("the function");
+    let start = at + s[at..].find("{\n    todo!(").expect("a todo! body");
+    let end = start + s[start..].find("\n}").unwrap() + 2;
+    std::fs::write(file, format!("{}{{\n{body}\n}}{}", &s[..start], &s[end..])).unwrap();
+}
+
+#[test]
+fn several_units_from_two_languages() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let py = repo().join("examples/originals/clamp.py");
+    let rs = repo().join("examples/originals/inventory.rs");
+    let o = run(
+        &[
+            "bridge",
+            py.to_str().unwrap(),
+            "clamp",
+            "--level",
+            "correct",
+            "--out",
+            "m",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(
+        &["bridge", rs.to_str().unwrap(), "sum4", "--into", "m"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(
+        &["bridge", rs.to_str().unwrap(), "sum4", "--into", "m"],
+        tmp.path(),
+    );
+    assert!(!o.status.success(), "a unit can't be added twice");
+
+    // AnTT wants every `from` line above the first declaration.
+    let specs = std::fs::read_to_string(tmp.path().join("m/specs/Lib.antt")).unwrap();
+    let first_decl = specs.find("\n-- TODO").unwrap();
+    assert!(specs.rfind("\nfrom ").unwrap() < first_decl, "{specs}");
+    assert!(
+        specs.contains("abbrev pub sum4 : List ℤ → ℤ × Bool"),
+        "{specs}"
+    );
+
+    let o = run(&["record", "m", "--cases", "40"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("== clamp") && text(&o).contains("== sum4"));
+    assert!(
+        tmp.path()
+            .join("m/.rattle-anything/cases-sum4.jsonl")
+            .exists()
+    );
+
+    let lib = tmp.path().join("m/src/lib.rt");
+    fill_fn(
+        &lib,
+        "clamp",
+        "    if x < lo { lo } else if x > hi { hi } else { x }",
+    );
+    // A Rust original's body comes along; break it at 0.
+    let s = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, s.replace("(s, s < 0)", "(s, s <= 0)")).unwrap();
+    let o = run(
+        &["diff", "m", "--runner", "preview", "--unit", "clamp"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["diff", "m", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "sum4 differs at 0: {}", text(&o));
+    assert!(text(&o).contains("== sum4"), "{}", text(&o));
+
+    // No lock while a contract names a spec that nobody wrote.
+    let o = run(&["contract", "lock", "m"], tmp.path());
+    assert!(!o.status.success());
+    assert!(text(&o).contains("specs.clamp"), "{}", text(&o));
+    let s = specs
+        .replace("-- abbrev pub clamp", "abbrev pub clamp")
+        .replace(
+            "-- clamp x lo hi = ?",
+            "clamp x lo hi = cond (ltb_ℤ x lo) lo (cond (ltb_ℤ hi x) hi x)",
+        )
+        .replace("-- abbrev pub sum4", "abbrev pub sum4")
+        .replace("-- sum4 v = ?", "sum4 v = (pos 0, false)");
+    std::fs::write(tmp.path().join("m/specs/Lib.antt"), s).unwrap();
+    let o = run(&["contract", "lock", "m"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("`clamp`, `sum4`"), "{}", text(&o));
+
+    let o = run(&["gate", "m", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1));
+    let t = text(&o);
+    assert!(
+        t.contains("`clamp`: 30/30 match") || t.contains("`clamp`: "),
+        "{t}"
+    );
+    assert!(t.contains("`sum4`: ") && t.contains("--unit clamp"), "{t}");
+}

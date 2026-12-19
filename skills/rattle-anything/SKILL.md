@@ -45,6 +45,11 @@ rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail th
 rattle-anything gate rattle/FN-rt              # done only when this passes
 ```
 
+To port several functions into one crate (they share structs or call each other), bridge the
+first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is
+a unit with its own `pub fn`, recording and spec; `record`, `diff` and `mutate` take `--unit
+NAME` to work on one, and the gate checks every unit.
+
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
 language in [languages/](languages/): [python.md](languages/python.md),
 [typescript.md](languages/typescript.md), [rust.md](languages/rust.md). They list the semantic
@@ -93,7 +98,7 @@ a preview result as verified.
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
 `record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
-`explain`. If neither is available, ask the user to install it:
+`explain`. `bridge` takes `into` to add a unit; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install --git https://github.com/spenservalerga/Rattle-Anything`, then restart the agent.
 
 Languages without a built-in harness (Go, C, Java...) can still be ported: write a small

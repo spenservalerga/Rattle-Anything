@@ -199,8 +199,12 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         &lib,
         "#![targets(\"x86_64-linux\")]\n\n#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }\n{\n    if x < y { y } else { x }\n}\n",
     )?;
+    let specs = rt.join("specs/Lib.antt");
+    let mut spec = std::fs::read_to_string(&specs)?;
+    spec.push_str("\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = max x y\n");
+    std::fs::write(&specs, spec)?;
     let mut p = Project::load(&rt)?;
-    gate::lock(&mut p, None, vec![])?;
+    gate::lock(&mut p, None, None, vec![])?;
     std::fs::write(
         &lib,
         "#![targets(\"x86_64-linux\")]\n\n#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≥ x }\n{\n    if x < y { y } else { x }\n}\n",

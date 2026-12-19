@@ -15,10 +15,11 @@ use std::path::{Path, PathBuf};
 fn tools() -> Value {
     let dir = json!({"type": "string", "description": "The bridged unit's folder (holds rattle-anything.json)"});
     let runner = json!({"type": "string", "description": "auto (default), rattle, preview, or cmd:<command>"});
+    let unit = json!({"type": "string", "description": "One unit of a project with several (default: every unit)"});
     json!([
         {"name": "analyze", "description": "Rank a repository's functions by readiness for Rattle and suggest a starting level. Reads only.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}, "required": ["path"]}},
-        {"name": "bridge", "description": "Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md.",
+        {"name": "bridge", "description": "Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md. With `into`, add the function to an existing crate as another unit.",
          "inputSchema": {"type": "object", "properties": {
             "original": {"type": "string", "description": "The original's source file"},
             "function": {"type": "string"},
@@ -26,18 +27,19 @@ fn tools() -> Value {
             "types": {"type": "array", "items": {"type": "string"}, "description": "Struct declarations the signature names, e.g. struct Point { x: i32, y: i32 }"},
             "level": {"type": "string", "description": "safe, panic-free, total or correct"},
             "out": {"type": "string"},
+            "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"}},
           "required": ["function"]}},
         {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
-         "inputSchema": {"type": "object", "properties": {"dir": dir, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
         {"name": "diff", "description": "Replay the recording against the port and list the cases that differ.",
-         "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner}, "required": ["dir"]}},
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner}, "required": ["dir"]}},
         {"name": "lint", "description": "Find Rattle traps in the port, its specs and BUILD file.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking is the user's decision and has no tool.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "mutate", "description": "Plant small bugs in the port; each must fail the recorded cases or, with proofs, the proof.",
-         "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "max": {"type": "integer"}, "proofs": {"type": "boolean"}}, "required": ["dir"]}},
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner, "max": {"type": "integer"}, "proofs": {"type": "boolean"}}, "required": ["dir"]}},
         {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, and Rattle's proofs.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
@@ -71,57 +73,63 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             Path::new(s(args, "path").unwrap_or(".")),
             n(args, "limit").unwrap_or(25) as usize,
         ),
-        "bridge" => scaffold::bridge(scaffold::BridgeArgs {
-            original: s(args, "original").map(PathBuf::from),
-            function: s(args, "function")
-                .context("`function` is required")?
-                .to_string(),
-            lang: s(args, "lang").map(String::from),
-            sig: s(args, "sig").map(String::from),
-            level: Level::parse(s(args, "level").unwrap_or("safe"))?,
-            out: s(args, "out").map(PathBuf::from),
-            rattle_home: None,
-            original_cmd: s(args, "original_cmd")
-                .map(|c| c.split_whitespace().map(String::from).collect()),
-            types: args
-                .get("types")
-                .and_then(|t| t.as_array())
-                .map(|t| {
-                    t.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            cases: 200,
-            seed: 1,
-            force: false,
-        }),
+        "bridge" => {
+            let a = scaffold::BridgeArgs {
+                original: s(args, "original").map(PathBuf::from),
+                function: s(args, "function")
+                    .context("`function` is required")?
+                    .to_string(),
+                lang: s(args, "lang").map(String::from),
+                sig: s(args, "sig").map(String::from),
+                level: Level::parse(s(args, "level").unwrap_or("safe"))?,
+                out: s(args, "out").map(PathBuf::from),
+                rattle_home: None,
+                original_cmd: s(args, "original_cmd")
+                    .map(|c| c.split_whitespace().map(String::from).collect()),
+                types: args
+                    .get("types")
+                    .and_then(|t| t.as_array())
+                    .map(|t| {
+                        t.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                cases: 200,
+                seed: 1,
+                force: false,
+            };
+            match s(args, "into") {
+                Some(dir) => scaffold::add_unit(Path::new(dir), a),
+                None => scaffold::bridge(a),
+            }
+        }
         "record" => {
             let p = project(args)?;
             let cases = n(args, "cases")
                 .map(|c| c as usize)
                 .unwrap_or(p.manifest.cases);
             let seed = n(args, "seed").unwrap_or(p.manifest.seed);
-            check::record(&p, cases, seed, s(args, "inputs").map(Path::new))
+            check::each_unit(&p, s(args, "unit"), |v| {
+                check::record(v, cases, seed, s(args, "inputs").map(Path::new))
+            })
         }
         "diff" => {
             let p = project(args)?;
             let r = runner(args, &p)?;
-            check::diff(&p, &r)
+            check::each_unit(&p, s(args, "unit"), |v| check::diff(v, &r))
         }
         "lint" => lint::report(&project(args)?),
         "contract" => gate::show(&project(args)?),
         "mutate" => {
             let p = project(args)?;
             let r = runner(args, &p)?;
-            mutate::run(
-                &p,
-                &r,
-                n(args, "max").unwrap_or(12) as usize,
-                args.get("proofs")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-            )
+            let max = n(args, "max").unwrap_or(12) as usize;
+            let proofs = args
+                .get("proofs")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            check::each_unit(&p, s(args, "unit"), |v| mutate::run(v, &r, max, proofs))
         }
         "gate" => {
             let p = project(args)?;

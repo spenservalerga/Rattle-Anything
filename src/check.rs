@@ -37,6 +37,35 @@ pub fn gen_options(level: Level) -> Options {
     }
 }
 
+/// Runs `f` on each unit's view (or the one named), and joins the reports. With one unit the
+/// report is that unit's.
+pub fn each_unit(
+    project: &Project,
+    unit: Option<&str>,
+    f: impl Fn(&Project) -> Result<Report>,
+) -> Result<Report> {
+    let views = project.views(unit)?;
+    if views.len() == 1 {
+        return f(&views[0]);
+    }
+    let mut text = String::new();
+    let mut ok = true;
+    let mut json = serde_json::Map::new();
+    for v in &views {
+        let r = f(v)?;
+        let _ = writeln!(text, "== {}", v.manifest.unit);
+        text.push_str(&r.text);
+        text.push('\n');
+        ok &= r.ok;
+        json.insert(v.manifest.unit.clone(), r.json);
+    }
+    Ok(Report {
+        text,
+        ok,
+        json: json!({"units": json}),
+    })
+}
+
 pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
     let sig = project.sig()?;
     let opts = gen_options(project.manifest.level);

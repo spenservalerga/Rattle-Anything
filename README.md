@@ -149,12 +149,12 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | Command | What it does |
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust and Go by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
-| `bridge FILE FN [--level L] [--sig S]` | Scaffolds the Rattle crate for one function. `--refresh DIR` regenerates the harness and BUILD files. |
-| `record [DIR] [--inputs FILE]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
-| `diff [DIR] [--runner R]` | Replays the recording against the port. |
+| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function. `--into DIR` adds the function to an existing crate as another unit. `--refresh DIR` regenerates the harness and BUILD files. |
+| `record [DIR] [--inputs FILE] [--unit U]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
+| `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
-| `mutate [DIR] [--proofs]` | Plants bugs, each of which must be caught. |
+| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. |
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
@@ -163,6 +163,22 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `mcp` | Serves the same steps as MCP tools over stdio. |
 
 Every command takes `--json`.
+
+### Several functions in one crate
+
+A module usually ports as a whole: functions that share structs, or call each other. Bridge
+the first one, then add the rest with `--into`:
+
+```sh
+rattle-anything bridge inventory.rs take --out rattle/inventory-rt
+rattle-anything bridge inventory.rs rotate --into rattle/inventory-rt
+rattle-anything bridge geometry.py midpoint --into rattle/inventory-rt   # originals may mix languages
+```
+
+Each function is a *unit*: its own `pub fn` in the one port file, its own recording
+(`.rattle-anything/cases-NAME.jsonl`) and its own spec. Structs that units share are declared
+once. `record`, `diff` and `mutate` work on every unit, or on one with `--unit NAME`; the gate
+checks them all, and passes only if each does. One lock covers every unit's contract.
 
 ## Agents
 
@@ -192,7 +208,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.1. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (46), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (48), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript and Rust originals, and the preview runner.

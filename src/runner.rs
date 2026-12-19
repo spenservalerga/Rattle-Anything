@@ -51,6 +51,9 @@ pub struct Harness {
     pub cwd: Option<PathBuf>,
     /// How long a harness may go without answering before its current case times out.
     pub case_timeout: Duration,
+    /// A line sent before the cases each time the harness starts: `#unit NAME` for a
+    /// harness that serves several units.
+    pub prelude: Option<String>,
 }
 
 impl Harness {
@@ -60,6 +63,7 @@ impl Harness {
             args,
             cwd: None,
             case_timeout: Duration::from_secs(10),
+            prelude: None,
         }
     }
 
@@ -99,7 +103,7 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
     let mut restarts = 0usize;
     while next < cases.len() {
         let batch = &cases[next..];
-        let input: String = lines[next..].concat();
+        let input: String = h.prelude.clone().unwrap_or_default() + &lines[next..].concat();
         let run = spawn_once(h, input)?;
         if !run.ready {
             bail!(

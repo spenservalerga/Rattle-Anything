@@ -72,7 +72,7 @@ impl fmt::Display for Level {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Original {
     /// python, typescript, javascript, rust, or cmd
     pub lang: String,
@@ -96,6 +96,19 @@ pub struct Lock {
     pub accepted_excluded: usize,
     #[serde(default)]
     pub axioms: Vec<String>,
+    /// The same as `accepted_excluded`, for each unit after the first, by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub accepted_units: std::collections::BTreeMap<String, usize>,
+}
+
+/// A function of the original and its port, after the project's first.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct UnitSpec {
+    pub unit: String,
+    pub signature: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
+    pub original: Original,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,11 +128,21 @@ pub struct Manifest {
     pub cases: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Lock>,
+    /// The functions ported in the same crate, after the first. The first stays in the fields
+    /// above, so a one-function manifest reads as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<UnitSpec>,
 }
 
+#[derive(Clone)]
 pub struct Project {
     pub dir: PathBuf,
     pub manifest: Manifest,
+    /// Which unit this is a view of: 0 for the first, whose fields the manifest holds, else
+    /// the index in `units` plus one. A view's manifest holds that unit in the first fields.
+    pub sel: usize,
+    /// For a view of a later unit: the manifest as saved.
+    pub base: Option<Box<Manifest>>,
 }
 
 impl Project {
@@ -136,10 +159,115 @@ impl Project {
         Ok(Project {
             dir: dir.to_path_buf(),
             manifest,
+            sel: 0,
+            base: None,
         })
     }
 
+    /// Every unit, the first one first.
+    pub fn all_units(&self) -> Vec<UnitSpec> {
+        let m = self.base.as_deref().unwrap_or(&self.manifest);
+        let mut v = vec![UnitSpec {
+            unit: m.unit.clone(),
+            signature: m.signature.clone(),
+            types: m.types.clone(),
+            original: m.original.clone(),
+        }];
+        v.extend(m.units.iter().cloned());
+        v
+    }
+
+    pub fn is_multi(&self) -> bool {
+        !self
+            .base
+            .as_deref()
+            .unwrap_or(&self.manifest)
+            .units
+            .is_empty()
+    }
+
+    /// Every unit's signature, in order.
+    pub fn all_sigs(&self) -> Result<Vec<Signature>> {
+        self.all_units()
+            .iter()
+            .map(|u| {
+                let env = crate::sig::parse_decls(&u.types)?;
+                Signature::parse_with(&u.signature, &env)
+                    .with_context(|| format!("in the signature of `{}`", u.unit))
+            })
+            .collect()
+    }
+
+    /// A view of one unit. Commands that work on one function at a time (record, diff,
+    /// mutate) take views; the manifest is saved only from the whole project.
+    pub fn view(&self, index: usize) -> Project {
+        let base = self.base.as_deref().unwrap_or(&self.manifest);
+        if index == 0 {
+            return Project {
+                dir: self.dir.clone(),
+                manifest: base.clone(),
+                sel: 0,
+                base: None,
+            };
+        }
+        let u = &base.units[index - 1];
+        let mut m = base.clone();
+        m.unit = u.unit.clone();
+        m.signature = u.signature.clone();
+        m.types = u.types.clone();
+        m.original = u.original.clone();
+        Project {
+            dir: self.dir.clone(),
+            manifest: m,
+            sel: index,
+            base: Some(Box::new(base.clone())),
+        }
+    }
+
+    /// Views of the named unit, or of every unit.
+    pub fn views(&self, unit: Option<&str>) -> Result<Vec<Project>> {
+        let all = self.all_units();
+        match unit {
+            None => Ok((0..all.len()).map(|i| self.view(i)).collect()),
+            Some(name) => match all.iter().position(|u| u.unit == name) {
+                Some(i) => Ok(vec![self.view(i)]),
+                None => bail!(
+                    "no unit `{name}` in {}: it has {}",
+                    self.dir.display(),
+                    all.iter()
+                        .map(|u| format!("`{}`", u.unit))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            },
+        }
+    }
+
+    /// The first line a multi-unit harness reads, to call this view's function.
+    pub fn unit_line(&self) -> Option<String> {
+        self.is_multi()
+            .then(|| format!("#unit {}\n", self.manifest.unit))
+    }
+
+    /// How many recorded failures the user accepted for this view's unit.
+    pub fn accepted_excluded(&self) -> usize {
+        let Some(lock) = &self.manifest.lock else {
+            return 0;
+        };
+        if self.sel == 0 {
+            lock.accepted_excluded
+        } else {
+            lock.accepted_units
+                .get(&self.manifest.unit)
+                .copied()
+                .unwrap_or(0)
+        }
+    }
+
     pub fn save(&self) -> Result<()> {
+        if self.sel != 0 {
+            bail!("internal error: a unit's view can't save the manifest");
+        }
         let text = serde_json::to_string_pretty(&self.manifest)? + "\n";
         std::fs::write(self.dir.join(MANIFEST), text)?;
         Ok(())
@@ -154,8 +282,14 @@ impl Project {
         self.dir.join(STATE_DIR)
     }
 
+    /// The first unit's cases are in `cases.jsonl`, each other unit's in `cases-NAME.jsonl`.
     pub fn cases_path(&self) -> PathBuf {
-        self.state().join("cases.jsonl")
+        if self.sel == 0 {
+            self.state().join("cases.jsonl")
+        } else {
+            self.state()
+                .join(format!("cases-{}.jsonl", self.manifest.unit))
+        }
     }
 
     /// The port's root file: `src/lib.rt` or `src/lib.rs`, whichever exists.

@@ -98,7 +98,8 @@ pub fn original(project: &Project) -> Result<Harness> {
             Ok(Harness::new("node", args))
         }
         "rust" => {
-            let bin = build_rust_original(&sig, &path, &dir.join("original-rs"))?;
+            let bin =
+                build_rust_original(&sig, &path, &dir.join(format!("original-rs-{}", sig.name)))?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         other => bail!(
@@ -125,12 +126,17 @@ fn build_rust_original(sig: &Signature, path: &Path, dir: &Path) -> Result<PathB
         .filter(|l| !l.trim_start().starts_with("#!["))
         .collect::<Vec<_>>()
         .join("\n");
-    std::fs::write(dir.join("original.rs"), module)?;
     let main = harness::rust(sig, "original", "mod original;\n\n");
-    std::fs::write(dir.join("main.rs"), main)?;
     let bin = dir.join("original-bin");
+    let stamp = crate::gate::hash(&format!("{module}\n{main}"));
+    if bin.exists() && std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {
+        return Ok(bin);
+    }
+    std::fs::write(dir.join("original.rs"), module)?;
+    std::fs::write(dir.join("main.rs"), main)?;
     rustc(dir, &["--edition", "2021", "-O", "-A", "warnings", "-C", "overflow-checks=on", "main.rs", "-o", "original-bin"])
         .context("compiling the Rust original with its harness. If it needs crates, record it with --original-cmd instead")?;
+    std::fs::write(dir.join("stamp"), stamp)?;
     Ok(bin)
 }
 
@@ -202,7 +208,12 @@ pub fn compiler_path(project: &Project) -> Option<PathBuf> {
 }
 
 pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
-    let sig = project.sig()?;
+    let mut h = port_harness(project, runner)?;
+    h.prelude = project.unit_line();
+    Ok(h)
+}
+
+fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
     match runner {
         PortRunner::Cmd(cmd) => {
             let (program, args) = cmd.split_first().context("empty port command")?;
@@ -231,22 +242,38 @@ pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         PortRunner::Preview => {
-            let bin = build_preview(project, &project.dir, &sig)?;
+            let bin = build_preview(project, &project.dir, &project.all_sigs()?)?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
     }
 }
 
 /// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.
-pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Result<PathBuf> {
+/// A build of the same stripped sources and harness is reused.
+pub fn build_preview(project: &Project, crate_dir: &Path, sigs: &[Signature]) -> Result<PathBuf> {
     let out_dir = project.state().join("preview");
-    let _ = std::fs::remove_dir_all(&out_dir);
-    std::fs::create_dir_all(out_dir.join("src"))?;
-    copy_stripped(&crate_dir.join("src"), &out_dir.join("src"))?;
-    let root = out_dir.join("src/lib.rs");
-    if !root.exists() {
+    let staged = project.state().join("preview-src");
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged)?;
+    copy_stripped(&crate_dir.join("src"), &staged)?;
+    if !staged.join("lib.rs").exists() {
         bail!("no src/lib.rt or src/lib.rs to preview");
     }
+    let main = harness::rust_units(sigs, "port", "");
+    let mut fingerprint = main.clone();
+    for f in crate::lint::files_under(&staged) {
+        fingerprint.push_str(&f.display().to_string());
+        fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    }
+    let stamp = crate::gate::hash(&fingerprint);
+    let bin = out_dir.join("harness");
+    if bin.exists() && std::fs::read_to_string(out_dir.join("stamp")).is_ok_and(|s| s == stamp) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Ok(bin);
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir)?;
+    std::fs::rename(&staged, out_dir.join("src"))?;
     rustc(
         &out_dir,
         &[
@@ -270,7 +297,7 @@ pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Re
         "the preview couldn't compile the port. Rattle-only code that the preview can't strip \
          (a Model's view in code, std::slot, &pin) needs --runner rattle",
     )?;
-    std::fs::write(out_dir.join("main.rs"), harness::rust(sig, "port", ""))?;
+    std::fs::write(out_dir.join("main.rs"), main)?;
     rustc(
         &out_dir,
         &[
@@ -288,7 +315,8 @@ pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Re
             "harness",
         ],
     )?;
-    Ok(out_dir.join("harness"))
+    std::fs::write(out_dir.join("stamp"), stamp)?;
+    Ok(bin)
 }
 
 fn copy_stripped(from: &Path, to: &Path) -> Result<()> {
