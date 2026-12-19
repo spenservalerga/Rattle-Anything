@@ -24,7 +24,8 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 
 ## Try it
 
-You need Rust. Python is used by the selftest; Node.js 22.6+ handles TypeScript originals.
+You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
+22.6+ handles TypeScript originals, `cc` C originals and `go` Go originals.
 
 ```sh
 cargo install --git https://github.com/spenservalerga/Rattle-Anything
@@ -32,13 +33,15 @@ rattle-anything doctor
 rattle-anything selftest
 ```
 
+Tagged releases also carry prebuilt binaries for x86-64 Linux and macOS.
+
 `selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
 plants wrong Rattle ports to check that each check refuses its port:
 
 ```text
 ok    record               expected values from Python: 80 returned a value, 0 failed ...
-ok    wrong port           expected diff fails: 66/80 recorded cases match
-ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 35/60 match
+ok    wrong port           expected diff fails: 67/80 recorded cases match
+ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 34/60 match
 ok    good port            expected recorded and held-out pass: held-out 60/60 match
 ok    proved = False       expected lint refuses: RA012
 ok    weakened contract    expected the lock notices: changed since the lock
@@ -233,7 +236,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.1. What has been run:
+Version 0.2. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (54), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate

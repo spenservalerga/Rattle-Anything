@@ -1,0 +1,39 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+### Added
+
+- **More types without a wrapper:** `char`, `[T; N]`, tuples, `Result<T, E>`, plain structs
+  and `&T` of any of them. `&mut` parameters are compared by their value after the call.
+  Structs are read from Rust structs, Python dataclasses and named tuples, and TypeScript
+  interfaces, or given with `--types`.
+- **Several functions per crate:** `bridge FILE FN --into DIR` adds a unit to an existing
+  crate. `record`, `diff` and `mutate` take `--unit`; the gate and the contract lock cover
+  every unit.
+- **Whole programs:** `bridge FILE --program` records stdin and arguments against stdout
+  and exit status, for Python, Node, a Rust file, or any command (`--program-cmd`). The port
+  is a function, and a generated shell does the reading and printing; the gate also replays
+  the recording through the built program.
+- **C and Go originals** with built-in harnesses (`explain c`, `explain go`).
+- Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
+- The MCP `bridge` tool takes `types`, `into`, `program`, `program_cmd` and `args`;
+  `record`, `diff` and `mutate` take `unit`.
+- `doctor` checks for `cc` and `go`; `analyze` ranks C functions.
+- A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed.
+
+### Changed
+
+- `contract lock` refuses while a clause names a spec that nobody wrote.
+- Generated specs put every `from` line above the first declaration, as AnTT requires, and
+  import `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ`, `◌/ℤ◌` and `◌%ℤ◌` from `RattleIntegers.Integer` when a
+  signature has signed integers. Both came from checking generated specs with Rattle's AnTT.
+- The Node harness reports integers past 2^53 as out of range: the original's value may
+  already be rounded.
+- Strings in diffs render with Rust escapes.
+
+## 0.1.0
+
+First release: `analyze`, `bridge`, `record`, `diff`, `lint`, `contract`, `mutate`, `gate`,
+`level`, `doctor`, `explain`, `selftest` and an MCP server, for Python, TypeScript/JavaScript
+and Rust functions, with the `rattle`, `preview` and `cmd:` runners and an agent skill.
