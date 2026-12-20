@@ -1260,7 +1260,53 @@ pub fn source_structs(lang: &str, source: &str) -> Vec<StructDecl> {
 fn infer_rust(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
     let header = crate::source::rust_fn_header(source, function)
         .with_context(|| format!("no `fn {function}` in the Rust source"))?;
-    Signature::parse_with(&header, env)
+    Signature::parse_with(&expand_rust_aliases(source, &header), env)
+}
+
+/// The file's type aliases without parameters, `type NAME = TYPE;`, as (NAME, TYPE).
+fn rust_aliases(source: &str) -> Vec<(String, String)> {
+    let code = crate::source::mask(source);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "type", from) {
+        from = at + 4;
+        let rest = &code[from..];
+        let Some(semi) = rest.find(';') else { break };
+        let Some((name, _)) = rest[..semi].split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        // At the top level, so not an associated type (`type Item = T;` in an impl), and not
+        // a generic alias.
+        let depth = code[..at].matches('{').count() as i64 - code[..at].matches('}').count() as i64;
+        if depth != 0 || name.is_empty() || !name.chars().all(|c| c == '_' || c.is_alphanumeric()) {
+            continue;
+        }
+        // The type as written, from the source rather than the masked code.
+        let ty = source[from..from + semi]
+            .split_once('=')
+            .map_or("", |x| x.1);
+        out.push((name.to_string(), ty.trim().to_string()));
+    }
+    out
+}
+
+/// `text` (a Rust header) with the file's type aliases spelled out, so that
+/// `-> HammingResult` reads as `-> Result<usize, StrSimError>`.
+pub fn expand_rust_aliases(source: &str, text: &str) -> String {
+    let aliases = rust_aliases(source);
+    let mut text = text.to_string();
+    // An alias may name another; a cycle stops after a few rounds.
+    for _ in 0..8 {
+        let before = text.clone();
+        for (name, ty) in &aliases {
+            text = replace_word(&text, name, ty);
+        }
+        if text == before {
+            break;
+        }
+    }
+    text
 }
 
 /// `receiver`: the class, for a method, whose first parameter (`self`) is then an instance.
@@ -1401,7 +1447,7 @@ fn infer_method(
                 .with_context(|| format!("no method `{method}` in an `impl {ty}` block"))?;
             let header = crate::source::rust_fn_header(&item, &unit)
                 .with_context(|| format!("can't read the header of `{ty}::{method}`"))?;
-            Signature::parse_with(&header, env)
+            Signature::parse_with(&expand_rust_aliases(source, &header), env)
         }
         "go" => crate::native::infer_go(source, &format!("{ty}.{method}")),
         other => bail!(
@@ -2540,6 +2586,19 @@ mod tests {
         assert!(item.starts_with("pub fn s_put(s: &mut S, x: u8) -> usize {\n    s.v.push(x); // self stays\n    S::len_of(s)\n}"), "{item}");
         let s = infer("rust", rs, "S.len_of", &[]).unwrap().sig;
         assert_eq!(s.to_string(), "fn s_len_of(s: &S) -> usize");
+    }
+
+    #[test]
+    fn expands_rust_aliases() {
+        let src = "pub type Res = Result<usize, Oops>;\ntype Pair = (Res, bool);\n\
+                   pub enum Oops { Bad }\nimpl X { type Item = u8; }\n\
+                   pub fn f(a: &str) -> Pair { todo!() }\n";
+        assert_eq!(
+            infer("rust", src, "f", &[]).unwrap().sig.to_string(),
+            "fn f(a: &str) -> (Result<usize, Oops>, bool)"
+        );
+        // An associated type isn't an alias of the file's.
+        assert_eq!(rust_aliases(src).len(), 2);
     }
 
     #[test]

@@ -325,9 +325,14 @@ fn methods_in(lang: &str, text: &str) -> Vec<String> {
                                 out.push(m);
                             }
                         }
-                        // Skip to the end of the member's head, so its parameters aren't
-                        // read as members.
-                        member_start = close;
+                        // Skip the member's parameters, so they aren't read as members.
+                        match source::matching(&code, i) {
+                            Some(end) if end < close => {
+                                i = end;
+                                member_start = end + 1;
+                            }
+                            _ => break,
+                        }
                     }
                     i += 1;
                 }
@@ -885,6 +890,9 @@ mod tests {
         assert_eq!(functions_in("typescript", ts), vec!["R.area", "R.sq"]);
         let go = "package t\n\ntype T struct{ N int }\n\nfunc (t *T) Add(k int) int { t.N += k; return t.N }\nfunc Free(x int) int { return x }\nfunc TestFree(t *testing.T) {}\n";
         assert_eq!(functions_in("go", go), ["Free", "T.Add"]);
+        // An `impl Trait` return type isn't an impl block, and its parameters aren't members.
+        let rs = "fn bigrams(s: &str) -> impl Iterator<Item = (char, char)> + '_ {\n    s.chars().zip(s.chars().skip(1))\n}\npub fn f(a: i32) -> i32 { a }\n";
+        assert_eq!(functions_in("rust", rs), ["bigrams", "f"]);
     }
 
     #[test]

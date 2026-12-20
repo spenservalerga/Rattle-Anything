@@ -55,6 +55,11 @@
   already be rounded.
 - Strings in diffs render with Rust escapes.
 - `bridge --all --into DIR` says to use `--out` when DIR isn't a project yet.
+- Rust type aliases without parameters are spelled out in signatures and in the port's copy
+  of the body.
+- Found by bridging real code (Go's `unicode/utf8` and the `strsim` crate): the analyzer
+  panicked on a method's parameters in a Rust `impl`, and a multi-line `#![allow(..)]` broke
+  the Rust original's harness. Both are fixed.
 - The end-to-end tests now find `go` (it takes `go version`, not `--version`), so their Go
   half runs.
 

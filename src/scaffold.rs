@@ -437,7 +437,8 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
 fn rust_original(lang: &str, function: &str, source: Option<&str>) -> Option<String> {
     let source = source.filter(|_| lang == "rust")?;
     match sig::split_method(function) {
-        Some((ty, method)) => sig::rust_method_as_fn(source, ty, method),
+        Some((ty, method)) => sig::rust_method_as_fn(source, ty, method)
+            .map(|item| sig::expand_rust_aliases(source, &item)),
         None => Some(source.to_string()),
     }
 }
@@ -748,9 +749,10 @@ fn origin_label(project: &Project) -> String {
 fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &str) -> String {
     let original_item = rust_original.and_then(|src| {
         let f = source::find_fn(src, &sig.name)?;
+        // The port doesn't declare the original's type aliases, so they are spelled out.
         Some((
-            src[f.body_open..=f.body_close].to_string(),
-            src[f.item_start..=f.body_close].to_string(),
+            sig::expand_rust_aliases(src, &src[f.body_open..=f.body_close]),
+            sig::expand_rust_aliases(src, &src[f.item_start..=f.body_close]),
         ))
     });
     let mut s = String::new();

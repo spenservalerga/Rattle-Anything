@@ -18,8 +18,10 @@ or constants then need porting too (or a `--into` unit of their own). Structs th
 port gets a copy with public fields (with `#[derive(Drop)]` from L1 up). `Result` errors are
 compared by value, so a port must produce the same error, message included; `&mut` parameters
 are compared by their value after the call. Enums (unit, tuple and struct variants) are read
-from the file too; generic ones need a concrete copy in `--types`. If it needs crates, record it through a small program that speaks
-the wire format (`--original-cmd`).
+from the file too; generic ones need a concrete copy in `--types`. The file's type aliases
+without parameters (`type Res = Result<usize, Oops>;`) are spelled out in the signature and
+in the port's copy of the body. If it needs crates, record it through a small program that
+speaks the wire format (`--original-cmd`).
 
 ## What changes from L1 up
 

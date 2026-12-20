@@ -239,11 +239,7 @@ fn build_rust_original(
     let src = std::fs::read_to_string(path)?;
     let callee = function.replace('.', "::");
     // Inner attributes such as `#![no_std]` belong to a crate, not a module.
-    let mut module: String = src
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("#!["))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut module = without_inner_attributes(&src);
     // The harness is a child module of the original's, so it can reach private functions,
     // methods and fields as they are.
     let harness = harness::rust_calling(sig, &callee, "super", "").replacen(
@@ -473,4 +469,39 @@ fn copy_stripped(from: &Path, to: &Path) -> Result<()> {
         std::fs::write(to.join(stem_name), strip::strip(&text, rattle_syntax))?;
     }
     Ok(())
+}
+
+/// Rust source without its inner attributes (`#![..]`, over several lines too), each replaced
+/// by blank lines so that line numbers stay as they were.
+fn without_inner_attributes(src: &str) -> String {
+    let code = crate::source::mask(src);
+    let mut out = String::with_capacity(src.len());
+    let mut from = 0;
+    while let Some(off) = code[from..].find("#![") {
+        let at = from + off;
+        let Some(end) = crate::source::matching(&code, at + 2) else {
+            break;
+        };
+        out.push_str(&src[from..at]);
+        out.push_str(&"\n".repeat(src[at..=end].matches('\n').count()));
+        from = end + 1;
+    }
+    out.push_str(&src[from..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_inner_attributes() {
+        let src = "//! Doc.\n#![forbid(unsafe_code)]\n#![allow(\n    // why\n    clippy::x,\n)]\nfn f() {}\n";
+        let out = without_inner_attributes(src);
+        assert!(!out.contains("#!["), "{out}");
+        assert!(!out.contains("clippy::x"), "{out}");
+        // Line numbers stay as they were.
+        assert_eq!(out.lines().count(), src.lines().count());
+        assert!(out.contains("fn f() {}"));
+    }
 }
