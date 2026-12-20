@@ -274,7 +274,14 @@ Version 0.2. What has been run:
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
-- **Rattle's own compiler, without proofs.** With the stage-1 compiler of a Rattle bootstrap,
+- **Rattle's own toolchain, proofs included.** With a compiler from Rattle's bootstrap (its
+  second stage: the whole compiler and prover, not yet optimized) and Bazel 9.3.1,
+  `gate --runner rattle` passes on the shipped example: the harness built through Bazel
+  matches all 120 recorded cases and 100 held-out inputs, and `bazel build //:port` checks the
+  proof with no axioms. A wrong port planted in its place fails the proof, with a
+  counterexample. Bazel loads and analyzes the generated modules of a program with its shell,
+  an enum port and a multi-unit port.
+- **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
   behavior steps, mutation testing), and generated ports and harnesses from all six languages:
   Rust structs, enums and methods; Python and TypeScript structs and enums; Go strings,
@@ -283,12 +290,9 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **Proofs with Rattle's own toolchain.** The `rattle` runner, the generated Bazel modules and
-  the shipped example's spec and proof haven't been through Rattle's prover or Bazel: Bazel
-  needs bcr.bazel.build, which the machine that ran the rest couldn't reach. They follow
-  Rattle's guide, skills and tests (the example mirrors the guide's own `max`), but until a
-  run with Rattle confirms them, treat them as unchecked. Reports from anyone with a
-  bootstrapped toolchain and Bazel are very welcome.
+- **More proofs.** Only the shipped example's proof has been through Rattle's prover so far.
+  Generated specs have been checked with AnTT, but proofs of generated ports, loops with their
+  invariants, and `mutate` with the rattle runner haven't been run.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

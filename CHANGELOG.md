@@ -68,6 +68,12 @@
   and gate, the contract lock, and the next step.
 - Rust type aliases without parameters are spelled out in signatures and in the port's copy
   of the body.
+- A port's `.bazelrc` sets a Bazel disk cache shared by every port
+  (`~/.cache/rattle-anything/bazel`), so Rattle's standard library is proved once rather than
+  in each port's first build.
+- First runs with Rattle's own toolchain: `gate --runner rattle` passes on the shipped example
+  (harness through Bazel, proof checked by `bazel build //:port`), and a planted wrong port
+  fails its proof.
 - The consts a Rust port's copied body uses come with it: the file's top-level ones, and a
   method's associated ones as top-level consts (`Self::MAX` is `STACK_MAX`). Found by building
   `stack.rs`'s port with Rattle's compiler.

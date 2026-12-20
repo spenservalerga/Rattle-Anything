@@ -539,18 +539,24 @@ pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<Path
     Ok(bin)
 }
 
-/// Where compiled standard libraries are kept: `RATTLE_ANYTHING_CACHE`, else the user's cache
-/// folder, else the project's own state folder.
-fn library_cache(project: &Project) -> PathBuf {
+/// The folder for what every project shares: `RATTLE_ANYTHING_CACHE`, else `rattle-anything`
+/// in the user's cache folder.
+pub fn cache_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("RATTLE_ANYTHING_CACHE") {
-        return PathBuf::from(dir).join("library");
+        return Some(PathBuf::from(dir));
     }
-    let base = std::env::var_os("XDG_CACHE_HOME")
+    std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
-    match base {
-        Some(b) => b.join("rattle-anything/library"),
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .map(|b| b.join("rattle-anything"))
+}
+
+/// Where compiled standard libraries are kept: the shared cache, else the project's own state
+/// folder.
+fn library_cache(project: &Project) -> PathBuf {
+    match cache_dir() {
+        Some(c) => c.join("library"),
         None => project.state().join("unproved/library"),
     }
 }

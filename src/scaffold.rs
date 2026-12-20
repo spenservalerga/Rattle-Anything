@@ -669,13 +669,21 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
     );
     std::fs::write(dir.join("MODULE.bazel"), module)?;
     if let Some(h) = project.rattle_home() {
-        std::fs::write(
-            dir.join(".bazelrc"),
-            format!(
-                "# Rattle's options for builds outside its repository, such as its toolchain path.\ntry-import {}/rattle/user.bazelrc\n",
-                h.display()
-            ),
-        )?;
+        let mut rc = format!(
+            "# Rattle's options for builds outside its repository, such as its toolchain path.\ntry-import {}/rattle/user.bazelrc\n",
+            h.display()
+        );
+        if let Some(cache) = crate::runners::cache_dir() {
+            // Proving the standard library takes minutes, and every port's build needs it. Bazel's
+            // disk cache shares those results between ports, keyed by every input, as its own
+            // cache does within one.
+            let _ = write!(
+                rc,
+                "\n# Shared by every port, so Rattle's standard library is proved once.\nbuild --disk_cache={}\n",
+                cache.join("bazel").display()
+            );
+        }
+        std::fs::write(dir.join(".bazelrc"), rc)?;
         if let Ok(v) = std::fs::read_to_string(h.join("rattle/.bazelversion")) {
             std::fs::write(dir.join(".bazelversion"), v)?;
         }
