@@ -16,6 +16,8 @@
 //! array   [v,...]             as a list, with the array's length
 //! struct  {v,v,...}           the fields in their declared order
 //! result  k<v> | e<v> | e     Ok, Err, and an error whose value the original can't name
+//! enum    v<index>[{v,...}]   the variant's index in declaration order, then its fields if
+//!                             it has any: v0, v2{5,t}
 //!
 //! request   <id> TAB <arg> TAB <arg> ...
 //! response  <id> TAB ok TAB <value>
@@ -28,11 +30,13 @@
 //!
 //! In cases files (JSON), a char is a one-character string, tuples and arrays are arrays, a
 //! struct is an object, and a result is `{"ok": v}`, `{"err": v}` or `{"err": null, "any": true}`.
+//! An enum value is its variant's name (`"Empty"`) or an object of one key: `{"Circle": [5]}`
+//! for a tuple variant, `{"Rect": {"w": 1, "h": 2}}` for a struct variant.
 //!
 //! A Rattle panic aborts the process, so a port reports a failure by dying: the runner sees
 //! which case had no response and restarts after it.
 
-use crate::sig::Ty;
+use crate::sig::{Ty, Variant};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Number, Value};
 
@@ -141,9 +145,85 @@ fn enc(ty: &Ty, v: &Value, out: &mut String) -> Result<()> {
             }
             _ => bail!("expected {{\"ok\": v}} or {{\"err\": v}}, got {v}"),
         },
+        Ty::Enum { name, variants } => {
+            let (i, fields) = enum_parts(name, variants, v)?;
+            out.push('v');
+            out.push_str(&i.to_string());
+            let var = &variants[i];
+            if !var.fields.is_empty() {
+                out.push('{');
+                for (k, ((_, t), fv)) in var.fields.iter().zip(fields).enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    enc(t, fv, out)?;
+                }
+                out.push('}');
+            }
+        }
         Ty::Ref(t) => enc(t, v, out)?,
     }
     Ok(())
+}
+
+/// An enum value's variant index and field values, from its JSON form.
+pub fn enum_parts<'a>(
+    name: &str,
+    variants: &[Variant],
+    v: &'a Value,
+) -> Result<(usize, Vec<&'a Value>)> {
+    let (vname, payload) = match v {
+        Value::String(s) => (s.as_str(), None),
+        Value::Object(map) if map.len() == 1 => {
+            let (k, p) = map.iter().next().unwrap();
+            (k.as_str(), Some(p))
+        }
+        _ => bail!("expected a {name} variant, got {v}"),
+    };
+    let i = variants
+        .iter()
+        .position(|x| x.name == vname)
+        .ok_or_else(|| anyhow!("{name} has no variant `{vname}`"))?;
+    let var = &variants[i];
+    let fields: Vec<&Value> = match (payload, var.named) {
+        (None, _) if var.fields.is_empty() => vec![],
+        (Some(Value::Array(items)), false) if items.len() == var.fields.len() => {
+            items.iter().collect()
+        }
+        (Some(Value::Object(map)), true) => {
+            let mut out = Vec::new();
+            for (f, _) in &var.fields {
+                out.push(
+                    map.get(f)
+                        .ok_or_else(|| anyhow!("{name}::{vname} value {v} has no field `{f}`"))?,
+                );
+            }
+            out
+        }
+        _ => bail!("{name}::{vname} takes {} fields, got {v}", var.fields.len()),
+    };
+    Ok((i, fields))
+}
+
+/// The JSON form of an enum value.
+pub fn enum_value(var: &Variant, fields: Vec<Value>) -> Value {
+    if var.fields.is_empty() {
+        return Value::String(var.name.clone());
+    }
+    let payload = if var.named {
+        Value::Object(
+            var.fields
+                .iter()
+                .zip(fields)
+                .map(|((f, _), x)| (f.clone(), x))
+                .collect(),
+        )
+    } else {
+        Value::Array(fields)
+    };
+    let mut map = serde_json::Map::new();
+    map.insert(var.name.clone(), payload);
+    Value::Object(map)
 }
 
 fn char_of(v: &Value) -> Result<char> {
@@ -359,6 +439,31 @@ impl Parser<'_> {
                 }
                 _ => bail!("expected k or e at byte {}", self.i),
             },
+            Ty::Enum { name, variants } => {
+                self.expect(b'v')?;
+                let start = self.i;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.i += 1;
+                }
+                let i: usize = std::str::from_utf8(&self.b[start..self.i])?
+                    .parse()
+                    .map_err(|_| anyhow!("expected a variant index at byte {start}"))?;
+                let var = variants
+                    .get(i)
+                    .ok_or_else(|| anyhow!("{name} has no variant {i}"))?;
+                let mut fields = Vec::new();
+                if !var.fields.is_empty() {
+                    self.expect(b'{')?;
+                    for (k, (_, t)) in var.fields.iter().enumerate() {
+                        if k > 0 {
+                            self.expect(b',')?;
+                        }
+                        fields.push(self.value(t)?);
+                    }
+                    self.expect(b'}')?;
+                }
+                enum_value(var, fields)
+            }
             Ty::Ref(t) => self.value(t)?,
         })
     }
@@ -444,6 +549,19 @@ pub fn same(ty: &Ty, a: &Value, b: &Value) -> bool {
             },
             _ => false,
         },
+        Ty::Enum { name, variants } => {
+            match (enum_parts(name, variants, a), enum_parts(name, variants, b)) {
+                (Ok((i, x)), Ok((j, y))) => {
+                    i == j
+                        && variants[i]
+                            .fields
+                            .iter()
+                            .zip(x.iter().zip(y))
+                            .all(|((_, t), (p, q))| same(t, p, q))
+                }
+                _ => false,
+            }
+        }
         Ty::Ref(t) => same(t, a, b),
         _ => a == b,
     }
@@ -525,6 +643,29 @@ pub fn render(ty: &Ty, v: &Value) -> String {
             }
             other => other.to_string(),
         },
+        Ty::Enum { name, variants } => match enum_parts(name, variants, v) {
+            Ok((i, fields)) => {
+                let var = &variants[i];
+                let parts: Vec<String> = var
+                    .fields
+                    .iter()
+                    .zip(fields)
+                    .map(|((f, t), x)| {
+                        if var.named {
+                            format!("{f}: {}", render(t, x))
+                        } else {
+                            render(t, x)
+                        }
+                    })
+                    .collect();
+                match (parts.is_empty(), var.named) {
+                    (true, _) => format!("{name}::{}", var.name),
+                    (false, true) => format!("{name}::{} {{ {} }}", var.name, parts.join(", ")),
+                    (false, false) => format!("{name}::{}({})", var.name, parts.join(", ")),
+                }
+            }
+            Err(_) => v.to_string(),
+        },
         Ty::Ref(t) => render(t, v),
         _ => v.to_string(),
     }
@@ -591,6 +732,37 @@ mod tests {
         assert!(same(&ty, &any_err(), &json!({"err": "anything"})));
         assert!(!same(&ty, &any_err(), &json!({"ok": 1})));
         assert!(!same(&ty, &json!({"err": "a"}), &json!({"err": "b"})));
+    }
+
+    #[test]
+    fn enums() {
+        let env = crate::sig::parse_structs(
+            "enum Shape { Empty, Circle(u32), #[wire(\"r\")] Rect { w: u32, h: u32 } }",
+        );
+        let ty = crate::sig::parse_ty_in("Vec<Shape>", &env).unwrap();
+        let v = json!(["Empty", {"Circle": [5]}, {"Rect": {"w": 1, "h": 2}}]);
+        let w = encode(&ty, &v).unwrap();
+        assert_eq!(w, "[v0,v1{5},v2{1,2}]");
+        assert_eq!(decode(&ty, &w).unwrap(), v);
+        assert_eq!(
+            render(&ty, &v),
+            "[Shape::Empty, Shape::Circle(5), Shape::Rect { w: 1, h: 2 }]"
+        );
+        assert!(!same(
+            &ty,
+            &v,
+            &json!(["Empty", {"Circle": [6]}, {"Rect": {"w": 1, "h": 2}}])
+        ));
+        assert!(encode(&ty, &json!(["Square"])).is_err());
+        let Ty::List { elem, .. } = &ty else { panic!() };
+        assert_eq!(
+            elem.decl_text().unwrap(),
+            "enum Shape { Empty, Circle(u32), #[wire(\"r\")] Rect { w: u32, h: u32 } }"
+        );
+        assert_eq!(elem.cardinality(), None);
+        let env = crate::sig::parse_structs("enum D { A, B, C }");
+        let ty = crate::sig::parse_ty_in("(Option<D>, bool)", &env).unwrap();
+        assert_eq!(ty.cardinality(), Some(8));
     }
 
     #[test]

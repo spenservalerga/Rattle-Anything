@@ -117,9 +117,12 @@ program that speaks the wire format (`rattle-anything explain wire`) and pass it
 
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`, `Vec<T>`/`&[T]`,
 `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs (named fields of these types),
-`&T` of any of them, and `()`, for free functions. A `&mut` parameter is compared by its final
-value as well as the return value. Structs are read from Rust structs, Python dataclasses and
-named tuples, and TypeScript interfaces; give others with `--types "struct P { x: i32 }"`.
+enums (unit, tuple and struct variants, no generics), `&T` of any of them, and `()`. A `&mut`
+parameter is compared by its final value as well as the return value. Structs and enums are
+read from Rust, Python dataclasses, named tuples and `Enum` classes, and TypeScript
+interfaces, classes, `enum`s and string-literal unions; give others with
+`--types "struct P { x: i32 }"` or `--types "enum Dir { Up, Down }"`. When every input can be
+recorded (a few enums and bools), the recording holds them all and nothing is held out.
 Methods are bridged as `Type.method` (Python, TypeScript, Rust): the port is a free function
 `type_method` whose first parameter is the receiver (`&mut` if the method changes it).
 Generics, trait objects and IO still need a wrapper function with such a signature, or a

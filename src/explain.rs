@@ -129,6 +129,8 @@ Every harness reads one case per line on stdin and answers on stdout, after prin
   array   [v,...]             as a list, of the array's length
   struct  {v,v,...}           the fields in their declared order
   result  k<v> | e<v> | e     Ok, Err, and an error whose value the original can't name
+  enum    v<index>[{v,...}]   the variant's index in declaration order, then its fields if it
+                              has any: v0, v2{5,t}
 
   request    <id> TAB <arg> TAB <arg> ...
   response   <id> TAB ok TAB <value>

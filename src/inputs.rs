@@ -185,6 +185,27 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
                 )
             })
         }
+        Ty::Enum { variants, .. } => {
+            // Every variant, each with its fields' first edges and a few more.
+            let mut v = Vec::new();
+            for var in variants {
+                if var.fields.is_empty() {
+                    v.push(wire::enum_value(var, vec![]));
+                    continue;
+                }
+                let parts: Vec<Vec<Value>> = var
+                    .fields
+                    .iter()
+                    .map(|(_, t)| edge_values(t, opts))
+                    .collect();
+                v.extend(
+                    combos(&parts, |items| wire::enum_value(var, items))
+                        .into_iter()
+                        .take(4),
+                );
+            }
+            v
+        }
         Ty::Result(ok, err) => {
             let mut v: Vec<Value> = edge_values(ok, opts)
                 .into_iter()
@@ -316,6 +337,15 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
                 .map(|(f, t)| (f.clone(), random_value(t, rng, opts)))
                 .collect(),
         ),
+        Ty::Enum { variants, .. } => {
+            let var = &variants[rng.below(variants.len() as u64) as usize];
+            let fields = var
+                .fields
+                .iter()
+                .map(|(_, t)| random_value(t, rng, opts))
+                .collect();
+            wire::enum_value(var, fields)
+        }
         Ty::Result(ok, err) => {
             if rng.chance(70) {
                 serde_json::json!({"ok": random_value(ok, rng, opts)})

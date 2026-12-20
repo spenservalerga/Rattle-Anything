@@ -16,6 +16,11 @@
   is a function, and a generated shell does the reading and printing; the gate also replays
   the recording through the built program.
 - **C and Go originals** with built-in harnesses (`explain c`, `explain go`).
+- **Enums:** unit, tuple and struct variants, in the wire format (`v<index>{fields}`) and in
+  signatures. They are read from Rust enums, Python `Enum` classes, and TypeScript `enum`s
+  and string-literal unions, or given with `--types "enum Dir { Up, Down }"`. When the
+  recording already holds every input the signature allows, the gate's held-out step says
+  so instead of failing for want of new inputs.
 - **Methods:** `bridge FILE Type.method` for Python classes, TypeScript classes and Rust
   `impl` blocks. The port is a free function `type_method` whose first parameter is the
   receiver, `&mut` if the method changes it. A Rust method's body is copied with `self`

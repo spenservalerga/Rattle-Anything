@@ -78,8 +78,8 @@ enum Cmd {
         /// Override the language that the file extension implies.
         #[arg(long)]
         lang: Option<String>,
-        /// A struct the signature names, when the source doesn't declare it readably:
-        /// "struct Point { x: i32, y: i32 }". Repeat for several.
+        /// A struct or enum the signature names, when the source doesn't declare it readably:
+        /// "struct Point { x: i32, y: i32 }" or "enum Dir { Up, Down }". Repeat for several.
         #[arg(long = "types", value_name = "DECL")]
         types: Vec<String>,
         /// How many cases `record` draws by default.

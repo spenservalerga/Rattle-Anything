@@ -784,3 +784,72 @@ fn methods_round_trip() {
         assert!(o.status.success(), "{}", text(&o));
     }
 }
+
+#[test]
+fn enums_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("rustc") {
+        let orig = repo().join("examples/originals/shape.rs");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let port = std::fs::read_to_string(tmp.path().join("s/src/lib.rs")).unwrap();
+        assert!(
+            port.contains(
+                "pub enum Shape {\n    Empty,\n    Circle(u32),\n    Rect { w: u32, h: u32 },\n}"
+            ),
+            "{port}"
+        );
+        let o = run(&["record", "s", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that mixes up two variants is caught.
+        let lib = tmp.path().join("s/src/lib.rs");
+        let broken = std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("Shape::Empty => 0,", "Shape::Empty => 1,");
+        std::fs::write(&lib, broken).unwrap();
+        let o = run(
+            &["diff", "s", "--runner", "preview", "--unit", "area"],
+            tmp.path(),
+        );
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    }
+    if has("python3") {
+        let orig = repo().join("examples/originals/light.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "next_light", "--out", "l"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "l"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // Three lights and two flags: the recording holds every input there is.
+        let cases =
+            std::fs::read_to_string(tmp.path().join("l/.rattle-anything/cases.jsonl")).unwrap();
+        assert_eq!(cases.lines().count(), 6, "{cases}");
+        assert!(
+            cases.contains(r#""args":["RED",false],"expect":{"ok":"GREEN"}"#),
+            "{cases}"
+        );
+    }
+    if has("node") {
+        let orig = repo().join("examples/originals/route.ts");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "turn", "--out", "r"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "r"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("r/.rattle-anything/cases.jsonl")).unwrap();
+        assert!(
+            cases.contains(r#""args":["Down","Fast"],"expect":{"ok":["UpLeft",20]}"#),
+            "{cases}"
+        );
+    }
+}

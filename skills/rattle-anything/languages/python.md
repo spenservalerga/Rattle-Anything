@@ -32,6 +32,9 @@ parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`
   from zero.
 - **Exceptions become failures.** At L0, a Python exception matches a Rattle panic. From L1
   up the port can't panic: return `Option`/`Result`, or exclude those inputs with a `requires`.
+- **`Enum` classes** (`Enum`, `IntEnum`, `StrEnum`, `Flag`) become Rattle enums of unit
+  variants with the members' names (`Light::RED`); the harness passes and compares members,
+  not their values.
 - **Methods** are bridged as `Class.method` when the class is a dataclass or `NamedTuple` (or
   its fields are given with `--types`): the harness builds the instance from the fields with
   `Class(**fields)` and calls the method on it, and the port takes it as a first parameter.

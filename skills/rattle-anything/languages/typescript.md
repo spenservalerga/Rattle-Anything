@@ -15,6 +15,10 @@ and `&mut` parameters. An array or object parameter that the body changes (`xs.p
 `xs.sort()`, `xs[i] = ..`, `p.x = ..`) is inferred `&mut` (`&mut Vec<T>` if it can grow or
 shrink, else `&mut [T]`), and its value after the call is compared too.
 
+- **`enum`s and string-literal unions** become Rattle enums of unit variants. A TS `enum`'s
+  variants keep their member names; a union `"up" | "down-left"` becomes
+  `enum Dir { Up, DownLeft }`, and the manifest keeps each string as `#[wire("up")]`.
+  Export the `enum`, so the harness can pass its members.
 - **Methods** of an exported class are bridged as `Class.method`. The class's typed fields and
   constructor parameter properties (`constructor(public w: number)`) are its struct; an
   instance is made with the class's prototype, so the method may call others. Getters and

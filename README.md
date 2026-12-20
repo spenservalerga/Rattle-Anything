@@ -244,7 +244,8 @@ wire format, and pass it with `--original-cmd`:
 ```text
 request    <id> TAB <arg> TAB ...       ints as decimal, bools t/f, strings x<hex>, lists [a,b],
 response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>,
-                                        chars c<n>, tuples (a,b), structs {a,b}, results k<v> / e<v>
+                                        chars c<n>, tuples (a,b), structs {a,b}, results k<v> / e<v>,
+                                        enums v<variant index>{fields}
 ```
 
 `rattle-anything explain wire` has the full format.
@@ -253,7 +254,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (57), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (63), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -270,8 +271,8 @@ What hasn't, yet:
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
-`Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs and `()`, for
-free functions and methods; `&mut` parameters are compared by their final value. Generics,
+`Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
+generics) and `()`, for free functions and methods; `&mut` parameters are compared by their final value. Generics,
 trait objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as
 `std::slot` or `&pin`.
 

@@ -464,6 +464,15 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         }
 
         let (h, n) = check::held_out(v, &port, args.held_out)?;
+        // With few possible inputs, the recording may hold them all, leaving none to hold out.
+        let every = v.sig()?.input_count();
+        if n == 0 && every.is_some() && Some(check::recorded_inputs(v)? as u128) == every {
+            held.1.push(name(format!(
+                "nothing to hold out: the recording has all {} inputs the signature allows",
+                every.unwrap_or(0)
+            )));
+            continue;
+        }
         held.0 &= h.mismatched == 0 && n > 0;
         held.1.push(name(format!(
             "{}/{} fresh and perturbed inputs match{}",

@@ -441,6 +441,16 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
 }
 
 /// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
+/// How many distinct argument lists the recording holds.
+pub fn recorded_inputs(project: &Project) -> Result<usize> {
+    let recs = load_cases(project)?;
+    let set: std::collections::HashSet<String> = recs
+        .iter()
+        .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
+        .collect();
+    Ok(set.len())
+}
+
 pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
     let sig = project.sig()?;
     let opts = gen_options(project.manifest.level);

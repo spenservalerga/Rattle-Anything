@@ -224,7 +224,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     )?;
     for d in sig::parse_decls(&types)? {
         if let Some(k) = known.iter().find(|k| k.name == d.name) {
-            if k.fields != d.fields {
+            if k != &d {
                 bail!(
                     "`{}` is declared differently by another unit: `{}` against `{}`",
                     d.name,
@@ -828,16 +828,30 @@ fn struct_items(sig: &Signature, level: Level, existing: &str) -> String {
         .map(|d| d.name)
         .collect();
     let mut s = String::new();
-    for (name, fields) in found {
-        if declared.contains(&name) {
+    for ty in found {
+        let (Ty::Struct { name, .. } | Ty::Enum { name, .. }) = &ty else {
+            continue;
+        };
+        if declared.contains(name) {
             continue;
         }
         if level > Level::Safe {
             s.push_str("#[derive(Drop)]\n");
         }
-        let _ = writeln!(s, "pub struct {name} {{");
-        for (f, t) in fields {
-            let _ = writeln!(s, "    pub {f}: {t},");
+        match &ty {
+            Ty::Struct { fields, .. } => {
+                let _ = writeln!(s, "pub struct {name} {{");
+                for (f, t) in fields {
+                    let _ = writeln!(s, "    pub {f}: {t},");
+                }
+            }
+            Ty::Enum { variants, .. } => {
+                let _ = writeln!(s, "pub enum {name} {{");
+                for v in variants {
+                    let _ = writeln!(s, "    {},", v.decl(""));
+                }
+            }
+            _ => {}
         }
         s.push_str("}\n\n");
     }

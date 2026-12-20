@@ -123,9 +123,51 @@ pub enum Ty {
         name: String,
         fields: Vec<(String, Ty)>,
     },
+    /// An enum of unit, tuple and struct variants.
+    Enum {
+        name: String,
+        variants: Vec<Variant>,
+    },
     /// `&T` for a type that isn't a string or a slice: `&Point`, `&(u8, u8)`, `&[u8; 4]`.
     Ref(Box<Ty>),
     Unit,
+}
+
+/// A variant of an enum. A tuple variant's fields are named `0`, `1`, ...
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variant {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+    /// `V { a: T }` rather than `V(T)`.
+    pub named: bool,
+    /// The value the original language spells this variant with, when it isn't the name:
+    /// a TypeScript string-literal union's string.
+    pub lit: Option<String>,
+}
+
+impl Variant {
+    /// The variant as Rust declares it: `Circle(u32)`, `Rect { w: u32 }`, `Empty`.
+    pub fn decl(&self, prefix: &str) -> String {
+        if self.fields.is_empty() {
+            return self.name.clone();
+        }
+        let parts: Vec<String> = self
+            .fields
+            .iter()
+            .map(|(n, t)| {
+                if self.named {
+                    format!("{n}: {}", t.rust(prefix))
+                } else {
+                    t.rust(prefix)
+                }
+            })
+            .collect();
+        if self.named {
+            format!("{} {{ {} }}", self.name, parts.join(", "))
+        } else {
+            format!("{}({})", self.name, parts.join(", "))
+        }
+    }
 }
 
 impl Ty {
@@ -148,6 +190,10 @@ impl Ty {
             Ty::Result(a, b) => vec![a, b],
             Ty::Tuple(ts) => ts.iter().collect(),
             Ty::Struct { fields, .. } => fields.iter().map(|(_, t)| t).collect(),
+            Ty::Enum { variants, .. } => variants
+                .iter()
+                .flat_map(|v| v.fields.iter().map(|(_, t)| t))
+                .collect(),
             _ => vec![],
         }
     }
@@ -192,6 +238,7 @@ impl Ty {
                 ts.iter().map(Ty::mangle).collect::<Vec<_>>().join("_")
             ),
             Ty::Struct { name, .. } => format!("st_{name}"),
+            Ty::Enum { name, .. } => format!("en_{name}"),
             Ty::Ref(t) => t.mangle(),
             Ty::Unit => "unit".into(),
         }
@@ -215,7 +262,7 @@ impl Ty {
                 .map(|t| paren(&t.antt()))
                 .collect::<Vec<_>>()
                 .join(" × "),
-            Ty::Struct { name, .. } => name.clone(),
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => name.clone(),
             Ty::Ref(t) => t.antt(),
             Ty::Unit => "⊤".into(),
         }
@@ -232,7 +279,9 @@ impl Ty {
                     }
                 }
             }
-            Ty::Struct { name, .. } if !structs.contains(name) => structs.push(name.clone()),
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } if !structs.contains(name) => {
+                structs.push(name.clone())
+            }
             _ => {}
         }
         for c in self.children() {
@@ -264,8 +313,44 @@ impl Ty {
                 "name": name,
                 "fields": fields.iter().map(|(n, t)| json!([n, t.descriptor()])).collect::<Vec<_>>(),
             }),
+            Ty::Enum { name, variants } => json!({
+                "k": "enum",
+                "name": name,
+                "variants": variants.iter().map(|v| json!({
+                    "name": v.name,
+                    "named": v.named,
+                    "lit": v.lit,
+                    "fields": v.fields.iter().map(|(n, t)| json!([n, t.descriptor()])).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            }),
             Ty::Ref(t) => t.descriptor(),
             Ty::Unit => json!({"k": "unit"}),
+        }
+    }
+
+    /// How many values the type has, if it has few: bools, units and enums, and options,
+    /// tuples, structs, results and arrays of those. None for numbers, text and lists.
+    pub fn cardinality(&self) -> Option<u128> {
+        fn product<'a>(ts: impl Iterator<Item = &'a Ty>) -> Option<u128> {
+            let mut n = 1u128;
+            for t in ts {
+                n = n.checked_mul(t.cardinality()?)?;
+            }
+            Some(n)
+        }
+        match self {
+            Ty::Bool => Some(2),
+            Ty::Unit => Some(1),
+            Ty::Option(t) => t.cardinality()?.checked_add(1),
+            Ty::Ref(t) => t.cardinality(),
+            Ty::Result(a, b) => a.cardinality()?.checked_add(b.cardinality()?),
+            Ty::Tuple(ts) => product(ts.iter()),
+            Ty::Struct { fields, .. } => product(fields.iter().map(|(_, t)| t)),
+            Ty::Array { elem, len } => elem.cardinality()?.checked_pow(u32::try_from(*len).ok()?),
+            Ty::Enum { variants, .. } => variants.iter().try_fold(0u128, |acc, v| {
+                acc.checked_add(product(v.fields.iter().map(|(_, t)| t))?)
+            }),
+            _ => None,
         }
     }
 
@@ -312,22 +397,54 @@ impl Ty {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Ty::Struct { name, .. } if prefix.is_empty() => name.clone(),
-            Ty::Struct { name, .. } => format!("{prefix}::{name}"),
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } if prefix.is_empty() => name.clone(),
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => format!("{prefix}::{name}"),
             Ty::Ref(t) => format!("&{}", t.rust(prefix)),
             Ty::Unit => "()".into(),
         }
     }
 
-    /// Every struct this type mentions, each after the structs its fields use.
-    pub fn collect_structs(&self, out: &mut Vec<(String, Vec<(String, Ty)>)>) {
+    /// Every struct and enum this type mentions, each after the types its fields use.
+    pub fn collect_structs(&self, out: &mut Vec<Ty>) {
         for c in self.children() {
             c.collect_structs(out);
         }
-        if let Ty::Struct { name, fields } = self
-            && !out.iter().any(|(n, _)| n == name)
+        if let Ty::Struct { name, .. } | Ty::Enum { name, .. } = self
+            && !out.iter().any(|t| t.decl_name() == Some(name))
         {
-            out.push((name.clone(), fields.clone()));
+            out.push(self.clone());
+        }
+    }
+
+    fn decl_name(&self) -> Option<&String> {
+        match self {
+            Ty::Struct { name, .. } | Ty::Enum { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The declaration of a struct or enum, as `--types` and the manifest write it. Variants
+    /// spelled otherwise in the original carry `#[wire("..")]`.
+    pub fn decl_text(&self) -> Option<String> {
+        match self {
+            Ty::Struct { name, fields } => {
+                let fields: Vec<(String, String)> = fields
+                    .iter()
+                    .map(|(n, t)| (n.clone(), t.to_string()))
+                    .collect();
+                Some(StructDecl::new(name, fields).text())
+            }
+            Ty::Enum { name, variants } => {
+                let vs: Vec<String> = variants
+                    .iter()
+                    .map(|v| match &v.lit {
+                        Some(l) => format!("#[wire({l:?})] {}", v.decl("")),
+                        None => v.decl(""),
+                    })
+                    .collect();
+                Some(format!("enum {name} {{ {} }}", vs.join(", ")))
+            }
+            _ => None,
         }
     }
 }
@@ -397,15 +514,61 @@ impl fmt::Display for Signature {
     }
 }
 
-/// A struct declaration as written, before its field types are resolved.
+/// A struct or enum declaration as written, before its field types are resolved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StructDecl {
     pub name: String,
     pub fields: Vec<(String, String)>,
+    /// For an enum: its variants (and `fields` is empty).
+    pub variants: Option<Vec<VariantDecl>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VariantDecl {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
+    pub named: bool,
+    pub lit: Option<String>,
 }
 
 impl StructDecl {
+    pub fn new(name: &str, fields: Vec<(String, String)>) -> StructDecl {
+        StructDecl {
+            name: name.to_string(),
+            fields,
+            variants: None,
+        }
+    }
+
     pub fn text(&self) -> String {
+        if let Some(vs) = &self.variants {
+            let vs: Vec<String> = vs
+                .iter()
+                .map(|v| {
+                    let wire = match &v.lit {
+                        Some(l) => format!("#[wire({l:?})] "),
+                        None => String::new(),
+                    };
+                    let parts: Vec<String> = v
+                        .fields
+                        .iter()
+                        .map(|(n, t)| {
+                            if v.named {
+                                format!("{n}: {t}")
+                            } else {
+                                t.clone()
+                            }
+                        })
+                        .collect();
+                    match (parts.is_empty(), v.named) {
+                        (true, _) => format!("{wire}{}", v.name),
+                        (false, true) => format!("{wire}{} {{ {} }}", v.name, parts.join(", ")),
+                        (false, false) => format!("{wire}{}({})", v.name, parts.join(", ")),
+                    }
+                })
+                .collect();
+            return format!("enum {} {{ {} }}", self.name, vs.join(", "));
+        }
         let fields: Vec<String> = self
             .fields
             .iter()
@@ -511,6 +674,13 @@ impl Signature {
         self.ret.contains_f64() || self.params.iter().any(|p| p.ty.contains_f64())
     }
 
+    /// How many argument lists the function takes, if that is few (see `Ty::cardinality`).
+    pub fn input_count(&self) -> Option<u128> {
+        self.params
+            .iter()
+            .try_fold(1u128, |acc, p| acc.checked_mul(p.ty.cardinality()?))
+    }
+
     /// The declarations of every struct the signature uses, each after those it depends on.
     pub fn struct_decls(&self) -> Vec<String> {
         let mut found = Vec::new();
@@ -518,16 +688,7 @@ impl Signature {
             p.ty.collect_structs(&mut found);
         }
         self.ret.collect_structs(&mut found);
-        found
-            .into_iter()
-            .map(|(name, fields)| {
-                let fields: Vec<(String, String)> = fields
-                    .into_iter()
-                    .map(|(n, t)| (n, t.to_string()))
-                    .collect();
-                StructDecl { name, fields }.text()
-            })
-            .collect()
+        found.iter().filter_map(Ty::decl_text).collect()
     }
 }
 
@@ -767,6 +928,38 @@ fn resolve(s: &str, env: &[StructDecl], depth: usize) -> Result<Ty> {
     // A struct, possibly named with a path: `crate::geo::Point`.
     let last = s.rsplit("::").next().unwrap_or(s);
     if is_ident(last) {
+        if let Some(d) = env.iter().find(|d| d.name == last)
+            && let Some(vs) = &d.variants
+        {
+            let mut variants = Vec::new();
+            for v in vs {
+                let mut fields = Vec::new();
+                for (n, t) in &v.fields {
+                    let ft =
+                        sub(t).with_context(|| format!("in variant `{}` of `{last}`", v.name))?;
+                    if ft.has_borrow() {
+                        bail!(
+                            "variant `{}` of `{last}` borrows, which can't be bridged",
+                            v.name
+                        );
+                    }
+                    fields.push((n.clone(), ft));
+                }
+                variants.push(Variant {
+                    name: v.name.clone(),
+                    fields,
+                    named: v.named,
+                    lit: v.lit.clone(),
+                });
+            }
+            if variants.is_empty() {
+                bail!("`{last}` has no variants, so it has no values");
+            }
+            return Ok(Ty::Enum {
+                name: last.to_string(),
+                variants,
+            });
+        }
         if let Some(d) = env.iter().find(|d| d.name == last) {
             let mut fields = Vec::new();
             for (n, t) in &d.fields {
@@ -867,7 +1060,117 @@ pub fn parse_structs(text: &str) -> Vec<StructDecl> {
             ));
         }
         if ok && !fields.is_empty() {
-            out.push(StructDecl { name, fields });
+            out.push(StructDecl::new(&name, fields));
+        }
+        from = close;
+    }
+    out.extend(parse_enums(text, &code));
+    out
+}
+
+/// Rust enum declarations: unit, tuple and struct variants, without generics. A variant may
+/// carry `#[wire("..")]`, the value the original spells it with.
+fn parse_enums(text: &str, code: &str) -> Vec<StructDecl> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    'decls: while let Some(at) = crate::source::find_word(code, "enum", from) {
+        from = at + 4;
+        let rest = code[from..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let after = rest[name.len()..].trim_start();
+        if !is_ident(&name) || !after.starts_with('{') {
+            continue;
+        }
+        let open = code.len() - after.len();
+        let Some(close) = matching(code, open) else {
+            continue;
+        };
+        let mut variants = Vec::new();
+        // Split the body at top-level commas, keeping offsets to read `#[wire("..")]`.
+        let mut start = open + 1;
+        let mut depth = 0i32;
+        let b = code.as_bytes();
+        let mut parts = Vec::new();
+        for (i, &c) in b.iter().enumerate().take(close).skip(open + 1) {
+            match c {
+                b'(' | b'[' | b'{' | b'<' => depth += 1,
+                b')' | b']' | b'}' | b'>' => depth -= 1,
+                b',' if depth == 0 => {
+                    parts.push((start, i));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push((start, close));
+        for (a, z) in parts {
+            let masked = &code[a..z];
+            if masked.trim().is_empty() {
+                continue;
+            }
+            let mut lit = None;
+            if let Some(w) = masked.find("#[wire(") {
+                let q1 = text[a + w..z].find('"').map(|q| a + w + q + 1);
+                let q2 = q1.and_then(|q| text[q..z].find('"').map(|e| q + e));
+                if let (Some(q1), Some(q2)) = (q1, q2) {
+                    lit = Some(text[q1..q2].to_string());
+                }
+            }
+            let v = strip_attrs(masked);
+            let v = v.trim();
+            let vname: String = v
+                .chars()
+                .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+                .collect();
+            if !is_ident(&vname) {
+                continue 'decls;
+            }
+            let body = v[vname.len()..].trim();
+            let (fields, named) = if let Some(inner) =
+                body.strip_prefix('(').and_then(|r| r.strip_suffix(')'))
+            {
+                let fs: Vec<(String, String)> = split_top(inner, ',')
+                    .iter()
+                    .map(|t| t.trim())
+                    .filter(|t| !t.is_empty())
+                    .enumerate()
+                    .map(|(i, t)| (i.to_string(), crate::source::collapse(t)))
+                    .collect();
+                (fs, false)
+            } else if let Some(inner) = body.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+                let mut fs = Vec::new();
+                for part in split_top(inner, ',') {
+                    let part = part.trim();
+                    if part.is_empty() {
+                        continue;
+                    }
+                    let Some((n, t)) = part.split_once(':') else {
+                        continue 'decls;
+                    };
+                    fs.push((n.trim().to_string(), crate::source::collapse(t.trim())));
+                }
+                (fs, true)
+            } else if body.is_empty() || body.starts_with('=') {
+                (vec![], false)
+            } else {
+                continue 'decls;
+            };
+            variants.push(VariantDecl {
+                name: vname,
+                fields,
+                named,
+                lit,
+            });
+        }
+        if !variants.is_empty() {
+            out.push(StructDecl {
+                name,
+                fields: vec![],
+                variants: Some(variants),
+            });
         }
         from = close;
     }
@@ -901,7 +1204,9 @@ pub fn parse_decls(texts: &[String]) -> Result<Vec<StructDecl>> {
     for t in texts {
         let found = parse_structs(t);
         if found.is_empty() {
-            bail!("`{t}` isn't a struct declaration like `struct Point {{ x: i32, y: i32 }}`");
+            bail!(
+                "`{t}` isn't a struct or enum declaration like `struct Point {{ x: i32, y: i32 }}` or `enum Dir {{ Up, Down }}`"
+            );
         }
         out.extend(found);
     }
@@ -1525,27 +1830,88 @@ fn python_dataclasses(source: &str) -> Vec<StructDecl> {
         }
         i += 1;
     }
+    let enums = python_enums(source);
     // Field annotations are Python: map them now that every class name is known.
-    let names: Vec<StructDecl> = out
+    let mut names: Vec<StructDecl> = out
         .iter()
-        .map(|(n, _)| StructDecl {
-            name: n.clone(),
-            fields: vec![],
-        })
+        .map(|(n, _)| StructDecl::new(n, vec![]))
         .collect();
-    out.into_iter()
+    names.extend(enums.iter().cloned());
+    let mut decls: Vec<StructDecl> = out
+        .into_iter()
         .filter_map(|(name, fields)| {
             let mut mapped = Vec::new();
             for (n, ann) in fields {
                 let t = py_field(&ann, &names)?;
                 mapped.push((n, t));
             }
-            Some(StructDecl {
-                name,
-                fields: mapped,
-            })
+            Some(StructDecl::new(&name, mapped))
         })
-        .collect()
+        .collect();
+    decls.extend(enums);
+    decls
+}
+
+/// `class Color(Enum):` (or `IntEnum`, `StrEnum`, `Flag`) and its members, as an enum of unit
+/// variants named as the members are.
+fn python_enums(source: &str) -> Vec<StructDecl> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("class ") else {
+            continue;
+        };
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let bases = rest[name.len()..]
+            .trim_start()
+            .strip_prefix('(')
+            .and_then(|b| b.split(')').next())
+            .unwrap_or("");
+        let is_enum = bases.split(',').any(|b| {
+            matches!(
+                b.trim().rsplit('.').next().unwrap_or(""),
+                "Enum" | "IntEnum" | "StrEnum" | "Flag" | "IntFlag"
+            )
+        });
+        if !is_enum || name.is_empty() {
+            continue;
+        }
+        let mut variants = Vec::new();
+        for l in &lines[i + 1..] {
+            let t = l.trim_start();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            if l.len() == t.len() {
+                break;
+            }
+            if t.starts_with("def ") || t.starts_with('@') {
+                break;
+            }
+            if let Some((n, _)) = t.split_once('=') {
+                let n = n.trim().split(':').next().unwrap_or("").trim();
+                if is_ident(n) && !n.starts_with('_') {
+                    variants.push(VariantDecl {
+                        name: n.to_string(),
+                        fields: vec![],
+                        named: false,
+                        lit: None,
+                    });
+                }
+            }
+        }
+        if !variants.is_empty() {
+            out.push(StructDecl {
+                name,
+                fields: vec![],
+                variants: Some(variants),
+            });
+        }
+    }
+    out
 }
 
 /// A Python field annotation as Rust type text, naming other classes by name.
@@ -1766,19 +2132,132 @@ fn ts_interfaces(source: &str) -> Vec<StructDecl> {
         }
     }
     raw.extend(ts_classes(source, &code));
-    let names: Vec<String> = raw.iter().map(|(n, _)| n.clone()).collect();
-    raw.into_iter()
+    let enums = ts_enums(source, &code);
+    let mut names: Vec<String> = raw.iter().map(|(n, _)| n.clone()).collect();
+    names.extend(enums.iter().map(|e| e.name.clone()));
+    let mut decls: Vec<StructDecl> = raw
+        .into_iter()
         .filter_map(|(name, fields)| {
             let mut mapped = Vec::new();
             for (n, t) in fields {
                 mapped.push((n, ts_field(&t, &names)?));
             }
-            Some(StructDecl {
-                name,
-                fields: mapped,
-            })
+            Some(StructDecl::new(&name, mapped))
         })
-        .collect()
+        .collect();
+    decls.extend(enums);
+    decls
+}
+
+/// TypeScript `enum`s, whose members are unit variants, and string-literal unions
+/// (`type Dir = "up" | "down"`), whose variants carry the string as `#[wire("..")]`.
+fn ts_enums(source: &str, code: &str) -> Vec<StructDecl> {
+    let unit = |name: String, lit: Option<String>| VariantDecl {
+        name,
+        fields: vec![],
+        named: false,
+        lit,
+    };
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(code, "enum", from) {
+        from = at + 4;
+        let rest = code[from..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let after = rest[name.len()..].trim_start();
+        if name.is_empty() || !after.starts_with('{') {
+            continue;
+        }
+        let open = code.len() - after.len();
+        let Some(close) = matching(code, open) else {
+            continue;
+        };
+        let variants: Vec<VariantDecl> = split_top(&code[open + 1..close], ',')
+            .iter()
+            .map(|m| m.split('=').next().unwrap_or("").trim().to_string())
+            .filter(|m| is_ident(m))
+            .map(|m| unit(m, None))
+            .collect();
+        if !variants.is_empty() {
+            out.push(StructDecl {
+                name,
+                fields: vec![],
+                variants: Some(variants),
+            });
+        }
+        from = close;
+    }
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(code, "type", from) {
+        from = at + 4;
+        let rest = code[from..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let after = rest[name.len()..].trim_start();
+        let Some(value) = after.strip_prefix('=') else {
+            continue;
+        };
+        let start = code.len() - value.len();
+        let end = start + value.find([';', '\n']).unwrap_or(value.len());
+        // The masked text blanks the strings, so read them from the source.
+        let text = source[start..end].trim().trim_start_matches('|').trim();
+        let mut variants = Vec::new();
+        let mut ok = !text.is_empty();
+        for part in text.split('|') {
+            let part = part.trim();
+            let lit = part
+                .strip_prefix('"')
+                .and_then(|p| p.strip_suffix('"'))
+                .or_else(|| part.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')));
+            let Some(lit) = lit else {
+                ok = false;
+                break;
+            };
+            let mut vname = camel_case(lit);
+            while variants.iter().any(|v: &VariantDecl| v.name == vname) {
+                vname.push('_');
+            }
+            variants.push(unit(vname, Some(lit.to_string())));
+        }
+        if ok && is_ident(&name) {
+            out.push(StructDecl {
+                name,
+                fields: vec![],
+                variants: Some(variants),
+            });
+        }
+    }
+    out
+}
+
+/// A string as a variant name: `"up-left"` is `UpLeft`, `"2d"` is `V2d`, `""` is `Empty`.
+fn camel_case(lit: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for c in lit.chars() {
+        if c.is_ascii_alphanumeric() {
+            if upper {
+                out.push(c.to_ascii_uppercase());
+            } else {
+                out.push(c);
+            }
+            upper = false;
+        } else {
+            upper = true;
+        }
+    }
+    if out.is_empty() {
+        return "Empty".into();
+    }
+    if out.starts_with(|c: char| c.is_ascii_digit()) {
+        out.insert(0, 'V');
+    }
+    out
 }
 
 /// The fields of TypeScript classes: typed member declarations (`w: number;`, `readonly h =
@@ -2060,6 +2539,33 @@ mod tests {
         assert!(item.starts_with("pub fn s_put(s: &mut S, x: u8) -> usize {\n    s.v.push(x); // self stays\n    S::len_of(s)\n}"), "{item}");
         let s = infer("rust", rs, "S.len_of", &[]).unwrap().sig;
         assert_eq!(s.to_string(), "fn s_len_of(s: &S) -> usize");
+    }
+
+    #[test]
+    fn reads_enums() {
+        let py = "from enum import Enum\n\nclass Light(Enum):\n    RED = 1\n    GREEN = 2\n\n    def label(self):\n        return 'x'\n\ndef go(l: Light) -> Light:\n    return l\n";
+        let i = infer("python", py, "go", &[]).unwrap();
+        assert_eq!(i.sig.to_string(), "fn go(l: &Light) -> Light");
+        assert_eq!(i.types, vec!["enum Light { RED, GREEN }"]);
+        let ts = "export type Dir = \"up\" | 'down-left';\nexport enum Speed { Slow, Fast = 10 }\nexport function f(d: Dir, s: Speed): Dir { return d; }";
+        let i = infer("typescript", ts, "f", &[]).unwrap();
+        assert_eq!(i.sig.to_string(), "fn f(d: &Dir, s: &Speed) -> Dir");
+        assert_eq!(
+            i.types,
+            vec![
+                "enum Dir { #[wire(\"up\")] Up, #[wire(\"down-left\")] DownLeft }",
+                "enum Speed { Slow, Fast }"
+            ]
+        );
+        let rs =
+            "enum Op { Push(i64), Pop, Jump { to: usize } }\nfn step(o: Op) -> Option<Op> { None }";
+        let i = infer("rust", rs, "step", &[]).unwrap();
+        assert_eq!(
+            i.types,
+            vec!["enum Op { Push(i64), Pop, Jump { to: usize } }"]
+        );
+        // A generic enum isn't read; its uses then need --types.
+        assert!(parse_structs("enum E<T> { A(T) }").is_empty());
     }
 
     #[test]

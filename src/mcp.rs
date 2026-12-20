@@ -24,7 +24,7 @@ fn tools() -> Value {
             "original": {"type": "string", "description": "The original's source file"},
             "function": {"type": "string"},
             "sig": {"type": "string", "description": "Rattle signature, e.g. fn clamp(x: i64, lo: i64, hi: i64) -> i64"},
-            "types": {"type": "array", "items": {"type": "string"}, "description": "Struct declarations the signature names, e.g. struct Point { x: i32, y: i32 }"},
+            "types": {"type": "array", "items": {"type": "string"}, "description": "Struct and enum declarations the signature names, e.g. struct Point { x: i32, y: i32 } or enum Dir { Up, Down }"},
             "level": {"type": "string", "description": "safe, panic-free, total or correct"},
             "out": {"type": "string"},
             "program": {"type": "boolean", "description": "Port a whole program: stdin and arguments in, stdout and exit status out. `function` then names the unit"},
