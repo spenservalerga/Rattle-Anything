@@ -29,6 +29,10 @@
 - **A whole file at once:** `bridge FILE --all` bridges every top-level function whose
   signature can be inferred, methods included, as units of one crate, and lists the others
   with the reason.
+- **Go structs, pointers and methods:** a Go original's structs (unexported fields and tags
+  included) are read from the file, a `*P` parameter is `&mut P`, and `Type.Method` bridges
+  a method with its receiver as the first parameter. `bridge FILE.go --all` skips `go test`
+  functions.
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.
@@ -47,6 +51,9 @@
 - The Node harness reports integers past 2^53 as out of range: the original's value may
   already be rounded.
 - Strings in diffs render with Rust escapes.
+- `bridge --all --into DIR` says to use `--out` when DIR isn't a project yet.
+- The end-to-end tests now find `go` (it takes `go version`, not `--version`), so their Go
+  half runs.
 
 ## 0.1.0
 

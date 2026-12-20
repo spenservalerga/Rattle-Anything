@@ -123,8 +123,9 @@ read from Rust, Python dataclasses, named tuples and `Enum` classes, and TypeScr
 interfaces, classes, `enum`s and string-literal unions; give others with
 `--types "struct P { x: i32 }"` or `--types "enum Dir { Up, Down }"`. When every input can be
 recorded (a few enums and bools), the recording holds them all and nothing is held out.
-Methods are bridged as `Type.method` (Python, TypeScript, Rust): the port is a free function
+Methods are bridged as `Type.method` (Python, TypeScript, Rust, Go): the port is a free function
 `type_method` whose first parameter is the receiver (`&mut` if the method changes it).
 Generics, trait objects and IO still need a wrapper function with such a signature, or a
-whole-program port. C and Go originals take a narrower set (scalars, strings, slices;
-Go errors and result lists): see languages/c.md and languages/go.md.
+whole-program port. C and Go originals take a narrower set (scalars, strings, slices; Go
+errors, result lists, the file's structs and pointers to them): see languages/c.md and
+languages/go.md.

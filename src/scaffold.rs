@@ -180,6 +180,7 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
     }
     // Go's exported names are capitalized; the port's function is in snake case.
     let expected = match (sig::split_method(&a.function), lang.as_str()) {
+        (Some((ty, method)), "go") => sig::method_unit(ty, &crate::native::snake_case(method)),
         (Some((ty, method)), _) => sig::method_unit(ty, method),
         (None, "go") => crate::native::snake_case(&a.function),
         _ => a.function.clone(),
@@ -343,6 +344,15 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
         .out
         .clone()
         .unwrap_or_else(|| PathBuf::from("rattle").join(format!("{}-rt", program_name(&path))));
+    if let Some(d) = &into
+        && !d.join("rattle-anything.json").exists()
+    {
+        bail!(
+            "--into adds to a project that exists, and {} has no rattle-anything.json: to make a new project, pass --out {}",
+            d.display(),
+            d.display()
+        );
+    }
     let mut dir = into;
     let mut ported: Vec<String> = Vec::new();
     let mut skipped: Vec<(String, String)> = Vec::new();

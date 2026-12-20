@@ -594,23 +594,125 @@ pub fn build_c(sig: &Signature, function: &str, path: &Path, dir: &Path) -> Resu
 // ---------------------------------------------------------------------------------------------
 // Go
 
-/// A Go function's parameters (name, type) and result types.
+/// A Go function's parameters (name, type) and result types. For a method, the receiver is
+/// the first parameter.
 #[derive(Clone, Debug)]
 pub struct GoProto {
     pub params: Vec<(String, String)>,
     pub results: Vec<String>,
+    pub receiver: bool,
+    /// The file's struct types: name, then each field's Go name and type.
+    pub structs: Vec<GoStruct>,
 }
 
-/// Finds `func NAME(` (not a method) in Go source.
+pub type GoStruct = (String, Vec<(String, String)>);
+
+/// `type Name struct { .. }` declarations with plain named fields (no embedding).
+pub fn go_structs(source: &str) -> Vec<GoStruct> {
+    let code = without_comments(source);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(off) = code[from..].find("type ") {
+        let at = from + off;
+        from = at + 5;
+        if at > 0 && !code.as_bytes()[at - 1].is_ascii_whitespace() {
+            continue;
+        }
+        let rest = code[from..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_alphanumeric())
+            .collect();
+        let after = rest[name.len()..].trim_start();
+        let Some(body) = after.strip_prefix("struct") else {
+            continue;
+        };
+        let body = body.trim_start();
+        if !body.starts_with('{') {
+            continue;
+        }
+        let open = code.len() - body.len();
+        let Some(close) = matching_paren(&code, open) else {
+            continue;
+        };
+        let mut fields = Vec::new();
+        let mut ok = true;
+        for line in code[open + 1..close].split([';', '\n']) {
+            // Drop a tag: `json:"x"`.
+            let line = line.split('`').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some((names, ty)) = line.rsplit_once(char::is_whitespace) else {
+                ok = false;
+                break;
+            };
+            for n in names.split(',') {
+                let n = n.trim();
+                if n.is_empty() {
+                    continue;
+                }
+                fields.push((n.to_string(), ty.trim().to_string()));
+            }
+        }
+        if ok && !fields.is_empty() && !name.is_empty() {
+            out.push((name, fields));
+        }
+        from = close;
+    }
+    out
+}
+
+/// Finds `func NAME(`, or the method `func (r T) NAME(` for `T.NAME`, in Go source.
 pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     let code = without_comments(source);
-    let needle = format!("func {name}(");
-    let start = code.find(&needle).with_context(|| {
-        format!(
-            "no `func {name}(` in the Go source (methods aren't supported: wrap one in a function)"
-        )
-    })?;
-    let open = start + needle.len() - 1;
+    let structs = go_structs(source);
+    let (receiver, start, needle_len) = match name.split_once('.') {
+        Some((ty, method)) => {
+            let mut found = None;
+            let mut from = 0;
+            while let Some(off) = code[from..].find("func (") {
+                let at = from + off;
+                from = at + 6;
+                let Some(close) = matching_paren(&code, at + 5) else {
+                    continue;
+                };
+                let recv = code[at + 6..close].trim();
+                let rest = code[close + 1..].trim_start();
+                let rty = recv.rsplit(char::is_whitespace).next().unwrap_or("");
+                if rty.trim_start_matches('*') == ty
+                    && rest.starts_with(method)
+                    && rest[method.len()..].starts_with('(')
+                {
+                    let rname = recv.split_whitespace().next().unwrap_or("r");
+                    let rname = if recv.contains(char::is_whitespace) {
+                        rname
+                    } else {
+                        "r"
+                    };
+                    let start = code.len() - rest.len();
+                    found = Some((
+                        (rname.to_string(), rty.to_string()),
+                        start,
+                        method.len() + 1,
+                    ));
+                    break;
+                }
+            }
+            let (recv, start, len) = found.with_context(|| {
+                format!("no method `func (.. {ty}) {method}(` in the Go source")
+            })?;
+            (Some(recv), start, len)
+        }
+        None => {
+            let needle = format!("func {name}(");
+            let start = code
+                .find(&needle)
+                .with_context(|| format!("no `func {name}(` in the Go source"))?;
+            (None, start, needle.len())
+        }
+    };
+    let open = start + needle_len - 1;
     let close = matching_paren(&code, open).context("unclosed `(` in the func")?;
     let rest = &code[close + 1..];
     let brace = rest
@@ -645,6 +747,10 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     if !pending.is_empty() {
         bail!("couldn't read the parameters of `{name}`");
     }
+    let is_method = receiver.is_some();
+    if let Some(r) = receiver {
+        params.insert(0, r);
+    }
     let results = if results_text.is_empty() {
         vec![]
     } else if results_text.starts_with('(') {
@@ -659,12 +765,26 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     } else {
         vec![results_text.to_string()]
     };
-    Ok(GoProto { params, results })
+    Ok(GoProto {
+        params,
+        results,
+        receiver: is_method,
+        structs,
+    })
 }
 
-fn go_to_rust(t: &str, arg: bool) -> Result<String> {
+fn go_to_rust(t: &str, arg: bool, structs: &[GoStruct]) -> Result<String> {
+    if structs.iter().any(|(n, _)| n == t) {
+        return Ok(if arg { format!("&{t}") } else { t.to_string() });
+    }
+    if let Some(inner) = t.strip_prefix('*') {
+        if arg && structs.iter().any(|(n, _)| n == inner) {
+            return Ok(format!("&mut {inner}"));
+        }
+        bail!("the Go pointer type `{t}` is bridged only as a parameter to a struct of the file");
+    }
     if let Some(elem) = t.strip_prefix("[]") {
-        let e = go_to_rust(elem, false)?;
+        let e = go_to_rust(elem, false, structs)?;
         return Ok(if arg {
             format!("&[{e}]")
         } else {
@@ -674,7 +794,7 @@ fn go_to_rust(t: &str, arg: bool) -> Result<String> {
     if let Some(rest) = t.strip_prefix('[') {
         if let Some((n, elem)) = rest.split_once(']') {
             if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() {
-                return Ok(format!("[{}; {n}]", go_to_rust(elem, false)?));
+                return Ok(format!("[{}; {n}]", go_to_rust(elem, false, structs)?));
             }
         }
     }
@@ -709,25 +829,47 @@ fn go_to_rust(t: &str, arg: bool) -> Result<String> {
 /// `Result<T, String>`, an `error` alone `Result<(), String>`, and other result lists a tuple.
 pub fn infer_go(source: &str, name: &str) -> Result<Signature> {
     let proto = go_proto(source, name)?;
+    let structs = &proto.structs;
     let mut params = Vec::new();
-    for (n, t) in &proto.params {
-        params.push(format!("{}: {}", snake_case(n), go_to_rust(t, true)?));
+    for (i, (n, t)) in proto.params.iter().enumerate() {
+        let pname = match (i, proto.receiver, name.split_once('.')) {
+            (0, true, Some((ty, _))) => crate::sig::receiver_name(ty),
+            _ => snake_case(n),
+        };
+        params.push(format!("{pname}: {}", go_to_rust(t, true, structs)?));
     }
     let r = &proto.results;
     let ret = match r.len() {
         0 => String::new(),
         1 if r[0] == "error" => " -> Result<(), String>".into(),
-        1 => format!(" -> {}", go_to_rust(&r[0], false)?),
-        2 if r[1] == "error" => format!(" -> Result<{}, String>", go_to_rust(&r[0], false)?),
+        1 => format!(" -> {}", go_to_rust(&r[0], false, structs)?),
+        2 if r[1] == "error" => {
+            format!(" -> Result<{}, String>", go_to_rust(&r[0], false, structs)?)
+        }
         _ => {
-            let ts: Result<Vec<String>> = r.iter().map(|t| go_to_rust(t, false)).collect();
+            let ts: Result<Vec<String>> = r.iter().map(|t| go_to_rust(t, false, structs)).collect();
             format!(" -> ({})", ts?.join(", "))
         }
     };
-    Signature::parse_with(
-        &format!("fn {}({}){ret}", snake_case(name), params.join(", ")),
-        &[],
-    )
+    // The structs as Rust declarations, fields in snake case and in the same order.
+    let mut env = Vec::new();
+    for (sname, fields) in structs {
+        let mut fs = Vec::new();
+        for (f, t) in fields {
+            match go_to_rust(t, false, structs) {
+                Ok(rt) => fs.push((snake_case(f), rt)),
+                Err(_) => break,
+            }
+        }
+        if fs.len() == fields.len() {
+            env.push(crate::sig::StructDecl::new(sname, fs));
+        }
+    }
+    let fname = match name.split_once('.') {
+        Some((ty, method)) => crate::sig::method_unit(ty, &snake_case(method)),
+        None => snake_case(name),
+    };
+    Signature::parse_with(&format!("fn {fname}({}){ret}", params.join(", ")), &env)
 }
 
 const GO_RUNTIME: &str = r#"
@@ -838,7 +980,8 @@ func raPutF(b *strings.Builder, f float64) {
 "#;
 
 /// Go code that reads a value of Go type `t` (Rattle type `ty`) from `p`.
-fn go_read(t: &str, ty: &Ty) -> Result<String> {
+fn go_read(t: &str, ty: &Ty, structs: &[GoStruct]) -> Result<String> {
+    let t = t.trim_start_matches('*');
     Ok(match ty {
         Ty::Int(k) if k.signed() => format!("{t}(raI(p))"),
         Ty::Int(_) => format!("{t}(raU(p))"),
@@ -848,24 +991,41 @@ fn go_read(t: &str, ty: &Ty) -> Result<String> {
         Ty::Char => "raC(p)".into(),
         Ty::List { elem, .. } => {
             let et = t.strip_prefix("[]").context("a Go slice")?;
-            let read = go_read(et, elem)?;
+            let read = go_read(et, elem, structs)?;
             format!(
                 "func() {t} {{ out := {t}{{}}; p.expect('['); if p.peek() != ']' {{ for {{ out = append(out, {read}); if p.bad {{ break }}; if p.peek() == ',' {{ p.i++; continue }}; break }} }}; p.expect(']'); return out }}()"
             )
         }
         Ty::Array { elem, len } => {
             let et = t.split_once(']').map(|x| x.1).context("a Go array")?;
-            let read = go_read(et, elem)?;
+            let read = go_read(et, elem, structs)?;
             format!(
                 "func() {t} {{ var out {t}; p.expect('['); for k := 0; k < {len}; k++ {{ if k > 0 {{ p.expect(',') }}; out[k] = {read} }}; p.expect(']'); return out }}()"
             )
         }
+        Ty::Struct { fields, .. } => {
+            let (_, gfields) = structs
+                .iter()
+                .find(|(n, _)| n == t)
+                .with_context(|| format!("no Go struct `{t}`"))?;
+            let mut body = format!("func() {t} {{ var out {t}; p.expect('{{'); ");
+            for (k, ((_, fty), (gname, gty))) in fields.iter().zip(gfields).enumerate() {
+                if k > 0 {
+                    body.push_str("p.expect(','); ");
+                }
+                let _ = write!(body, "out.{gname} = {}; ", go_read(gty, fty, structs)?);
+            }
+            body.push_str("p.expect('}'); return out }()");
+            body
+        }
+        Ty::Ref(inner) => go_read(t, inner, structs)?,
         other => bail!("the Go harness can't pass a `{other}`"),
     })
 }
 
 /// Go statements that print `expr`, of Go type `t` (Rattle type `ty`), to `b`.
-fn go_put(t: &str, ty: &Ty, expr: &str) -> Result<String> {
+fn go_put(t: &str, ty: &Ty, expr: &str, structs: &[GoStruct]) -> Result<String> {
+    let t = t.trim_start_matches('*');
     Ok(match ty {
         Ty::Int(k) if k.signed() => format!("b.WriteString(strconv.FormatInt(int64({expr}), 10))"),
         Ty::Int(_) => format!("b.WriteString(strconv.FormatUint(uint64({expr}), 10))"),
@@ -880,11 +1040,31 @@ fn go_put(t: &str, ty: &Ty, expr: &str) -> Result<String> {
             } else {
                 t.split_once(']').map(|x| x.1).context("a Go array")?
             };
-            let put = go_put(et, elem, "x")?;
+            let put = go_put(et, elem, "x", structs)?;
             format!(
                 "b.WriteByte('['); for k, x := range {expr} {{ if k > 0 {{ b.WriteByte(',') }}; {put} }}; b.WriteByte(']')"
             )
         }
+        Ty::Struct { fields, .. } => {
+            let (_, gfields) = structs
+                .iter()
+                .find(|(n, _)| n == t)
+                .with_context(|| format!("no Go struct `{t}`"))?;
+            let mut body = String::from("b.WriteByte('{'); ");
+            for (k, ((_, fty), (gname, gty))) in fields.iter().zip(gfields).enumerate() {
+                if k > 0 {
+                    body.push_str("b.WriteByte(','); ");
+                }
+                let _ = write!(
+                    body,
+                    "{{ {} }}; ",
+                    go_put(gty, fty, &format!("{expr}.{gname}"), structs)?
+                );
+            }
+            body.push_str("b.WriteByte('}')");
+            body
+        }
+        Ty::Ref(inner) => go_put(t, inner, expr, structs)?,
         other => bail!("the Go harness can't print a `{other}`"),
     })
 }
@@ -904,16 +1084,27 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto) -> Result<St
     );
     s.push_str(GO_RUNTIME);
     s.push_str("\nfunc raCase(p *raIn) (answer string) {\n\tdefer func() {\n\t\tif r := recover(); r != nil {\n\t\t\tanswer = \"err\\t\" + raHex(fmt.Sprint(r))\n\t\t}\n\t}()\n");
+    let structs = &proto.structs;
     let mut args = Vec::new();
     for (i, (param, (_, gt))) in sig.params.iter().zip(&proto.params).enumerate() {
-        let read = go_read(gt, &param.ty)?;
+        let read = go_read(gt, &param.ty, structs)?;
         let _ = writeln!(s, "\tp.expect('\\t')\n\ta{i} := {read}");
-        args.push(format!("a{i}"));
+        // A pointer parameter gets the address of a value read in full; a method's pointer
+        // receiver takes it on its own.
+        let by_pointer = gt.starts_with('*') && !(i == 0 && proto.receiver);
+        args.push(if by_pointer {
+            format!("&a{i}")
+        } else {
+            format!("a{i}")
+        });
     }
     s.push_str("\tif p.bad || p.i != len(p.s) {\n\t\treturn \"err\\t\" + raHex(\"rattle-anything: unreadable case\")\n\t}\n");
     s.push_str("\tvar b strings.Builder\n");
     let r = &proto.results;
-    let call = format!("{function}({})", args.join(", "));
+    let call = match (proto.receiver, function.split_once('.')) {
+        (true, Some((_, method))) => format!("a0.{method}({})", args[1..].join(", ")),
+        _ => format!("{function}({})", args.join(", ")),
+    };
     let muts: Vec<usize> = sig
         .params
         .iter()
@@ -935,7 +1126,7 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto) -> Result<St
                     "\terr := {call}\n\tif err != nil {{\n\t\tb.WriteString(\"e\")\n\t\traPutS(&b, err.Error())\n\t}} else {{\n\t\tb.WriteString(\"ku\")\n\t}}"
                 );
             } else {
-                let put = go_put(&r[0], ok, "v")?;
+                let put = go_put(&r[0], ok, "v", structs)?;
                 let _ = writeln!(
                     s,
                     "\tv, err := {call}\n\tif err != nil {{\n\t\tb.WriteString(\"e\")\n\t\traPutS(&b, err.Error())\n\t}} else {{\n\t\tb.WriteString(\"k\")\n\t\t{put}\n\t}}"
@@ -949,12 +1140,12 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto) -> Result<St
                 if k > 0 {
                     s.push_str("\tb.WriteByte(',')\n");
                 }
-                let _ = writeln!(s, "\t{}", go_put(&r[k], t, &names[k])?);
+                let _ = writeln!(s, "\t{}", go_put(&r[k], t, &names[k], structs)?);
             }
             s.push_str("\tb.WriteByte(')')\n");
         }
         (ret, 1) => {
-            let _ = writeln!(s, "\tr := {call}\n\t{}", go_put(&r[0], ret, "r")?);
+            let _ = writeln!(s, "\tr := {call}\n\t{}", go_put(&r[0], ret, "r", structs)?);
         }
         (ret, n) => bail!("`{function}` returns {n} values in Go, which don't fit `{ret}`"),
     }
@@ -962,7 +1153,12 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto) -> Result<St
         let _ = writeln!(
             s,
             "\tb.WriteByte(',')\n\t{}",
-            go_put(&proto.params[*i].1, &sig.params[*i].ty, &format!("a{i}"))?
+            go_put(
+                &proto.params[*i].1,
+                &sig.params[*i].ty,
+                &format!("a{i}"),
+                structs
+            )?
         );
     }
     if !muts.is_empty() {
@@ -1076,5 +1272,41 @@ mod tests {
             infer_go(src, "Split").unwrap().to_string(),
             "fn split(xs: &[i32], k: i64) -> (Vec<i32>, bool)"
         );
+    }
+
+    #[test]
+    fn reads_go_structs_and_methods() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/originals/tally.go"),
+        )
+        .unwrap();
+        let structs = go_structs(&src);
+        assert_eq!(structs.len(), 2);
+        assert_eq!(structs[0].0, "Point");
+        // `X, Y int` is two fields; the tag is not a field.
+        let names: Vec<&str> = structs[0].1.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["X", "Y", "Tag"]);
+        assert_eq!(
+            infer_go(&src, "Mid").unwrap().to_string(),
+            "fn mid(a: &Point, b: &Point) -> Point"
+        );
+        // A pointer parameter can be changed: it is compared after the call.
+        assert_eq!(
+            infer_go(&src, "Shift").unwrap().to_string(),
+            "fn shift(p: &mut Point, dx: i64) -> Result<(), String>"
+        );
+        // A method's receiver is the first parameter, `&mut` for a pointer receiver.
+        assert_eq!(
+            infer_go(&src, "Tally.Bump").unwrap().to_string(),
+            "fn tally_bump(tally: &mut Tally, times: i64) -> i64"
+        );
+        assert_eq!(
+            infer_go(&src, "Tally.Peek").unwrap().to_string(),
+            "fn tally_peek(tally: &Tally) -> i64"
+        );
+        let sig = infer_go(&src, "Tally.Bump").unwrap();
+        let proto = go_proto(&src, "Tally.Bump").unwrap();
+        let h = go_harness(&sig, "Tally.Bump", &proto).unwrap();
+        assert!(h.contains("a0.Bump("), "{h}");
     }
 }

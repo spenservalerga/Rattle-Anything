@@ -199,6 +199,7 @@ pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
             !f.method
                 && f.name != "main"
                 && !f.name.starts_with("test")
+                && !(lang == "go" && go_test_name(&f.name))
                 && !(f.name.starts_with("__") && f.name.ends_with("__"))
                 && (lang != "python" || line.starts_with("def "))
                 && (lang != "rust" || !line.starts_with(char::is_whitespace))
@@ -219,8 +220,8 @@ pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
     names
 }
 
-/// Methods as `Type.method`: of Python classes, TypeScript classes and inherent Rust `impl`
-/// blocks (a trait's methods, such as `fmt`, are left out). Constructors, dunders and
+/// Methods as `Type.method`: of Python classes, TypeScript classes, Go types and inherent Rust
+/// `impl` blocks (a trait's methods, such as `fmt`, are left out). Constructors, dunders and
 /// accessors are left out.
 fn methods_in(lang: &str, text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -333,9 +334,34 @@ fn methods_in(lang: &str, text: &str) -> Vec<String> {
                 from = close;
             }
         }
+        "go" => {
+            for f in brace_funcs(text, &["func "], false) {
+                if f.method {
+                    out.push(f.name);
+                }
+            }
+        }
         _ => {}
     }
     out
+}
+
+/// Whether a Go function is one `go test` runs: `TestX`, `BenchmarkX`, `ExampleX`, `FuzzX`.
+fn go_test_name(name: &str) -> bool {
+    ["Test", "Benchmark", "Example", "Fuzz"].iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|r| r.is_empty() || !r.starts_with(|c: char| c.is_lowercase()))
+    })
+}
+
+/// The type of a Go method's receiver, `c *Counter` → `Counter`, without its pointer star or
+/// type parameters.
+fn go_receiver_type(receiver: &str) -> String {
+    let last = receiver.split_whitespace().last().unwrap_or("");
+    last.trim_start_matches('*')
+        .chars()
+        .take_while(|c| *c == '_' || c.is_alphanumeric())
+        .collect()
 }
 
 fn rel(p: &Path, root: &Path) -> String {
@@ -428,16 +454,22 @@ fn brace_funcs(text: &str, keywords: &[&str], arrows: bool) -> Vec<Func> {
                 continue;
             }
             let mut rest = code[at + kw.len()..].trim_start();
+            let mut ty = String::new();
             if rest.starts_with('(') {
-                // Go method receiver: func (r *T) name(
-                if let Some(close) = rest.find(')') {
-                    rest = rest[close + 1..].trim_start();
-                }
+                // A Go method, `func (r *T) name(`, named `T.name`.
+                let Some(close) = rest.find(')') else {
+                    continue;
+                };
+                ty = go_receiver_type(&rest[1..close]);
+                rest = rest[close + 1..].trim_start();
             }
-            let name: String = rest
+            let mut name: String = rest
                 .chars()
                 .take_while(|c| *c == '_' || *c == '$' || c.is_alphanumeric())
                 .collect();
+            if !ty.is_empty() && !name.is_empty() {
+                name = format!("{ty}.{name}");
+            }
             if !name.is_empty() {
                 starts.push((at, name));
             }
@@ -481,10 +513,10 @@ fn brace_funcs(text: &str, keywords: &[&str], arrows: bool) -> Vec<Func> {
             continue;
         };
         out.push(Func {
-            name,
             line: line_at(text, at),
             body: text[open..=close].to_string(),
-            method: false,
+            method: name.contains('.'),
+            name,
         });
     }
     out
@@ -707,7 +739,7 @@ fn assess(
     }
     if f.method {
         score -= 10;
-        notes.push("a method: bridge it as `Type.method` (Python, TypeScript, Rust)".into());
+        notes.push("a method: bridge it as `Type.method` (Python, TypeScript, Rust, Go)".into());
     }
     let has = |pats: &[&str]| pats.iter().any(|p| body.contains(p));
     let io = has(&[
@@ -851,6 +883,8 @@ mod tests {
         assert_eq!(functions_in("rust", rs), vec!["one", "S.m"]);
         let ts = "export class R {\n  constructor(public w: number) {}\n  area(): number { return f(this.w); }\n  static sq(n: number): number { return n * n; }\n  get big(): boolean { return true; }\n}\n";
         assert_eq!(functions_in("typescript", ts), vec!["R.area", "R.sq"]);
+        let go = "package t\n\ntype T struct{ N int }\n\nfunc (t *T) Add(k int) int { t.N += k; return t.N }\nfunc Free(x int) int { return x }\nfunc TestFree(t *testing.T) {}\n";
+        assert_eq!(functions_in("go", go), ["Free", "T.Add"]);
     }
 
     #[test]

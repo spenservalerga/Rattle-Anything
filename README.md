@@ -212,7 +212,7 @@ rattle-anything bridge more.py --all --into rattle/geometry-rt
 ```
 
 A method is named `Type.method`, from a Python class (a dataclass or named tuple, or any class
-with `--types`), a TypeScript class or a Rust `impl` block. The port is a free function named
+with `--types`), a TypeScript class, a Rust `impl` block or a Go type. The port is a free function named
 after both, whose first parameter is the receiver: `bridge stack.rs Stack.push` makes
 `fn stack_push(stack: &mut Stack, x: i32) -> bool`, `&mut` because the method changes it, so
 the receiver's value after the call is compared too. A static method has no receiver.
@@ -254,7 +254,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (63), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (64), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

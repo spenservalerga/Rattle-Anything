@@ -1403,8 +1403,9 @@ fn infer_method(
                 .with_context(|| format!("can't read the header of `{ty}::{method}`"))?;
             Signature::parse_with(&header, env)
         }
+        "go" => crate::native::infer_go(source, &format!("{ty}.{method}")),
         other => bail!(
-            "methods are bridged from Python, TypeScript and Rust; for {other}, wrap the method in a function, or use --original-cmd"
+            "methods are bridged from Python, TypeScript, Rust and Go; for {other}, wrap the method in a function, or use --original-cmd"
         ),
     }
 }

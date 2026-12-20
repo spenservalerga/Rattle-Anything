@@ -10,8 +10,14 @@ fn bin() -> Command {
 }
 
 fn has(program: &str) -> bool {
+    // Go takes `go version`; the rest take `--version`.
+    let flag = if program == "go" {
+        "version"
+    } else {
+        "--version"
+    };
     Command::new(program)
-        .arg("--version")
+        .arg(flag)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -674,6 +680,51 @@ fn c_and_go_originals_round_trip() {
         assert!(o.status.success(), "{}", text(&o));
         let o = run(&["record", "f", "--cases", "20"], tmp.path());
         assert!(text(&o).contains("1 failed"), "{}", text(&o));
+
+        // Structs, a pointer parameter and methods, all from one file.
+        let orig = repo().join("examples/originals/tally.go");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "t"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        for s in [
+            "fn mid(a: &Point, b: &Point) -> Point",
+            "fn shift(p: &mut Point, dx: i64) -> Result<(), String>",
+            "fn tally_bump(tally: &mut Tally, times: i64) -> i64",
+            "fn tally_peek(tally: &Tally) -> i64",
+        ] {
+            assert!(text(&o).contains(s), "{}", text(&o));
+        }
+        let o = run(&["record", "t", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let lib = tmp.path().join("t/src/lib.rs");
+        let port = std::fs::read_to_string(&lib).unwrap();
+        let filled = port
+            .replace(
+                &format!("    todo!(\"port shift from {}\")", orig.display()),
+                "    if dx < 0 {\n        return Err(String::from(\"negative\"));\n    }\n    p.x = p.x.wrapping_add(dx);\n    Ok(())",
+            )
+            .replace(
+                &format!("    todo!(\"port tally_bump from {}\")", orig.display()),
+                "    tally.count = tally.count.wrapping_add(tally.step.wrapping_mul(times));\n    tally.count",
+            );
+        assert_ne!(filled, port, "{port}");
+        std::fs::write(&lib, &filled).unwrap();
+        for unit in ["shift", "tally_bump"] {
+            let o = run(
+                &["diff", "t", "--unit", unit, "--runner", "preview"],
+                tmp.path(),
+            );
+            assert!(o.status.success(), "{}", text(&o));
+        }
+        // A port that leaves the pointer's struct alone is caught after the call.
+        std::fs::write(&lib, filled.replace("p.x = p.x.wrapping_add(dx);", "")).unwrap();
+        let o = run(
+            &["diff", "t", "--unit", "shift", "--runner", "preview"],
+            tmp.path(),
+        );
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     } else {
         eprintln!("skipped the Go half: needs go and rustc");
     }

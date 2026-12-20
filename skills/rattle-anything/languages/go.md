@@ -2,10 +2,12 @@
 
 ## Recording a Go original
 
-`bridge FILE.go Func` reads `func Func(...)` (not a method) and copies the file into a
-throwaway module as package `main`, beside a generated harness, and builds it with `go build`.
-The original must build alone with the standard library. The port's function is named in
-snake case: `ParsePort` becomes `parse_port`.
+`bridge FILE.go Func` reads `func Func(...)` and copies the file into a throwaway module as
+package `main`, beside a generated harness, and builds it with `go build`. The original must
+build alone with the standard library. The port's function is named in snake case:
+`ParsePort` becomes `parse_port`. `bridge FILE.go --all` ports every function and method in
+the file that it can, skipping `main` and `go test`'s `TestX`, `BenchmarkX`, `ExampleX` and
+`FuzzX`.
 
 | Go | Rattle |
 | --- | --- |
@@ -15,10 +17,20 @@ snake case: `ParsePort` becomes `parse_port`.
 | `[]T`, `[N]T` | `&[T]` as a parameter, `Vec<T>` as a result; `[T; N]` |
 | `(T, error)` / `error` | `Result<T, String>` / `Result<(), String>`, the error compared by its `Error()` text |
 | `(A, B, ...)` | a tuple `(A, B, ...)` |
+| `type P struct {...}` declared in the file | `P` with snake-case fields; `&P` as a parameter |
+| `*P`, a pointer to such a struct, as a parameter | `&mut P`, its value compared after the call |
 
-A panic is recovered and recorded as a failure, like an exception. Structs, maps, pointers,
-interfaces, methods and generics need a wrapper function with one of these shapes, or
-`--original-cmd`.
+A struct's fields must have the types above (another of the file's structs included). Field
+tags are ignored, and `X, Y int` is two fields. The struct is written and read by field name,
+so unexported fields work: the harness is in the same package.
+
+A method is bridged as `Type.Method`: `bridge tally.go Tally.Bump` gives
+`fn tally_bump(tally: &mut Tally, times: i64) -> i64`. The receiver is the port's first
+parameter, `&mut` for a pointer receiver (compared after the call) and `&` for a value one.
+
+A panic is recovered and recorded as a failure, like an exception. Maps, pointers to anything
+but the file's structs, interfaces, generic functions and generic types need a wrapper
+function with one of these shapes, or `--original-cmd`.
 
 ## Semantics that make recorded cases differ
 
