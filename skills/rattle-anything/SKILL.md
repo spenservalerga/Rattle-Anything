@@ -120,6 +120,8 @@ The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`, `Vec<T>
 `&T` of any of them, and `()`, for free functions. A `&mut` parameter is compared by its final
 value as well as the return value. Structs are read from Rust structs, Python dataclasses and
 named tuples, and TypeScript interfaces; give others with `--types "struct P { x: i32 }"`.
-Methods, generics, trait objects and IO still need a wrapper function with such a signature,
-or a whole-program port. C and Go originals take a narrower set (scalars, strings, slices;
+Methods are bridged as `Type.method` (Python, TypeScript, Rust): the port is a free function
+`type_method` whose first parameter is the receiver (`&mut` if the method changes it).
+Generics, trait objects and IO still need a wrapper function with such a signature, or a
+whole-program port. C and Go originals take a narrower set (scalars, strings, slices;
 Go errors and result lists): see languages/c.md and languages/go.md.

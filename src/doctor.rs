@@ -135,13 +135,13 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         let mut it = v.split('.');
         let major: u32 = it.next()?.parse().ok()?;
         let minor: u32 = it.next()?.parse().ok()?;
-        Some(major > 22 || (major == 22 && minor >= 6))
+        Some(major > 22 || (major == 22 && minor >= 7))
     });
     items.push(Item {
         name: "node",
         ok: node.is_some(),
         detail: match (&node_v, node_ts) {
-            (Some(v), Some(false)) => format!("{v}: TypeScript originals need 22.6 or later"),
+            (Some(v), Some(false)) => format!("{v}: TypeScript originals need 22.7 or later"),
             (Some(v), _) => v.clone(),
             (None, _) => "missing".into(),
         },

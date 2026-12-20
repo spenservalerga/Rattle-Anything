@@ -16,8 +16,14 @@
   is a function, and a generated shell does the reading and printing; the gate also replays
   the recording through the built program.
 - **C and Go originals** with built-in harnesses (`explain c`, `explain go`).
+- **Methods:** `bridge FILE Type.method` for Python classes, TypeScript classes and Rust
+  `impl` blocks. The port is a free function `type_method` whose first parameter is the
+  receiver, `&mut` if the method changes it. A Rust method's body is copied with `self`
+  renamed. The Rust original's harness is now a child module of the original, so private
+  items work as they are.
 - **A whole file at once:** `bridge FILE --all` bridges every top-level function whose
-  signature can be inferred, as units of one crate, and lists the others with the reason.
+  signature can be inferred, methods included, as units of one crate, and lists the others
+  with the reason.
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.

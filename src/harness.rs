@@ -12,13 +12,34 @@ use std::fmt::Write;
 ///
 /// It sticks to a small part of the standard library (`read_line`, `as_bytes`, `push_str`,
 /// `format!` of an integer, `from_utf8`) and to index loops, which Rattle's library has.
+#[cfg(test)]
 pub fn rust(sig: &Signature, call_prefix: &str, preamble: &str) -> String {
     rust_units(std::slice::from_ref(sig), call_prefix, preamble)
+}
+
+/// A harness that calls `call_prefix::callee` (`Rect::area` for a method) for the signature.
+pub fn rust_calling(sig: &Signature, callee: &str, call_prefix: &str, preamble: &str) -> String {
+    rust_units_calling(
+        std::slice::from_ref(sig),
+        &[callee.to_string()],
+        call_prefix,
+        preamble,
+    )
 }
 
 /// A harness for several functions of one crate. It calls the first until a line
 /// `#unit NAME` names another, so one binary serves every unit of a project.
 pub fn rust_units(sigs: &[Signature], call_prefix: &str, preamble: &str) -> String {
+    let callees: Vec<String> = sigs.iter().map(|s| s.name.clone()).collect();
+    rust_units_calling(sigs, &callees, call_prefix, preamble)
+}
+
+fn rust_units_calling(
+    sigs: &[Signature],
+    callees: &[String],
+    call_prefix: &str,
+    preamble: &str,
+) -> String {
     let mut decoders = BTreeMap::new();
     let mut encoders = BTreeMap::new();
     for sig in sigs {
@@ -47,7 +68,7 @@ pub fn rust_units(sigs: &[Signature], call_prefix: &str, preamble: &str) -> Stri
         s.push_str(body);
     }
     for (u, sig) in sigs.iter().enumerate() {
-        s.push_str(&case_fn(u, sig, call_prefix));
+        s.push_str(&case_fn(u, sig, &callees[u], call_prefix));
     }
 
     // `#unit NAME` picks the function that the following lines call.
@@ -118,7 +139,7 @@ pub fn rust_units(sigs: &[Signature], call_prefix: &str, preamble: &str) -> Stri
 }
 
 /// `case_U`: reads one case's arguments, calls the unit's function and writes its output.
-fn case_fn(u: usize, sig: &Signature, call_prefix: &str) -> String {
+fn case_fn(u: usize, sig: &Signature, callee: &str, call_prefix: &str) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "fn case_{u}(p: &mut Input, out: &mut String) {{");
     let mut call_args = Vec::new();
@@ -149,8 +170,7 @@ fn case_fn(u: usize, sig: &Signature, call_prefix: &str) -> String {
     }
     let _ = writeln!(
         s,
-        "    let r = {call_prefix}::{}({});",
-        sig.name,
+        "    let r = {call_prefix}::{callee}({});",
         call_args.join(", ")
     );
     let muts: Vec<usize> = (0..sig.params.len())
@@ -660,7 +680,10 @@ def main():
     spec.loader.exec_module(mod)
     global MOD
     MOD = mod
-    fn = getattr(mod, name)
+    # `Rect.area` is a method: called on the class, it takes the instance first.
+    fn = mod
+    for part in name.split("."):
+        fn = getattr(fn, part)
     emit("ready", "", "")
     for line in sys.stdin:
         line = line.rstrip("\n")
@@ -757,6 +780,9 @@ function parse(t, s, i) {
         out[f] = v;
         i = k;
       });
+      // An exported class of that name makes an instance, so that its methods work.
+      const C = mod[t.name] ?? mod.default?.[t.name];
+      if (typeof C === "function" && C.prototype) return [Object.assign(Object.create(C.prototype), out), i + 1];
       return [out, i + 1];
     }
   }
@@ -827,9 +853,21 @@ const emit = (id, status, payload) => process.stdout.write(`${id}\t${status}\t${
 const [types, ret] = [JSON.parse(process.argv[2]), JSON.parse(process.argv[3])];
 const [path, name] = [process.argv[4], process.argv[5]];
 const mod = await import(pathToFileURL(path).href);
-const fn = mod[name] ?? mod.default?.[name] ?? (typeof mod.default === "function" && mod.default.name === name ? mod.default : undefined);
+// `Rect.area` is a method: a static one is called as it is, and an instance method takes its
+// receiver as the first argument.
+function lookup(name) {
+  const dot = name.indexOf(".");
+  if (dot < 0) return mod[name] ?? mod.default?.[name] ?? (typeof mod.default === "function" && mod.default.name === name ? mod.default : undefined);
+  const [cls, meth] = [name.slice(0, dot), name.slice(dot + 1)];
+  const C = mod[cls] ?? mod.default?.[cls] ?? (typeof mod.default === "function" && mod.default.name === cls ? mod.default : undefined);
+  if (typeof C !== "function") return undefined;
+  if (typeof C[meth] === "function") return C[meth].bind(C);
+  const m = C.prototype?.[meth];
+  return typeof m === "function" ? (self, ...rest) => m.call(self, ...rest) : undefined;
+}
+const fn = lookup(name);
 if (typeof fn !== "function") {
-  console.error(`rattle-anything: ${path} doesn't export a function named ${name}`);
+  console.error(`rattle-anything: ${path} doesn't export a function or class method named ${name}`);
   process.exit(3);
 }
 emit("ready", "", "");

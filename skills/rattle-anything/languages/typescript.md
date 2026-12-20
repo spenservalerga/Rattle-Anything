@@ -15,6 +15,11 @@ and `&mut` parameters. An array or object parameter that the body changes (`xs.p
 `xs.sort()`, `xs[i] = ..`, `p.x = ..`) is inferred `&mut` (`&mut Vec<T>` if it can grow or
 shrink, else `&mut [T]`), and its value after the call is compared too.
 
+- **Methods** of an exported class are bridged as `Class.method`. The class's typed fields and
+  constructor parameter properties (`constructor(public w: number)`) are its struct; an
+  instance is made with the class's prototype, so the method may call others. Getters and
+  setters need a wrapper. TypeScript files run with `--experimental-transform-types`, which
+  Node 22.7 and later have.
 - **A JS `number` is a double.** It is exact for integers up to 2^53, so parameters default to
   `i32`, where every value is exact and `|`, `&`, `>>` behave as in JS. If the original works
   on fractions, pass `--sig` with `f64`.

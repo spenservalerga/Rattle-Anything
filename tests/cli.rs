@@ -712,3 +712,75 @@ fn bridge_all_ports_every_function_it_can() {
         assert!(text(&o).contains("== push_sorted"), "{}", text(&o));
     }
 }
+
+#[test]
+fn methods_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("rustc") {
+        let orig = repo().join("examples/originals/stack.rs");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "Stack.push", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn stack_push(stack: &mut Stack, x: i32) -> bool"),
+            "{}",
+            text(&o)
+        );
+        // The method's body is the port's start, with `self` renamed; the struct's fields are
+        // private, which the original's harness reaches as a child module.
+        let port = std::fs::read_to_string(tmp.path().join("s/src/lib.rs")).unwrap();
+        assert!(port.contains("stack.items.push(x);"), "{port}");
+        let o = run(&["record", "s", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets to push is caught through the receiver's value after the call.
+        let lib = tmp.path().join("s/src/lib.rs");
+        let broken = std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("stack.items.push(x);", "let _ = x;");
+        std::fs::write(&lib, broken).unwrap();
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    }
+    if has("python3") {
+        let orig = repo().join("examples/originals/counter.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "c"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn counter_bump(counter: &mut Counter, times: i64) -> i64"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "c", "--cases", "200"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("c/.rattle-anything/cases.jsonl")).unwrap();
+        // The receiver's value after the call is recorded: bump returns the new count, and
+        // some call changes it.
+        let mut changed = false;
+        for line in cases.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if let Some(ok) = v["expect"].get("ok") {
+                assert_eq!(ok[0], ok[1]["count"], "{line}");
+                changed |= ok[1]["count"] != v["args"][0]["count"];
+            }
+        }
+        assert!(changed, "{cases}");
+    }
+    if has("node") {
+        let orig = repo().join("examples/originals/boxes.ts");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "Box.grow", "--out", "b"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "b", "--cases", "30"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+    }
+}

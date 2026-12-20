@@ -22,7 +22,7 @@ const RUST_KEYWORDS: &[&str] = &[
     "while", "async", "await", "dyn", "box", "yield", "result",
 ];
 
-fn rust_name(name: &str) -> String {
+pub fn rust_name(name: &str) -> String {
     if RUST_KEYWORDS.contains(&name) {
         format!("{name}_")
     } else {

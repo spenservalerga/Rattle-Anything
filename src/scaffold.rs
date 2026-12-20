@@ -179,8 +179,9 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
         );
     }
     // Go's exported names are capitalized; the port's function is in snake case.
-    let expected = match lang.as_str() {
-        "go" => crate::native::snake_case(&a.function),
+    let expected = match (sig::split_method(&a.function), lang.as_str()) {
+        (Some((ty, method)), _) => sig::method_unit(ty, method),
+        (None, "go") => crate::native::snake_case(&a.function),
         _ => a.function.clone(),
     };
     if sig.name != expected && sig.name != format!("{expected}_") {
@@ -257,7 +258,8 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     let root = project.port_root()?;
     let mut port = std::fs::read_to_string(&root)?;
     let from = original_label(&project, project.manifest.units.len());
-    let rust_original = (lang == "rust").then_some(source_text.as_deref()).flatten();
+    let rust_original = rust_original(&lang, &a.function, source_text.as_deref());
+    let rust_original = rust_original.as_deref();
     if !port.ends_with('\n') {
         port.push('\n');
     }
@@ -420,6 +422,16 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
     })
 }
 
+/// The Rust source whose function the port starts from: the original's, or for a method, the
+/// method rewritten as a free function.
+fn rust_original(lang: &str, function: &str, source: Option<&str>) -> Option<String> {
+    let source = source.filter(|_| lang == "rust")?;
+    match sig::split_method(function) {
+        Some((ty, method)) => sig::rust_method_as_fn(source, ty, method),
+        None => Some(source.to_string()),
+    }
+}
+
 fn first_line(s: &str) -> String {
     s.lines().next().unwrap_or("").to_string()
 }
@@ -494,7 +506,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     };
     project.save()?;
 
-    let rust_original = (lang == "rust").then(|| source_text.clone()).flatten();
+    let rust_original = rust_original(&lang, &a.function, source_text.as_deref());
     write_crate(&project, &sig, rust_original.as_deref())?;
 
     let mut text = String::new();
@@ -1061,6 +1073,12 @@ fn task(project: &Project, sig: &Signature) -> String {
                 "- Original: the program `{original}` ({}), run as `{}`",
                 m.original.lang,
                 cmd.join(" ").replace("{original}", &original)
+            );
+        } else if let Some((ty, method)) = sig::split_method(&m.original.function) {
+            let _ = writeln!(
+                s,
+                "- Original: `{original}` ({}), method `{method}` of `{ty}`. Its receiver is the port's first parameter (a `&mut` one if the method changes it, compared after the call)",
+                m.original.lang
             );
         } else {
             let _ = writeln!(

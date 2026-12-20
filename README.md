@@ -202,14 +202,20 @@ rattle-anything bridge inventory.rs rotate --into rattle/inventory-rt
 rattle-anything bridge geometry.py midpoint --into rattle/inventory-rt   # originals may mix languages
 ```
 
-Or port every function of a file at once. Those whose signature can't be inferred (a Python
-function without type hints, a method) are listed with the reason, to add later with `--sig`
-and `--into`:
+Or port every function and method of a file at once. Those whose signature can't be inferred
+(a Python function without type hints, say) are listed with the reason, to add later with
+`--sig` and `--into`:
 
 ```sh
 rattle-anything bridge geometry.py --all            # rattle/geometry-rt, one unit per function
 rattle-anything bridge more.py --all --into rattle/geometry-rt
 ```
+
+A method is named `Type.method`, from a Python class (a dataclass or named tuple, or any class
+with `--types`), a TypeScript class or a Rust `impl` block. The port is a free function named
+after both, whose first parameter is the receiver: `bridge stack.rs Stack.push` makes
+`fn stack_push(stack: &mut Stack, x: i32) -> bool`, `&mut` because the method changes it, so
+the receiver's value after the call is compared too. A static method has no receiver.
 
 Each function is a *unit*: its own `pub fn` in the one port file, its own recording
 (`.rattle-anything/cases-NAME.jsonl`) and its own spec. Structs that units share are declared
@@ -265,8 +271,8 @@ What hasn't, yet:
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs and `()`, for
-free functions; `&mut` parameters are compared by their final value. Methods, generics, trait
-objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as
+free functions and methods; `&mut` parameters are compared by their final value. Generics,
+trait objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as
 `std::slot` or `&pin`.
 
 ## License

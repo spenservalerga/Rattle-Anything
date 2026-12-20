@@ -211,7 +211,131 @@ pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
             names.push(f.name);
         }
     }
+    for m in methods_in(lang, text) {
+        if !names.contains(&m) {
+            names.push(m);
+        }
+    }
     names
+}
+
+/// Methods as `Type.method`: of Python classes, TypeScript classes and inherent Rust `impl`
+/// blocks (a trait's methods, such as `fmt`, are left out). Constructors, dunders and
+/// accessors are left out.
+fn methods_in(lang: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    match lang {
+        "python" => {
+            let mut class: Option<String> = None;
+            let mut member_indent: Option<usize> = None;
+            for line in text.lines() {
+                let t = line.trim_start();
+                let indent = line.len() - t.len();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                if indent == 0 {
+                    class = t.strip_prefix("class ").map(|r| {
+                        r.chars()
+                            .take_while(|c| *c == '_' || c.is_alphanumeric())
+                            .collect()
+                    });
+                    member_indent = None;
+                    continue;
+                }
+                let Some(c) = &class else { continue };
+                let mi = *member_indent.get_or_insert(indent);
+                if indent != mi {
+                    continue;
+                }
+                if let Some(r) = t.strip_prefix("def ") {
+                    let name: String = r
+                        .chars()
+                        .take_while(|c| *c == '_' || c.is_alphanumeric())
+                        .collect();
+                    if !name.starts_with("__") && !name.starts_with("test") {
+                        out.push(format!("{c}.{name}"));
+                    }
+                }
+            }
+        }
+        "rust" | "typescript" | "javascript" => {
+            let code = if lang == "rust" {
+                source::mask(text)
+            } else {
+                mask_c_like(text)
+            };
+            let kw = if lang == "rust" { "impl" } else { "class" };
+            let mut from = 0;
+            while let Some(at) = source::find_word(&code, kw, from) {
+                from = at + kw.len();
+                let Some(open) = code[at..].find('{').map(|o| at + o) else {
+                    break;
+                };
+                let head = code[from..open].trim();
+                if head.starts_with('<') || (lang == "rust" && head.contains(" for ")) {
+                    continue;
+                }
+                let ty: String = head
+                    .chars()
+                    .take_while(|c| *c == '_' || c.is_alphanumeric())
+                    .collect();
+                let Some(close) = source::matching(&code, open) else {
+                    break;
+                };
+                let b = code.as_bytes();
+                let mut depth = 0;
+                let mut i = open;
+                let mut member_start = open + 1;
+                while i < close {
+                    match b[i] {
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 1 {
+                                member_start = i + 1;
+                            }
+                        }
+                        b';' if depth == 1 => member_start = i + 1,
+                        _ => {}
+                    }
+                    if depth == 1 && b[i] == b'(' && !ty.is_empty() {
+                        let head = code[member_start..i].trim();
+                        let words: Vec<&str> = head.split_whitespace().collect();
+                        let name = words.last().copied().unwrap_or("");
+                        let modifiers = &words[..words.len().saturating_sub(1)];
+                        let ok = if lang == "rust" {
+                            modifiers.last() == Some(&"fn")
+                        } else {
+                            !modifiers
+                                .iter()
+                                .any(|m| matches!(*m, "get" | "set" | "async"))
+                                && !name.contains(['=', ':', '.'])
+                        };
+                        if ok
+                            && !name.is_empty()
+                            && name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                            && name != "constructor"
+                            && name != "new"
+                            && !name.starts_with("test")
+                        {
+                            let m = format!("{ty}.{name}");
+                            if !out.contains(&m) {
+                                out.push(m);
+                            }
+                        }
+                        // Skip to the end of the member's head, so its parameters aren't
+                        // read as members.
+                        member_start = close;
+                    }
+                    i += 1;
+                }
+                from = close;
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 fn rel(p: &Path, root: &Path) -> String {
@@ -582,8 +706,8 @@ fn assess(
         notes.push("needs --sig (untyped or unsupported types)".into());
     }
     if f.method {
-        score -= 20;
-        notes.push("a method: wrap it in a free function".into());
+        score -= 10;
+        notes.push("a method: bridge it as `Type.method` (Python, TypeScript, Rust)".into());
     }
     let has = |pats: &[&str]| pats.iter().any(|p| body.contains(p));
     let io = has(&[
@@ -692,7 +816,7 @@ fn assess(
     let lines = body.lines().count();
     score -= (lines as i32 / 6).min(20);
     let score = score.clamp(0, 100);
-    let start_level = if io || unsafe_code || f.method {
+    let start_level = if io || unsafe_code {
         "safe"
     } else if floats || !leaf {
         "panic-free"
@@ -722,9 +846,11 @@ mod tests {
     #[test]
     fn functions_for_bridge_all() {
         let py = "def a(x: int) -> int:\n    def inner(y):\n        return y\n    return x\n\nclass C:\n    def m(self): pass\n\ndef test_a(): pass\ndef __dunder__(): pass\ndef b() -> None: pass\n";
-        assert_eq!(functions_in("python", py), vec!["a", "b"]);
+        assert_eq!(functions_in("python", py), vec!["a", "b", "C.m"]);
         let rs = "fn one() {}\nimpl S { fn m(&self) {} }\nfn main() {}\nmod tests {\n    fn helper() {}\n}\n";
-        assert_eq!(functions_in("rust", rs), vec!["one"]);
+        assert_eq!(functions_in("rust", rs), vec!["one", "S.m"]);
+        let ts = "export class R {\n  constructor(public w: number) {}\n  area(): number { return f(this.w); }\n  static sq(n: number): number { return n * n; }\n  get big(): boolean { return true; }\n}\n";
+        assert_eq!(functions_in("typescript", ts), vec!["R.area", "R.sq"]);
     }
 
     #[test]

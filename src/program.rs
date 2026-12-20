@@ -29,7 +29,7 @@ pub fn command_for(path: &Path) -> Result<Vec<String>> {
         "ts" | "mts" | "cts" => vec![
             "node",
             "--no-warnings",
-            "--experimental-strip-types",
+            "--experimental-transform-types",
             "{original}",
         ],
         "rs" => vec!["{binary}"],

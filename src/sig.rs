@@ -924,9 +924,13 @@ pub fn infer(lang: &str, source: &str, function: &str, extra: &[StructDecl]) -> 
         }
     }
     let sig = match lang {
+        _ if split_method(function).is_some() => {
+            let (ty, method) = split_method(function).unwrap();
+            infer_method(lang, source, ty, method, &env)?
+        }
         "rust" => infer_rust(source, function, &env)?,
-        "python" => infer_python(source, function, &env)?,
-        "typescript" | "javascript" => infer_ts(source, function, &env)?,
+        "python" => infer_python(source, function, &env, None)?,
+        "typescript" | "javascript" => infer_ts(source, function, &env, None)?,
         "c" => crate::native::infer_c(source, function)?,
         "go" => crate::native::infer_go(source, function)?,
         other => {
@@ -954,7 +958,13 @@ fn infer_rust(source: &str, function: &str, env: &[StructDecl]) -> Result<Signat
     Signature::parse_with(&header, env)
 }
 
-fn infer_python(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
+/// `receiver`: the class, for a method, whose first parameter (`self`) is then an instance.
+fn infer_python(
+    source: &str,
+    function: &str,
+    env: &[StructDecl],
+    receiver: Option<&str>,
+) -> Result<Signature> {
     let needle = format!("def {function}(");
     let start = source
         .find(&needle)
@@ -972,6 +982,10 @@ fn infer_python(source: &str, function: &str, env: &[StructDecl]) -> Result<Sign
             continue;
         }
         let part = part.split('=').next().unwrap().trim();
+        if let (Some(ty), true) = (receiver, params.is_empty()) {
+            params.push(Param::new(part, receiver_ty(ty, env)?));
+            continue;
+        }
         let Some((pname, ann)) = part.split_once(':') else {
             bail!(
                 "parameter `{part}` of `{function}` has no type hint: add one, or pass --sig \"fn {function}(..) -> ..\""
@@ -984,11 +998,268 @@ fn infer_python(source: &str, function: &str, env: &[StructDecl]) -> Result<Sign
         None => bail!("`{function}` has no return annotation: add one, or pass --sig"),
     };
     mark_changed(&mut params, python_body(source, start));
-    Ok(Signature {
-        name: function.to_string(),
-        params,
-        ret,
-    })
+    Ok(method_signature(function, params, ret, receiver))
+}
+
+/// `Rect.area` names a method: its type and its name.
+pub fn split_method(function: &str) -> Option<(&str, &str)> {
+    let (ty, method) = function.split_once('.')?;
+    (is_ident(ty) && is_ident(method)).then_some((ty, method))
+}
+
+/// The port's function for a method: `Rect.area` is `rect_area`.
+pub fn method_unit(ty: &str, method: &str) -> String {
+    // `snake_case` keeps a keyword apart with a `_` (`box_`), which a prefix doesn't need.
+    let ty = crate::native::snake_case(ty);
+    format!("{}_{method}", ty.trim_end_matches('_'))
+}
+
+/// The name of a method's receiver as the port's first parameter: `rect` for a `Rect`.
+pub fn receiver_name(ty: &str) -> String {
+    crate::native::snake_case(ty)
+}
+
+fn receiver_ty(ty: &str, env: &[StructDecl]) -> Result<Ty> {
+    if !env.iter().any(|d| d.name == ty) {
+        bail!(
+            "can't read the fields of `{ty}`: declare them with --types \"struct {ty} {{ .. }}\""
+        );
+    }
+    Ok(Ty::Ref(Box::new(resolve(ty, env, 0)?)))
+}
+
+/// A method's signature as a free function: the receiver, if any, is its first parameter,
+/// named after the type.
+fn method_signature(
+    function: &str,
+    mut params: Vec<Param>,
+    ret: Ty,
+    receiver: Option<&str>,
+) -> Signature {
+    let name = match receiver {
+        Some(ty) => {
+            if let Some(first) = params.first_mut() {
+                first.name = receiver_name(ty);
+            }
+            method_unit(ty, function)
+        }
+        None => function.to_string(),
+    };
+    Signature { name, params, ret }
+}
+
+/// A method's signature, read from the class (Python, TypeScript) or `impl` block (Rust) of
+/// `ty`. A static method has no receiver, but its unit is still named after the type.
+fn infer_method(
+    lang: &str,
+    source: &str,
+    ty: &str,
+    method: &str,
+    env: &[StructDecl],
+) -> Result<Signature> {
+    let unit = method_unit(ty, method);
+    match lang {
+        "python" => {
+            let class = python_class(source, ty)
+                .with_context(|| format!("no `class {ty}` in the Python source"))?;
+            let needle = format!("def {method}(");
+            let at = class
+                .find(&needle)
+                .with_context(|| format!("no method `{method}` in class `{ty}`"))?;
+            let decorator = class[..at].trim_end().lines().last().unwrap_or("").trim();
+            match decorator {
+                "@staticmethod" => Ok(Signature {
+                    name: unit,
+                    ..infer_python(class, method, env, None)?
+                }),
+                "@classmethod" | "@property" => bail!(
+                    "`{ty}.{method}` is a {}: plain and static methods are bridged; for this one, wrap it in a function",
+                    &decorator[1..]
+                ),
+                _ => infer_python(class, method, env, Some(ty)),
+            }
+        }
+        "typescript" | "javascript" => {
+            let (text, is_static) = ts_method(source, ty, method)
+                .with_context(|| format!("no method `{method}` in class `{ty}`"))?;
+            if is_static {
+                Ok(Signature {
+                    name: unit,
+                    ..infer_ts(&text, method, env, None)?
+                })
+            } else {
+                infer_ts(&text, method, env, Some(ty))
+            }
+        }
+        "rust" => {
+            let item = rust_method_as_fn(source, ty, method)
+                .with_context(|| format!("no method `{method}` in an `impl {ty}` block"))?;
+            let header = crate::source::rust_fn_header(&item, &unit)
+                .with_context(|| format!("can't read the header of `{ty}::{method}`"))?;
+            Signature::parse_with(&header, env)
+        }
+        other => bail!(
+            "methods are bridged from Python, TypeScript and Rust; for {other}, wrap the method in a function, or use --original-cmd"
+        ),
+    }
+}
+
+/// The body of `class ty` in Python source: the lines after its header, indented further.
+fn python_class<'a>(source: &'a str, ty: &str) -> Option<&'a str> {
+    let mut from = 0;
+    while let Some(off) = source[from..].find(&format!("class {ty}")) {
+        let at = from + off;
+        from = at + 1;
+        let line_start = at == 0 || source.as_bytes()[at - 1] == b'\n';
+        let after = source[at + 6 + ty.len()..].trim_start();
+        if line_start && (after.starts_with(':') || after.starts_with('(')) {
+            return Some(python_body(source, at));
+        }
+    }
+    None
+}
+
+/// A TypeScript method as a function declaration (`function name(..): T { .. }`), and whether
+/// it is static.
+fn ts_method(source: &str, ty: &str, method: &str) -> Option<(String, bool)> {
+    let code = crate::source::mask(source);
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "class", from) {
+        from = at + 5;
+        let rest = code[from..].trim_start();
+        if !rest.starts_with(ty) || crate::source::find_word(rest, ty, 0) != Some(0) {
+            continue;
+        }
+        let open = from + code[from..].find('{')?;
+        let close = crate::source::matching(&code, open)?;
+        // Members are at depth 1 of the class's braces.
+        let mut depth = 0i32;
+        let b = code.as_bytes();
+        let mut i = open;
+        while i < close {
+            match b[i] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            if depth == 1
+                && code[i..].starts_with(method)
+                && crate::source::find_word(&code[i..], method, 0) == Some(0)
+                && !crate::source::is_ident_byte(b[i - 1])
+                && b[i - 1] != b'.'
+                && code[i + method.len()..].trim_start().starts_with('(')
+            {
+                let line_start = code[..i].rfind(['\n', ';', '{', '}']).map_or(0, |p| p + 1);
+                let modifiers = &code[line_start..i];
+                let is_static = crate::source::find_word(modifiers, "static", 0).is_some();
+                if crate::source::find_word(modifiers, "get", 0).is_some()
+                    || crate::source::find_word(modifiers, "set", 0).is_some()
+                {
+                    return None;
+                }
+                return Some((format!("function {}", &source[i..close]), is_static));
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// A method of an `impl ty` block as a free function for the port: the receiver is a first
+/// parameter named after the type (`rect: &Rect` for `&self`), `self` in the body is renamed to
+/// match, and `Self` is spelled out. None if there is no such method.
+pub fn rust_method_as_fn(source: &str, ty: &str, method: &str) -> Option<String> {
+    let code = crate::source::mask(source);
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "impl", from) {
+        from = at + 4;
+        let open = at + code[at..].find('{')?;
+        let head = code[at + 4..open].trim();
+        let target = head.rsplit(" for ").next().unwrap_or("").trim();
+        if target.split_whitespace().next() != Some(ty) {
+            continue;
+        }
+        let close = crate::source::matching(&code, open)?;
+        let block = &source[open + 1..close];
+        let Some(f) = crate::source::find_fn(block, method) else {
+            continue;
+        };
+        let recv = receiver_name(ty);
+        let prefix = &block[f.item_start..f.fn_start];
+        let header = &block[f.fn_start..f.header_end];
+        let rest = &block[f.header_end..=f.body_close];
+        let paren = header.find('(')?;
+        let close_paren = crate::source::matching(header, paren)?;
+        let params = &header[paren + 1..close_paren];
+        let (first, others) = match params.find(',') {
+            Some(c) => (params[..c].trim(), params[c + 1..].trim()),
+            None => (params.trim(), ""),
+        };
+        let first_plain = first.replace(' ', "");
+        let first_plain = match first_plain.strip_prefix("&'") {
+            Some(r) => format!(
+                "&{}",
+                r.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
+            ),
+            None => first_plain,
+        };
+        let receiver = match first_plain.as_str() {
+            "&self" | "self:&Self" => Some(format!("{recv}: &{ty}")),
+            "&mutself" | "self:&mutSelf" => Some(format!("{recv}: &mut {ty}")),
+            "self" | "mutself" | "self:Self" => Some(format!("{recv}: {ty}")),
+            _ => None,
+        };
+        let new_params = match (&receiver, others.is_empty()) {
+            (Some(r), true) => r.clone(),
+            (Some(r), false) => format!("{r}, {others}"),
+            (None, _) => params.to_string(),
+        };
+        let unit = method_unit(ty, method);
+        let new_header = format!(
+            "{}({new_params}){}",
+            header[..paren].replacen(&format!("fn {method}"), &format!("fn {unit}"), 1),
+            &header[close_paren + 1..]
+        );
+        let item = format!("{prefix}{new_header}{rest}");
+        let item = replace_word(&item, "Self", ty);
+        let item = replace_word(&item, "self", &recv);
+        // Out of the `impl` block, one level of indentation goes.
+        let before = block[..f.item_start].rsplit('\n').next().unwrap_or("");
+        let indent = if before.trim().is_empty() && !before.is_empty() {
+            before.len()
+        } else {
+            item.len() - item.trim_start_matches([' ', '\t']).len()
+        };
+        let mut out = String::new();
+        for (n, line) in item.lines().enumerate() {
+            if n > 0 {
+                out.push('\n');
+            }
+            let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+            let cut = if n == 0 && !before.is_empty() {
+                0
+            } else {
+                lead.min(indent)
+            };
+            out.push_str(&line[cut..]);
+        }
+        return Some(out);
+    }
+    None
+}
+
+/// `text` with each whole-word `word` outside strings and comments replaced.
+fn replace_word(text: &str, word: &str, with: &str) -> String {
+    let code = crate::source::mask(text);
+    let mut out = String::new();
+    let mut last = 0;
+    while let Some(at) = crate::source::find_word(&code, word, last) {
+        out.push_str(&text[last..at]);
+        out.push_str(with);
+        last = at + word.len();
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// How a function's body changes a parameter, as far as its text shows.
@@ -1023,47 +1294,64 @@ fn change_of(body: &str, name: &str) -> Change {
         {
             continue;
         }
-        if body[..at].trim_end().ends_with("del") {
-            most = most.max(Change::Resizes);
-            continue;
-        }
-        let rest = body[from..].trim_start();
-        if let Some(r) = rest.strip_prefix('.') {
-            let word: String = r
-                .chars()
-                .take_while(|c| *c == '_' || c.is_alphanumeric())
-                .collect();
-            let after = r[word.len()..].trim_start();
-            if after.starts_with('(') {
-                if RESIZING.contains(&word.as_str()) {
-                    most = most.max(Change::Resizes);
-                } else if IN_PLACE.contains(&word.as_str()) {
-                    most = most.max(Change::InPlace);
+        // The place that follows the name: `.field`, `[index]` and `.method(` segments.
+        let mut segments: Vec<Segment> = Vec::new();
+        let mut i = from;
+        loop {
+            let rest = body[i..].trim_start();
+            let here = body.len() - rest.len();
+            if let Some(r) = rest.strip_prefix('.') {
+                let word: String = r
+                    .chars()
+                    .take_while(|c| *c == '_' || c.is_alphanumeric())
+                    .collect();
+                if word.is_empty() {
+                    break;
                 }
-            } else if word == "length" && assigns(after) {
-                most = most.max(Change::Resizes);
-            } else if !word.is_empty() && assigns(after) {
-                most = most.max(Change::InPlace);
-            }
-        } else if rest.starts_with('[') {
-            let open = body.len() - rest.len();
-            if let Some(close) = matching(body, open) {
-                let index = &body[open + 1..close];
-                if assigns(body[close + 1..].trim_start()) {
-                    // A slice assignment can change the length.
-                    let slice = index.contains(':');
-                    most = most.max(if slice {
-                        Change::Resizes
-                    } else {
-                        Change::InPlace
-                    });
+                i = here + 1 + word.len();
+                if body[i..].trim_start().starts_with('(') {
+                    segments.push(Segment::Call(word));
+                    break;
                 }
+                segments.push(Segment::Field(word));
+            } else if rest.starts_with('[') {
+                let Some(close) = matching(body, here) else {
+                    break;
+                };
+                segments.push(Segment::Index(body[here + 1..close].contains(':')));
+                i = close + 1;
+            } else {
+                break;
             }
-        } else if rest.starts_with("+=") || rest.starts_with("*=") {
-            most = most.max(Change::Resizes);
         }
+        let after = body[i..].trim_start();
+        let deleted = body[..at].trim_end().ends_with("del");
+        let change = match segments.as_slice() {
+            [] if after.starts_with("+=") || after.starts_with("*=") => Change::Resizes,
+            [] => Change::None,
+            [Segment::Call(m)] if RESIZING.contains(&m.as_str()) => Change::Resizes,
+            [Segment::Call(m)] if IN_PLACE.contains(&m.as_str()) => Change::InPlace,
+            [Segment::Index(slice)] if deleted || (*slice && assigns(after)) => Change::Resizes,
+            [Segment::Field(f)] if f == "length" && assigns(after) => Change::Resizes,
+            [.., Segment::Call(m)]
+                if RESIZING.contains(&m.as_str()) || IN_PLACE.contains(&m.as_str()) =>
+            {
+                Change::InPlace
+            }
+            [.., Segment::Call(_)] => Change::None,
+            _ if deleted || assigns(after) => Change::InPlace,
+            _ => Change::None,
+        };
+        most = most.max(change);
     }
     most
+}
+
+enum Segment {
+    Field(String),
+    /// An index; true for a slice (`a:b`).
+    Index(bool),
+    Call(String),
 }
 
 /// Whether text that follows a place starts an assignment to it (`=`, `+=`, ..., not `==`).
@@ -1290,7 +1578,12 @@ fn py_field(ann: &str, classes: &[StructDecl]) -> Option<String> {
     )
 }
 
-fn infer_ts(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
+fn infer_ts(
+    source: &str,
+    function: &str,
+    env: &[StructDecl],
+    receiver: Option<&str>,
+) -> Result<Signature> {
     let candidates = [
         format!("function {function}("),
         format!("function {function} ("),
@@ -1338,12 +1631,11 @@ fn infer_ts(source: &str, function: &str, env: &[StructDecl]) -> Result<Signatur
     } else {
         rest.lines().next().unwrap_or("")
     };
+    if let Some(ty) = receiver {
+        params.insert(0, Param::new("this", receiver_ty(ty, env)?));
+    }
     mark_changed(&mut params, body);
-    Ok(Signature {
-        name: function.to_string(),
-        params,
-        ret,
-    })
+    Ok(method_signature(function, params, ret, receiver))
 }
 
 /// Where a return type annotation ends: at the body's `{` or an arrow's `=>`, outside of
@@ -1473,6 +1765,7 @@ fn ts_interfaces(source: &str) -> Vec<StructDecl> {
             from = close;
         }
     }
+    raw.extend(ts_classes(source, &code));
     let names: Vec<String> = raw.iter().map(|(n, _)| n.clone()).collect();
     raw.into_iter()
         .filter_map(|(name, fields)| {
@@ -1486,6 +1779,98 @@ fn ts_interfaces(source: &str) -> Vec<StructDecl> {
             })
         })
         .collect()
+}
+
+/// The fields of TypeScript classes: typed member declarations (`w: number;`, `readonly h =
+/// ..` is skipped for want of a type) and constructor parameter properties
+/// (`constructor(public w: number)`).
+fn ts_classes(source: &str, code: &str) -> Vec<(String, Vec<(String, String)>)> {
+    const MODIFIERS: &[&str] = &["public", "private", "protected", "readonly", "declare"];
+    let strip = |mut t: &str| -> (String, bool) {
+        let mut modified = false;
+        loop {
+            let before = t;
+            for m in MODIFIERS {
+                if let Some(r) = t.strip_prefix(m)
+                    && r.starts_with(char::is_whitespace)
+                {
+                    t = r.trim_start();
+                    modified = true;
+                }
+            }
+            if t == before {
+                return (t.to_string(), modified);
+            }
+        }
+    };
+    let field = |decl: &str| -> Option<(String, String)> {
+        let decl = decl.split('=').next()?.trim();
+        let (n, t) = decl.split_once(':')?;
+        let n = n.trim().trim_end_matches(['?', '!']);
+        (is_ident(n) && !t.trim().is_empty()).then(|| (n.to_string(), t.trim().to_string()))
+    };
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(code, "class", from) {
+        from = at + 5;
+        let rest = code[from..].trim_start();
+        let name: String = rest
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let Some(open) = code[from..].find('{').map(|o| from + o) else {
+            break;
+        };
+        let Some(close) = crate::source::matching(code, open) else {
+            break;
+        };
+        let mut fields = Vec::new();
+        // Walk the members at depth 1, skipping method bodies.
+        let b = code.as_bytes();
+        let mut start = open + 1;
+        let mut i = open + 1;
+        while i < close {
+            match b[i] {
+                b'{' => {
+                    let member = source[start..i].trim();
+                    let (member, _) = strip(member);
+                    if let Some(params) = member.strip_prefix("constructor") {
+                        let params = params.trim();
+                        let inner = params
+                            .strip_prefix('(')
+                            .and_then(|p| p.rfind(')').map(|e| &p[..e]))
+                            .unwrap_or("");
+                        for part in split_top(inner, ',') {
+                            let (decl, modified) = strip(part.trim());
+                            if modified && let Some(f) = field(&decl) {
+                                fields.push(f);
+                            }
+                        }
+                    }
+                    i = crate::source::matching(code, i).unwrap_or(close);
+                    start = i + 1;
+                }
+                b';' | b'\n' => {
+                    let member = source[start..i].trim();
+                    let (decl, _) = strip(member);
+                    let head = decl.split(['=', ':']).next().unwrap_or("");
+                    if !decl.starts_with("static") && !head.contains('(') && !decl.is_empty() {
+                        if let Some(f) = field(&decl) {
+                            fields.push(f);
+                        }
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        if !name.is_empty() && !fields.is_empty() {
+            out.push((name, fields));
+        }
+        from = close;
+    }
+    out
 }
 
 fn ts_field(t: &str, names: &[String]) -> Option<String> {
@@ -1643,6 +2028,38 @@ mod tests {
         assert_eq!(change_of("xs[1:2] = []", "xs"), Change::Resizes);
         assert_eq!(change_of("ys = xs[0] == 1", "xs"), Change::None);
         assert_eq!(change_of("n = len(xs) + nxs.pop()", "xs"), Change::None);
+    }
+
+    #[test]
+    fn infers_methods() {
+        let py = "from dataclasses import dataclass\n\n@dataclass\nclass Counter:\n    count: int\n\n    def bump(self, by: int) -> int:\n        self.count += by\n        return self.count\n\n    def peek(self) -> int:\n        return self.count\n\n    @staticmethod\n    def zero() -> int:\n        return 0\n";
+        let s = infer("python", py, "Counter.bump", &[]).unwrap().sig;
+        assert_eq!(
+            s.to_string(),
+            "fn counter_bump(counter: &mut Counter, by: i64) -> i64"
+        );
+        let s = infer("python", py, "Counter.peek", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn counter_peek(counter: &Counter) -> i64");
+        let s = infer("python", py, "Counter.zero", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn counter_zero() -> i64");
+        assert!(infer("python", py, "Counter.missing", &[]).is_err());
+
+        let ts = "export class Box {\n  constructor(public w: number, private h: number) {}\n  area(): number { return this.w * this.h; }\n  grow(by: number): void { this.w += by; }\n  static unit(): number { return 1; }\n}\n";
+        let i = infer("typescript", ts, "Box.area", &[]).unwrap();
+        assert_eq!(i.sig.to_string(), "fn box_area(box_: &Box) -> i64");
+        assert_eq!(i.types, vec!["struct Box { w: i32, h: i32 }"]);
+        let s = infer("typescript", ts, "Box.grow", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn box_grow(box_: &mut Box, by: i32)");
+        let s = infer("typescript", ts, "Box.unit", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn box_unit() -> i64");
+
+        let rs = "struct S { v: Vec<u8> }\nimpl S {\n    pub fn put(&mut self, x: u8) -> usize {\n        self.v.push(x); // self stays\n        Self::len_of(self)\n    }\n    fn len_of(s: &Self) -> usize { s.v.len() }\n}\n";
+        let s = infer("rust", rs, "S.put", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn s_put(s: &mut S, x: u8) -> usize");
+        let item = rust_method_as_fn(rs, "S", "put").unwrap();
+        assert!(item.starts_with("pub fn s_put(s: &mut S, x: u8) -> usize {\n    s.v.push(x); // self stays\n    S::len_of(s)\n}"), "{item}");
+        let s = infer("rust", rs, "S.len_of", &[]).unwrap().sig;
+        assert_eq!(s.to_string(), "fn s_len_of(s: &S) -> usize");
     }
 
     #[test]

@@ -89,7 +89,7 @@ pub fn original(project: &Project) -> Result<Harness> {
                 .extension()
                 .is_some_and(|e| e == "ts" || e == "mts" || e == "cts")
             {
-                args.push("--experimental-strip-types".into());
+                args.push("--experimental-transform-types".into());
             }
             args.extend([
                 script.display().to_string(),
@@ -101,8 +101,12 @@ pub fn original(project: &Project) -> Result<Harness> {
             Ok(Harness::new("node", args))
         }
         "rust" => {
-            let bin =
-                build_rust_original(&sig, &path, &dir.join(format!("original-rs-{}", sig.name)))?;
+            let bin = build_rust_original(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-rs-{}", sig.name)),
+            )?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         "c" => {
@@ -225,24 +229,34 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
 }
 
 /// Compiles a Rust original with the same harness that the Rattle port uses.
-fn build_rust_original(sig: &Signature, path: &Path, dir: &Path) -> Result<PathBuf> {
+fn build_rust_original(
+    sig: &Signature,
+    function: &str,
+    path: &Path,
+    dir: &Path,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let src = std::fs::read_to_string(path)?;
-    let f = source::find_fn(&src, &sig.name)
-        .with_context(|| format!("no `fn {}` in {}", sig.name, path.display()))?;
-    // Make the function reachable from the harness.
-    let mut module = src.clone();
-    let before = &src[..f.fn_start];
-    if !before.trim_end().ends_with("pub") && !before.trim_end().ends_with(")") {
-        module.insert_str(f.fn_start, "pub ");
-    }
+    let callee = function.replace('.', "::");
     // Inner attributes such as `#![no_std]` belong to a crate, not a module.
-    let module: String = module
+    let mut module: String = src
         .lines()
         .filter(|l| !l.trim_start().starts_with("#!["))
         .collect::<Vec<_>>()
         .join("\n");
-    let main = harness::rust(sig, "original", "mod original;\n\n");
+    // The harness is a child module of the original's, so it can reach private functions,
+    // methods and fields as they are.
+    let harness = harness::rust_calling(sig, &callee, "super", "").replacen(
+        "\nfn main() {",
+        "\npub fn main() {",
+        1,
+    );
+    module.push_str(
+        "\n\n#[allow(dead_code, unused_imports, clippy::all)]\npub mod rattle_anything_harness {\n",
+    );
+    module.push_str(&harness);
+    module.push_str("}\n");
+    let main = "mod original;\n\nfn main() {\n    original::rattle_anything_harness::main();\n}\n";
     let bin = dir.join("original-bin");
     let stamp = crate::gate::hash(&format!("{module}\n{main}"));
     if bin.exists() && std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {

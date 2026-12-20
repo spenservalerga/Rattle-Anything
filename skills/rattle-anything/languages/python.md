@@ -32,6 +32,10 @@ parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`
   from zero.
 - **Exceptions become failures.** At L0, a Python exception matches a Rattle panic. From L1
   up the port can't panic: return `Option`/`Result`, or exclude those inputs with a `requires`.
+- **Methods** are bridged as `Class.method` when the class is a dataclass or `NamedTuple` (or
+  its fields are given with `--types`): the harness builds the instance from the fields with
+  `Class(**fields)` and calls the method on it, and the port takes it as a first parameter.
+  `@staticmethod`s have no receiver; `@classmethod`s and `@property`s need a wrapper.
 - **Mutation of arguments** is recorded for `&mut` parameters: the list's value after the
   call is compared as well as the return value. A list or dataclass parameter that the body
   changes (`xs.append(..)`, `xs.sort()`, `xs[i] = ..`, `del xs[i]`, `p.x = ..`) is inferred
