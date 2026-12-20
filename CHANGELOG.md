@@ -31,8 +31,8 @@
   with the reason.
 - **Go structs, pointers and methods:** a Go original's structs (unexported fields and tags
   included) are read from the file, a `*P` parameter is `&mut P`, and `Type.Method` bridges
-  a method with its receiver as the first parameter. `bridge FILE.go --all` skips `go test`
-  functions.
+  a method with its receiver as the first parameter. A slice parameter whose elements the
+  body changes is inferred `&mut [T]`. `bridge FILE.go --all` skips `go test` functions.
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.

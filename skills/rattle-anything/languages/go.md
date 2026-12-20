@@ -41,6 +41,9 @@ function with one of these shapes, or `--original-cmd`.
   replaces invalid UTF-8 with U+FFFD; `s.chars()` in Rust never sees invalid UTF-8.
 - **`strconv.Atoi`** accepts a leading `+` or `-`, as Rust's `parse` does, but its errors are
   `strconv.Atoi: parsing "x": invalid syntax`: a port must produce the same text.
-- **Slices share memory.** A function that changes its slice parameter changes the caller's;
-  give the signature `&mut [T]` with `--sig` so the final contents are compared.
+- **Slices share memory.** A function that changes its slice parameter's elements changes
+  the caller's. `bridge` infers `&mut [T]` when the body assigns an element (`xs[i] = ..`,
+  `xs[i] += ..`, a swap), or passes the slice first to `copy`, `sort.*` or `slices.Sort`,
+  `SortFunc` or `Reverse`, so the final contents are compared. Otherwise give `&mut [T]` with
+  `--sig`. An `append` alone leaves the caller's slice as it was.
 - **A `nil` slice and an empty slice** both record as `[]`.

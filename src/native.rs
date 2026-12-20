@@ -603,6 +603,8 @@ pub struct GoProto {
     pub receiver: bool,
     /// The file's struct types: name, then each field's Go name and type.
     pub structs: Vec<GoStruct>,
+    /// The body, from `{` to `}`, without comments.
+    pub body: String,
 }
 
 pub type GoStruct = (String, Vec<(String, String)>);
@@ -765,12 +767,75 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     } else {
         vec![results_text.to_string()]
     };
+    let body_at = close + 1 + brace;
+    let body = match matching_paren(&code, body_at) {
+        Some(end) => code[body_at..=end].to_string(),
+        None => String::new(),
+    };
     Ok(GoProto {
         params,
         results,
         receiver: is_method,
         structs,
+        body,
     })
+}
+
+/// Whether a Go body changes the elements of its slice parameter `name` in place, which the
+/// caller sees: `name[i] = ..`, `name[i] += ..`, a swap, `copy(name, ..)` or a sort. An
+/// `append` doesn't count: the caller's slice keeps its length.
+fn go_changes_slice(body: &str, name: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(body, name, from) {
+        from = at + name.len();
+        let before = body[..at].trim_end();
+        let after = &body[from..];
+        // `name[..] =` or `name[..] op=`, but not `==`; also the left side of a swap,
+        // `name[i], name[j] = ..`.
+        if after.starts_with('[') {
+            if let Some(close) = matching_paren(body, from) {
+                let rest = body[close + 1..].trim_start();
+                let assigned = rest.starts_with('=') && !rest.starts_with("==");
+                let compound = [
+                    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--",
+                ]
+                .iter()
+                .any(|op| rest.starts_with(op));
+                // Before it on its line, only other targets; after it, the ` = `.
+                let line_start = body[..at].rfind('\n').map_or(0, |i| i + 1);
+                let left = &body[line_start..at];
+                let line_end = rest.find('\n').unwrap_or(rest.len());
+                let swap = rest.starts_with(',')
+                    && !left.contains(['=', '(', ':'])
+                    && rest[..line_end].contains(" = ");
+                if assigned || compound || swap {
+                    return true;
+                }
+            }
+        }
+        // The first argument of a call that changes it.
+        if after.trim_start().starts_with([')', ',']) {
+            for call in [
+                "copy(",
+                "sort.Ints(",
+                "sort.Strings(",
+                "sort.Float64s(",
+                "sort.Slice(",
+                "sort.SliceStable(",
+                "sort.Sort(",
+                "sort.Stable(",
+                "slices.Sort(",
+                "slices.SortFunc(",
+                "slices.SortStableFunc(",
+                "slices.Reverse(",
+            ] {
+                if before.ends_with(call) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn go_to_rust(t: &str, arg: bool, structs: &[GoStruct]) -> Result<String> {
@@ -836,7 +901,12 @@ pub fn infer_go(source: &str, name: &str) -> Result<Signature> {
             (0, true, Some((ty, _))) => crate::sig::receiver_name(ty),
             _ => snake_case(n),
         };
-        params.push(format!("{pname}: {}", go_to_rust(t, true, structs)?));
+        let mut rust = go_to_rust(t, true, structs)?;
+        // A slice that the body changes in place: the caller sees the new elements.
+        if t.starts_with("[]") && go_changes_slice(&proto.body, n) {
+            rust = rust.replacen("&[", "&mut [", 1);
+        }
+        params.push(format!("{pname}: {rust}"));
     }
     let r = &proto.results;
     let ret = match r.len() {
@@ -1308,5 +1378,35 @@ mod tests {
         let proto = go_proto(&src, "Tally.Bump").unwrap();
         let h = go_harness(&sig, "Tally.Bump", &proto).unwrap();
         assert!(h.contains("a0.Bump("), "{h}");
+    }
+
+    #[test]
+    fn finds_go_slices_changed_in_place() {
+        for body in [
+            "{ xs[0] = 1 }",
+            "{ xs[i] += 2 }",
+            "{ xs[i]++ }",
+            "{ xs[i], xs[j] = xs[j], xs[i] }",
+            "{ sort.Ints(xs) }",
+            "{ copy(xs, ys) }",
+            "{ slices.Reverse(xs) }",
+        ] {
+            assert!(go_changes_slice(body, "xs"), "{body}");
+        }
+        for body in [
+            "{ return xs[0] == 1 }",
+            "{ y = f(xs[0], 1) }",
+            "{ a, b := xs[0], xs[1] }",
+            "{ xs = append(xs, 1) }",
+            "{ copy(ys, xs) }",
+            "{ xsum[0] = 1 }",
+        ] {
+            assert!(!go_changes_slice(body, "xs"), "{body}");
+        }
+        let src = "package p\nfunc Zero(xs []int32, k int) bool { xs[k] = 0; return true }\n";
+        assert_eq!(
+            infer_go(src, "Zero").unwrap().to_string(),
+            "fn zero(xs: &mut [i32], k: i64) -> bool"
+        );
     }
 }
