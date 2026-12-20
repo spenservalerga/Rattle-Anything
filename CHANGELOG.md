@@ -73,7 +73,10 @@
   in each port's first build.
 - First runs with Rattle's own toolchain: `gate --runner rattle` passes on the shipped example
   (harness through Bazel, proof checked by `bazel build //:port`), and a planted wrong port
-  fails its proof.
+  fails its proof. Two generated L3 projects, a Python `clamp` and a Rust counting loop, pass
+  it too.
+- The invariants template shows what proved there: the spec imported under another name (the
+  invariant record has the function's), and a `for` loop's invariant that bounds its counter.
 - The consts a Rust port's copied body uses come with it: the file's top-level ones, and a
   method's associated ones as top-level consts (`Self::MAX` is `STACK_MAX`). Found by building
   `stack.rs`'s port with Rattle's compiler.

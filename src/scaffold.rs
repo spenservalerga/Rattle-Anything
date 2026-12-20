@@ -1135,12 +1135,19 @@ fn invariants(project: &Project) -> String {
          {ANTT_IMPORTS}\n\
          -- Every loop needs an invariant here, and a `while` or `loop` in total code a measure too.\n\
          -- A loop is named after its `for` variable, or the first variable of its condition. Label\n\
-         -- loops ('scan: while) to choose the name. For example:\n\
+         -- loops ('scan: while) to choose the name. The record shares the function's name, so the\n\
+         -- spec comes in under another. For example:\n\
          --\n\
          -- from Rattle.port.crate.given use {unit}-given\n\
+         -- from Rattle.port.specs use {unit} as {unit}-spec\n\
          --\n\
          -- abbrev pub {unit} {{𝓁}} : {unit}-given {{𝓁, _}}\n\
          -- {unit} = record {{\n\
+         --   -- `for x in xs`: what is done, with the spec of what is left, gives the whole. A\n\
+         --   -- counter's bound lets the tactic see that its `+ 1` doesn't overflow.\n\
+         --   loop-x = λ now. (now.n + {unit}-spec now.x-iterator ≡ {unit}-spec now.xs.now)\n\
+         --     × (now.n + length now.x-iterator ≤ length now.xs.now);\n\
+         --   -- `while i < xs.len()`: a bound, and a measure that falls.\n\
          --   loop-i = λ now. now.i ≤ length now.xs.now;\n\
          --   loop-i-measure = λ now. length now.xs - now.i;\n\
          -- }}\n"

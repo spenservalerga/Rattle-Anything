@@ -279,8 +279,11 @@ Version 0.2. What has been run:
   `gate --runner rattle` passes on the shipped example: the harness built through Bazel
   matches all 120 recorded cases and 100 held-out inputs, and `bazel build //:port` checks the
   proof with no axioms. A wrong port planted in its place fails the proof, with a
-  counterexample. Bazel loads and analyzes the generated modules of a program with its shell,
-  an enum port and a multi-unit port.
+  counterexample. Two generated L3 projects pass the same gate, with specs and an invariant
+  written as their task files say: `clamp` from Python (with a `requires` for the inputs where
+  the original raises, accepted at the lock) and a Rust counting loop, whose mutants `mutate
+  --runner rattle` kills. Bazel loads and analyzes the generated modules of a program with its
+  shell, an enum port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
   behavior steps, mutation testing), and generated ports and harnesses from all six languages:
@@ -290,9 +293,8 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **More proofs.** Only the shipped example's proof has been through Rattle's prover so far.
-  Generated specs have been checked with AnTT, but proofs of generated ports, loops with their
-  invariants, and `mutate` with the rattle runner haven't been run.
+- **Larger proofs.** Three small functions have been proved end to end. Ports with several
+  units, structs, `&mut` parameters or whole programs haven't been through the prover yet.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
