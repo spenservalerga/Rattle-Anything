@@ -20,6 +20,10 @@ pub const TOPICS: &[(&str, &str)] = &[
     ),
     ("gate", "what a passing gate means, step by step"),
     ("rules", "every lint rule"),
+    (
+        "proofs",
+        "answering Rattle's open goals: invariants, the default tactic, bits, casts",
+    ),
     ("python", "porting Python to Rattle"),
     ("typescript", "porting TypeScript and JavaScript to Rattle"),
     ("rust", "porting Rust to Rattle"),
@@ -36,6 +40,7 @@ pub fn explain(topic: &str) -> Option<String> {
         "runners" => RUNNERS.to_string(),
         "gate" => GATE.to_string(),
         "rules" => rules(),
+        "proofs" => include_str!("../skills/rattle-anything/proofs.md").to_string(),
         "python" => include_str!("../skills/rattle-anything/languages/python.md").to_string(),
         "typescript" | "javascript" | "ts" | "js" => {
             include_str!("../skills/rattle-anything/languages/typescript.md").to_string()

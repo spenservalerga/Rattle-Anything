@@ -68,7 +68,9 @@ language in [languages/](languages/): [python.md](languages/python.md),
 traps that make recorded cases differ (integer width, floor division, bytes vs code points).
 
 `rattle-anything explain <topic>` covers `ladder`, `loop`, `wire`, `clauses`, `runners`,
-`gate` and `rules`.
+`gate` and `rules`. When `bazel build //:port` leaves goals open, read
+[proofs.md](proofs.md) (`explain proofs`): invariants, teaching the default tactic, bit
+operations, casts, and specs that prove.
 
 ## Runners
 

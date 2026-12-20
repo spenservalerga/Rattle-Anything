@@ -8,7 +8,8 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   skips steps whose tools (python3, node, rustc) are missing. `cargo run -- selftest` checks
   that the checks catch planted wrong ports.
 - Before a commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- `skills/rattle-anything/languages/*.md` are embedded by `explain`, so keep them accurate.
+- `skills/rattle-anything/languages/*.md` and `proofs.md` are embedded by `explain`, so keep
+  them accurate.
 - Generated Rattle code (`harness::rust`, `scaffold.rs`) must stay within what Rattle's
   standard library and Rust dialect support. Prefer index loops and `push_str` to iterator
   chains and less common methods.

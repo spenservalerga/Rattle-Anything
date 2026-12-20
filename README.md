@@ -166,7 +166,9 @@ turns those warnings into checks:
 | `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
-through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
+through `RATTLE_HOME`. [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
+sets that up step by step, and `rattle-anything explain proofs` collects what answered the
+goals of the proved examples. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
 so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
 disk cache (`~/.cache/rattle-anything/bazel`), so the standard library is proved once per
 compiler rather than once per port, but each port's Bazel output still holds a copy of the
@@ -297,37 +299,42 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 Version 0.2. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (76), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped examples' gates
-  on every push.
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
+  shipped examples with the preview runner, where every step but proofs must pass.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
   runner, Go 1.22 included.
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
-- **Rattle's own toolchain, proofs included.** With a compiler from Rattle's bootstrap (its
-  second stage: the whole compiler and prover, not yet optimized) and Bazel 9.3.1,
-  `gate --runner rattle` passes on the shipped `larger` example: the harness built through Bazel
-  matches all 120 recorded cases and 100 held-out inputs, and `bazel build //:port` checks the
-  proof with no axioms. A wrong port planted in its place fails the proof, with a
-  counterexample. Four generated L3 projects pass the same gate, with specs and an invariant
-  written as their task files say: `clamp` from Python (with a `requires` for the inputs where
-  the original raises, accepted at the lock), a Rust counting loop, a two-unit crate with a
-  struct changed through `&mut`, and a TypeScript function over two enums. `mutate --runner
-  rattle` kills every mutant of the last three. A string function passes at L3 too: Python's
-  `s.count(" ")`, specified over the string's UTF-8 bytes, with 89 of its 200 inputs
-  non-ASCII. The `wc` program passes at L0, its shell built through Bazel and replaying all 80
-  recorded runs, and at L1 (it can't panic): there the prover found that its counters could
-  overflow as `i32`, and they pass as `usize` with a loop invariant that bounds them by the
-  input's length. Four functions of Go's `unicode/utf8`, ported as written, pass at L3 as
-  one crate, shipped as `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against specs written from
-  Unicode's rules rather than from the code. `AppendRune` copies a slice and encodes a code
-  point with shifts and masks; its spec says the same with `/` and `%`. It proved with four
-  two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added to the default tactic,
-  and `RuneStart`'s `b & 0xC0 != 0x80` with a 14-line lemma that the mask leaves `b / 64`.
-  Rattle's `as` must fit, unlike Go's conversions, so the port masks before each cast. `mutate
-  --runner rattle --proofs` plants 43 mutants, and the cases and the proofs refuse all but
-  one, which is equivalent: a guard that Go's own code makes redundant. Bazel loads and analyzes the generated modules of a program with its
-  shell, an enum port and a multi-unit port.
+- **Rattle's own toolchain, proofs included.** With compilers from Rattle's bootstrap (its
+  second stage for the first runs, the finished compiler since) and Bazel 9.3.1,
+  `gate --runner rattle` passes on:
+  - the shipped `larger` example: the harness built through Bazel matches all 120 recorded
+    cases and 100 held-out inputs, and `bazel build //:port` checks the proof with no axioms.
+    A wrong port planted in its place fails the proof, with a counterexample.
+  - four generated L3 projects, with specs and an invariant written as their task files say:
+    `clamp` from Python (with a `requires` for the inputs where the original raises, accepted
+    at the lock), a Rust counting loop, a two-unit crate with a struct changed through `&mut`,
+    and a TypeScript function over two enums. `mutate --runner rattle` kills every mutant of
+    the last three.
+  - a string function at L3: Python's `s.count(" ")`, specified over the string's UTF-8
+    bytes, with 89 of its 200 inputs non-ASCII.
+  - the `wc` program at L0, its shell built through Bazel and replaying all 80 recorded runs,
+    and at L1 (it can't panic). There the prover found that its counters could overflow as
+    `i32`; they pass as `usize`, with a loop invariant that bounds them by the input's length.
+  - four functions of Go's `unicode/utf8`, ported as written, as one crate, shipped as
+    `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against
+    specs written from Unicode's rules rather than from the code. `AppendRune` copies a slice
+    and encodes a code point with shifts and masks; its spec says the same with `/` and `%`.
+    It proved with four two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added
+    to the default tactic, and `RuneStart`'s `b & 0xC0 != 0x80` with a 14-line lemma that the
+    mask leaves `b / 64`. Rattle's `as` must fit, unlike Go's conversions, so the port masks
+    before each cast. `mutate --runner rattle --proofs` plants 43 mutants, and the cases and
+    the proofs refuse all but one, which is the same function: a guard that Go's own code
+    makes redundant.
+
+  Bazel also loads and analyzes the generated modules of a program with its shell, an enum
+  port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
   behavior steps, mutation testing), and generated ports and harnesses from all six languages:
@@ -344,9 +351,9 @@ What hasn't, yet:
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
-generics) and `()`, for free functions and methods; `&mut` parameters are compared by their final value. Generics,
-trait objects and IO need a wrapper. The preview can't compile code that only Rattle has, such as
-`std::slot` or `&pin`.
+generics) and `()`, for free functions and methods; `&mut` parameters are compared by their
+final value. Generics, trait objects and IO need a wrapper. The preview can't compile code that
+only Rattle has, such as `std::slot` or `&pin`.
 
 ## License
 

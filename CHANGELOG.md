@@ -55,6 +55,10 @@
 - **A second shipped example, `examples/ports/utf8-rt`:** four functions of Go's
   `unicode/utf8` at L3, whose gate passes with Rattle's toolchain. The original is Go
   1.24.7's `utf8.go`, under Go's BSD license (`examples/originals/LICENSE-go`).
+- **Guides:** `docs/verify-with-rattle.md` sets up Rattle's toolchain and runs the shipped
+  examples through it; `explain proofs` (`skills/rattle-anything/proofs.md`) collects the
+  patterns that answered their goals: invariants, rule sets for the default tactic, bit laws,
+  lemma chains through `omega`, and checked casts.
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.

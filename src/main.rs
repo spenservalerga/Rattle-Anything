@@ -201,7 +201,7 @@ enum Cmd {
     },
     /// Check the tools for recording, previews and Rattle builds.
     Doctor { dir: Option<PathBuf> },
-    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust, c, go.
+    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, proofs, python, typescript, rust, c, go.
     Explain { topic: Option<String> },
     /// Check that the checks catch planted wrong ports (needs Python and rustc).
     Selftest {
