@@ -432,7 +432,9 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
         );
     }
     std::fs::write(
-        project.state().join("last-diff.json"),
+        project
+            .state()
+            .join(format!("last-diff-{}.json", project.manifest.unit)),
         serde_json::to_string_pretty(&json!({
             "runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched,
             "excluded": c.excluded, "skipped": c.skipped, "details": c.details,

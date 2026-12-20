@@ -11,6 +11,8 @@ use std::fmt::Write as _;
 struct UnitState {
     name: String,
     cases: Option<usize>,
+    /// The last diff of this unit.
+    diff: Option<Value>,
     /// Whether the port's function still has its `todo!()`.
     stub: bool,
     found: bool,
@@ -24,6 +26,10 @@ pub fn status(project: &Project) -> Result<Report> {
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .unwrap_or_default();
+    let read_json = |name: &str| -> Option<Value> {
+        let text = std::fs::read_to_string(project.state().join(name)).ok()?;
+        serde_json::from_str(&text).ok()
+    };
     let mut units = Vec::new();
     for view in project.views(None)? {
         let sig = view.sig()?;
@@ -35,17 +41,13 @@ pub fn status(project: &Project) -> Result<Report> {
             None => (false, false),
         };
         units.push(UnitState {
+            diff: read_json(&format!("last-diff-{}.json", view.manifest.unit)),
             name: view.manifest.unit.clone(),
             cases,
             stub,
             found,
         });
     }
-    let read_json = |name: &str| -> Option<Value> {
-        let text = std::fs::read_to_string(project.state().join(name)).ok()?;
-        serde_json::from_str(&text).ok()
-    };
-    let last_diff = read_json("last-diff.json");
     let last_gate = read_json("gate.json");
     let lock = gate::lock_state(project).ok();
 
@@ -58,32 +60,38 @@ pub fn status(project: &Project) -> Result<Report> {
         level.claim(),
     );
     let width = units.iter().map(|u| u.name.len()).max().unwrap_or(4).max(4);
-    let _ = writeln!(text, "  {:width$}  {:<14}  port", "unit", "recorded");
+    let _ = writeln!(
+        text,
+        "  {:width$}  {:<11}  {:<8}  last diff",
+        "unit", "recorded", "port"
+    );
     for u in &units {
         let rec = match u.cases {
             Some(n) => format!("{n} cases"),
             None => "not yet".into(),
         };
         let port = match (u.found, u.stub) {
-            (false, _) => "missing from the port",
+            (false, _) => "missing",
             (true, true) => "todo!()",
             (true, false) => "written",
         };
-        let _ = writeln!(text, "  {:width$}  {rec:<14}  {port}", u.name);
-    }
-    text.push('\n');
-    match &last_diff {
-        Some(d) => {
-            let _ = writeln!(
-                text,
-                "last diff   {}/{} matched ({})",
+        let diff = match &u.diff {
+            Some(d) => format!(
+                "{}/{} match ({})",
                 d["matched"],
                 d["matched"].as_u64().unwrap_or(0) + d["mismatched"].as_u64().unwrap_or(0),
-                d["runner"].as_str().unwrap_or("?")
-            );
-        }
-        None => text.push_str("last diff   none yet\n"),
+                d["runner"]
+                    .as_str()
+                    .unwrap_or("?")
+                    .split(' ')
+                    .next()
+                    .unwrap_or("?")
+            ),
+            None => "none yet".into(),
+        };
+        let _ = writeln!(text, "  {:width$}  {rec:<11}  {port:<8}  {diff}", u.name);
     }
+    text.push('\n');
     let lock_text = match &lock {
         Some(LockState::Matches) => "locked, unchanged".to_string(),
         Some(LockState::Changed { .. }) => {
@@ -145,11 +153,20 @@ pub fn status(project: &Project) -> Result<Report> {
                 .unwrap_or_else(|_| "src/".into()),
             unit_flag(u)
         )
-    } else if last_diff
-        .as_ref()
-        .is_none_or(|d| d["mismatched"].as_u64().unwrap_or(1) > 0)
-    {
-        format!("make the port match: rattle-anything diff {dir} --runner preview")
+    } else if let Some(u) = units.iter().find(|u| {
+        u.diff
+            .as_ref()
+            .is_none_or(|d| d["mismatched"].as_u64().unwrap_or(1) > 0)
+    }) {
+        let verb = if u.diff.is_none() {
+            "compare"
+        } else {
+            "make the port match"
+        };
+        format!(
+            "{verb}: rattle-anything diff {dir}{} --runner preview",
+            unit_flag(u)
+        )
     } else if level == Level::Correct && matches!(lock, Some(LockState::Missing)) {
         format!(
             "the user reviews the contract and locks it: rattle-anything contract show {dir}, then contract lock"
@@ -174,13 +191,13 @@ pub fn status(project: &Project) -> Result<Report> {
 
     let json_units: Vec<Value> = units
         .iter()
-        .map(|u| json!({"unit": u.name, "cases": u.cases, "port_written": u.found && !u.stub}))
+        .map(|u| json!({"unit": u.name, "cases": u.cases, "port_written": u.found && !u.stub, "last_diff": u.diff}))
         .collect();
     Ok(Report {
         ok: true,
         json: json!({
             "dir": dir, "level": level.name(), "units": json_units,
-            "last_diff": last_diff, "contract": lock_text, "last_gate": last_gate, "next": next,
+            "contract": lock_text, "last_gate": last_gate, "next": next,
         }),
         text,
     })
