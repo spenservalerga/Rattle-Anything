@@ -14,7 +14,10 @@ pub const TOPICS: &[(&str, &str)] = &[
         "clauses",
         "how contracts see Rust values (ℕ, ℤ, List, .now)",
     ),
-    ("runners", "rattle, preview and cmd: what each one proves"),
+    (
+        "runners",
+        "rattle, unproved, preview and cmd: what each one proves",
+    ),
     ("gate", "what a passing gate means, step by step"),
     ("rules", "every lint rule"),
     ("python", "porting Python to Rattle"),
@@ -183,6 +186,11 @@ How the port is run:
   rattle    `bazel build //harness` builds the port with Rattle's own compiler and runs it.
             The gate then runs `bazel build //:port`, which checks every proof. Needs
             RATTLE_HOME, a bootstrapped compiler and Bazel. This is what the gate trusts.
+  unproved  `rattle build --unproved` compiles the standard library, the port and the harness
+            with Rattle's own compiler, without Bazel, and runs it: Rattle's dialect and
+            semantics, but no proof is checked. Needs a compiler (RATTLE_COMPILER, the one in
+            RATTLE_HOME, or `rattle` on the PATH) and RATTLE_HOME for the library's sources.
+            The gate never passes on it.
   preview   rattle-anything removes contracts, ghost code, prove! and Rattle's marks, and
             compiles the port with rustc, overflow checks on. It runs in seconds and says how
             the port behaves, nothing about proofs. The gate never passes on a preview.
@@ -190,7 +198,7 @@ How the port is run:
   auto      rattle when the toolchain is there, else preview (the default).
 
 The preview can't compile code that only Rattle has, such as a Model's view used in code,
-std::slot or &pin. Use the rattle runner for those.
+std::slot or &pin. Use the rattle or unproved runner for those.
 ";
 
 const GATE: &str = "\

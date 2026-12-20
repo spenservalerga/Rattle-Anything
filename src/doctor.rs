@@ -98,7 +98,11 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         },
         needed_for: "Rattle builds",
     });
-    let compiler = home.as_ref().map(|h| h.join("rattle/build/rattle"));
+    // RATTLE_COMPILER names one directly, for `--runner unproved`.
+    let compiler = std::env::var_os("RATTLE_COMPILER")
+        .map(PathBuf::from)
+        .filter(|c| c.is_file())
+        .or_else(|| home.as_ref().map(|h| h.join("rattle/build/rattle")));
     let compiler_ok = compiler.as_ref().is_some_and(|c| c.is_file());
     items.push(Item {
         name: "rattle compiler",
@@ -108,7 +112,7 @@ pub fn doctor(dir: Option<&Path>) -> Report {
             (Some(_), false) => "not bootstrapped: (cd $RATTLE_HOME/antt && rustup target add x86_64-unknown-linux-musl) && (cd $RATTLE_HOME/rattle && ./bootstrap.sh), 4-6 hours on 12 cores".into(),
             (None, _) => "needs RATTLE_HOME".into(),
         },
-        needed_for: "Rattle builds and proofs",
+        needed_for: "Rattle builds and proofs (`--runner rattle`), and `--runner unproved`",
     });
     let rustc = which("rustc");
     items.push(Item {

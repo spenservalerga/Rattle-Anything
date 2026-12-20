@@ -138,12 +138,15 @@ turns those warnings into checks:
 | Runner | What it does | What it proves |
 | --- | --- | --- |
 | `rattle` | builds the harness and port with Rattle through Bazel, then `bazel build //:port` | behavior, and every proof |
+| `unproved` | compiles the standard library, port and harness with Rattle's compiler through `rattle build --unproved`, without Bazel | behavior, in Rattle's dialect and semantics; no proofs |
 | `preview` | strips contracts, ghost code, `prove!` and Rattle's marks, and compiles with rustc, overflow checks on | behavior only |
 | `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
 through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
-so the preview exists to get behavior right first, and proofs follow.
+so the preview exists to get behavior right first, and proofs follow. `unproved` needs the
+compiler but not Bazel (`RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose library sources it
+compiles), for code that only Rattle can compile.
 
 A Rattle panic aborts the process with SIGILL, and there is no unwinding. Each harness reports
 a failure by dying, and the runner marks the case that had no answer and restarts after it.
@@ -256,7 +259,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (68), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (69), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

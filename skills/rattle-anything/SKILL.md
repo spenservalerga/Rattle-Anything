@@ -72,6 +72,8 @@ traps that make recorded cases differ (integer width, floor division, bytes vs c
 - `rattle` builds through Bazel with Rattle's compiler, and the gate then runs
   `bazel build //:port` to check every proof. It needs `RATTLE_HOME` (a clone of
   github.com/anthropics/rattle with a bootstrapped compiler, 4-6 hours to build) and Bazel.
+- `unproved` builds with Rattle's compiler through `rattle build --unproved`, without Bazel:
+  Rattle's dialect and semantics, no proofs. It never passes the gate either.
 - `auto` (the default) picks `rattle` when the toolchain is there.
 
 If Rattle's toolchain isn't available, say so plainly: you can bridge, record, lint and get

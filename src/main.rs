@@ -143,7 +143,7 @@ enum Cmd {
     Diff {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// auto, rattle, preview or cmd:<command>
+        /// auto, rattle, unproved, preview or cmd:<command>
         #[arg(long, default_value = "auto")]
         runner: String,
         /// One unit of a project with several (default: every unit).

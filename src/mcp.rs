@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 fn tools() -> Value {
     let dir = json!({"type": "string", "description": "The bridged unit's folder (holds rattle-anything.json)"});
-    let runner = json!({"type": "string", "description": "auto (default), rattle, preview, or cmd:<command>"});
+    let runner = json!({"type": "string", "description": "auto (default), rattle, unproved, preview, or cmd:<command>"});
     let unit = json!({"type": "string", "description": "One unit of a project with several (default: every unit)"});
     json!([
         {"name": "analyze", "description": "Rank a repository's functions by readiness for Rattle and suggest a starting level. Reads only.",

@@ -55,6 +55,10 @@
   already be rounded.
 - Strings in diffs render with Rust escapes.
 - `bridge --all --into DIR` says to use `--out` when DIR isn't a project yet.
+- **The `unproved` runner:** `--runner unproved` builds the port and harness with Rattle's
+  compiler through `rattle build --unproved`, without Bazel, compiling the standard library
+  from `RATTLE_HOME`. It runs Rattle's dialect and semantics but checks no proof, so the gate
+  never passes on it.
 - Rust type aliases without parameters are spelled out in signatures and in the port's copy
   of the body.
 - Found by bridging real code (Go's `unicode/utf8` and the `strsim` crate): the analyzer

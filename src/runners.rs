@@ -197,6 +197,10 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
             let bin = project.dir.join("bazel-bin/shell").join(&name);
             Ok(Some(std::fs::canonicalize(&bin).unwrap_or(bin)))
         }
+        PortRunner::Unproved => {
+            let root = project.dir.join("shell/src").join(format!("{name}.rs"));
+            Ok(Some(build_unproved(project, &name, &root)?))
+        }
         PortRunner::Preview => {
             build_preview(project, &project.dir, &project.all_sigs()?)?;
             let out_dir = project.state().join("preview");
@@ -287,6 +291,9 @@ pub enum PortRunner {
     Rattle,
     /// Contracts stripped and compiled with rustc. Behavior only.
     Preview,
+    /// Rattle's compiler with `rattle build --unproved`, without Bazel: Rattle's dialect and
+    /// semantics, but no proofs.
+    Unproved,
     Cmd(Vec<String>),
 }
 
@@ -295,6 +302,7 @@ impl PortRunner {
         Ok(match s {
             "rattle" => PortRunner::Rattle,
             "preview" => PortRunner::Preview,
+            "unproved" => PortRunner::Unproved,
             "auto" => {
                 if rattle_available(project) {
                     PortRunner::Rattle
@@ -306,7 +314,9 @@ impl PortRunner {
                 if let Some(cmd) = other.strip_prefix("cmd:") {
                     PortRunner::Cmd(cmd.split_whitespace().map(String::from).collect())
                 } else {
-                    bail!("unknown runner `{other}`: use auto, rattle, preview or cmd:<command>")
+                    bail!(
+                        "unknown runner `{other}`: use auto, rattle, unproved, preview or cmd:<command>"
+                    )
                 }
             }
         })
@@ -316,6 +326,7 @@ impl PortRunner {
         match self {
             PortRunner::Rattle => "rattle".into(),
             PortRunner::Preview => "preview (rustc, contracts stripped)".into(),
+            PortRunner::Unproved => "unproved (Rattle's compiler, no proofs)".into(),
             PortRunner::Cmd(c) => format!("cmd: {}", c.join(" ")),
         }
     }
@@ -371,7 +382,104 @@ fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
             let bin = build_preview(project, &project.dir, &project.all_sigs()?)?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
+        PortRunner::Unproved => {
+            let main = project.dir.join("harness/src/main.rs");
+            let bin = build_unproved(project, "harness", &main)?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
     }
+}
+
+/// The standard library's crates, in order, each with the crates it depends on.
+const LIBRARY: [(&str, &[&str]); 7] = [
+    ("core", &[]),
+    ("os", &["core"]),
+    ("access", &["core", "os"]),
+    ("heap", &["core", "access", "os"]),
+    ("global", &["core"]),
+    ("alloc", &["core", "global"]),
+    ("std", &["core", "access", "alloc", "global", "heap", "os"]),
+];
+
+/// Rattle's compiler: `RATTLE_COMPILER`, the bootstrapped one in the Rattle folder, or
+/// `rattle` on the PATH.
+pub fn rattle_compiler(project: &Project) -> Option<PathBuf> {
+    std::env::var_os("RATTLE_COMPILER")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| compiler_path(project))
+        .or_else(|| which("rattle"))
+}
+
+/// Builds the binary crate `name` at `root` against the port with `rattle build --unproved`,
+/// compiling the standard library from the Rattle folder's sources. No proof is checked.
+pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<PathBuf> {
+    let compiler = rattle_compiler(project).context(
+        "no Rattle compiler: bootstrap Rattle (its README), then set RATTLE_HOME to the folder that holds rattle/, or RATTLE_COMPILER to the compiler",
+    )?;
+    let library = project
+        .rattle_home()
+        .map(|h| h.join("rattle/library"))
+        .filter(|l| l.join("core/src/lib.rt").is_file())
+        .context(
+            "`rattle build` compiles the standard library from Rattle's sources: set RATTLE_HOME to the folder that holds rattle/",
+        )?;
+    let src = project.dir.join("src");
+    let port_root = ["lib.rt", "lib.rs"]
+        .iter()
+        .map(|f| src.join(f))
+        .find(|p| p.is_file())
+        .context("no src/lib.rt or src/lib.rs to build")?;
+    let out_dir = project.state().join("unproved");
+    std::fs::create_dir_all(&out_dir)?;
+    let bin = out_dir.join(name);
+    let mut fingerprint = format!("{}\n", compiler.display());
+    for f in crate::lint::files_under(&src)
+        .into_iter()
+        .chain([root.to_path_buf()])
+    {
+        fingerprint.push_str(&f.display().to_string());
+        fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    }
+    let stamp = crate::gate::hash(&fingerprint);
+    let stamp_file = out_dir.join(format!("{name}.stamp"));
+    if bin.exists() && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp) {
+        return Ok(bin);
+    }
+    let names: Vec<&str> = LIBRARY.iter().map(|(n, _)| *n).collect();
+    let mut cmd = Command::new(&compiler);
+    cmd.args(["build", "--unproved", "--crate-name", name, "--output"])
+        .arg(&bin)
+        .args(["--library-crates", &names.join(",")]);
+    for (crate_name, deps) in LIBRARY {
+        let mut spec = format!(
+            "{crate_name}={}",
+            library.join(crate_name).join("src/lib.rt").display()
+        );
+        for d in deps {
+            spec.push(',');
+            spec.push_str(d);
+        }
+        cmd.arg(spec);
+    }
+    cmd.arg(format!("port={},core,std", port_root.display()));
+    cmd.arg(format!("{name}={},core,std,port", root.display()));
+    let out = cmd.output().context("running Rattle's compiler")?;
+    if !out.status.success() {
+        bail!(
+            "`rattle build --unproved` failed:\n{}",
+            crate::runner::tail(
+                &format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                60
+            )
+        );
+    }
+    std::fs::write(&stamp_file, stamp)?;
+    Ok(bin)
 }
 
 /// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.

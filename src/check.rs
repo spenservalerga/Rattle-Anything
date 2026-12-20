@@ -425,6 +425,11 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
             text,
             "\nThis is a preview: rustc ran the port with its contracts stripped, so it says nothing about proofs."
         );
+    } else if *runner == PortRunner::Unproved {
+        let _ = writeln!(
+            text,
+            "\nRattle's compiler built the port with `rattle build --unproved`, so it says nothing about proofs."
+        );
     }
     std::fs::write(
         project.state().join("last-diff.json"),

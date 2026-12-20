@@ -96,6 +96,73 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
 }
 
 #[test]
+fn the_unproved_runner_never_passes_the_gate() {
+    if !has("rustc") || !cfg!(unix) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
+    let dir = tmp.path().join("examples/ports/larger-rt");
+    // Without a compiler, it says how to get one.
+    let o = bin()
+        .args(["diff", "examples/ports/larger-rt", "--runner", "unproved"])
+        .env_remove("RATTLE_HOME")
+        .env_remove("RATTLE_COMPILER")
+        .env("PATH", "/nonexistent")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(text(&o).contains("RATTLE_COMPILER"), "{}", text(&o));
+    // A stand-in for Rattle's compiler: it "builds" the preview's harness, so the behavior
+    // checks pass and only the proofs are left.
+    let o = run(
+        &["diff", "examples/ports/larger-rt", "--runner", "preview"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let preview = dir.join(".rattle-anything/preview/harness");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join("rattle/library/core/src")).unwrap();
+    std::fs::write(home.join("rattle/library/core/src/lib.rt"), "").unwrap();
+    let fake = tmp.path().join("fake-rattle");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\ncp {} \"$2\"\n",
+            preview.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = bin()
+        .args([
+            "--json",
+            "gate",
+            "examples/ports/larger-rt",
+            "--runner",
+            "unproved",
+        ])
+        .env("RATTLE_HOME", &home)
+        .env("RATTLE_COMPILER", &fake)
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["result"]["passed"], false);
+    for s in v["result"]["steps"].as_array().unwrap() {
+        let expect = if s["name"] == "proofs" {
+            "fail"
+        } else {
+            "pass"
+        };
+        assert_eq!(s["status"], expect, "{s}");
+    }
+}
+
+#[test]
 fn weakening_the_locked_spec_fails_the_gate() {
     if !has("rustc") {
         return;
