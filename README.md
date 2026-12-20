@@ -144,7 +144,10 @@ turns those warnings into checks:
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
 through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
-so the preview exists to get behavior right first, and proofs follow. `unproved` needs the
+so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
+disk cache (`~/.cache/rattle-anything/bazel`), so the standard library is proved once per
+compiler rather than once per port, but each port's Bazel output still holds a copy of the
+proved library, about 7 GB: `bazel clean --expunge` in a finished port gives it back. `unproved` needs the
 compiler but not Bazel: `RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose standard library
 it compiles once per compiler into `~/.cache/rattle-anything` (`RATTLE_ANYTHING_CACHE` moves it).
 The bootstrap's first stage is enough (`build/stage1/bootstrap`, about a third of the
