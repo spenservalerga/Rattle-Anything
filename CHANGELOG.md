@@ -63,7 +63,8 @@
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.
 - `doctor` checks for `cc` and `go`; `analyze` ranks C functions.
-- A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed.
+- A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed, or
+  when a release is published on GitHub, which creates its tag.
 
 ### Changed
 
