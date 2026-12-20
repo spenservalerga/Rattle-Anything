@@ -269,7 +269,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (71), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (72), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -282,10 +282,10 @@ Version 0.2. What has been run:
   `gate --runner rattle` passes on the shipped example: the harness built through Bazel
   matches all 120 recorded cases and 100 held-out inputs, and `bazel build //:port` checks the
   proof with no axioms. A wrong port planted in its place fails the proof, with a
-  counterexample. Two generated L3 projects pass the same gate, with specs and an invariant
+  counterexample. Three generated L3 projects pass the same gate, with specs and an invariant
   written as their task files say: `clamp` from Python (with a `requires` for the inputs where
-  the original raises, accepted at the lock) and a Rust counting loop, whose mutants `mutate
-  --runner rattle` kills. Bazel loads and analyzes the generated modules of a program with its
+  the original raises, accepted at the lock), a Rust counting loop, and a two-unit crate with a
+  struct changed through `&mut`. `mutate --runner rattle` kills every mutant of the last two. Bazel loads and analyzes the generated modules of a program with its
   shell, an enum port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
@@ -296,8 +296,8 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Three small functions have been proved end to end. Ports with several
-  units, structs, `&mut` parameters or whole programs haven't been through the prover yet.
+- **Larger proofs.** Five small functions have been proved end to end. Whole programs,
+  enums and strings haven't been through the prover yet.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

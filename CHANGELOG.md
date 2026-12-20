@@ -75,6 +75,9 @@
   (harness through Bazel, proof checked by `bazel build //:port`), and a planted wrong port
   fails its proof. Two generated L3 projects, a Python `clamp` and a Rust counting loop, pass
   it too.
+- `mutate` also swaps methods of the same type: `min` and `max`, and the add and sub of
+  `saturating_`, `wrapping_` and `checked_`. A port of `c.limit.saturating_sub(c.count)` had
+  no mutant at all before.
 - The invariants template shows what proved there: the spec imported under another name (the
   invariant record has the function's), and a `for` loop's invariant that bounds its counter.
 - The consts a Rust port's copied body uses come with it: the file's top-level ones, and a

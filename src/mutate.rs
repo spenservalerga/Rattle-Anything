@@ -38,6 +38,16 @@ const SWAPS: &[(&str, &str)] = &[
     (" % ", " / "),
     (" && ", " || "),
     (" || ", " && "),
+    // Methods that take and give the same types, so the mutant still compiles.
+    (".min(", ".max("),
+    (".max(", ".min("),
+    (".saturating_add(", ".saturating_sub("),
+    (".saturating_sub(", ".saturating_add("),
+    (".wrapping_add(", ".wrapping_sub("),
+    (".wrapping_sub(", ".wrapping_add("),
+    (".wrapping_mul(", ".wrapping_add("),
+    (".checked_add(", ".checked_sub("),
+    (".checked_sub(", ".checked_add("),
 ];
 
 /// Mutation sites in the body of `unit`, outside strings, comments, `prove!` and `ghost` blocks.
@@ -288,6 +298,15 @@ mod tests {
         let mutated = apply(src, &ms[0]);
         assert!(mutated.contains("if x <= y"));
         assert!(mutated.contains("prove! { x + y < 600 }"));
+    }
+
+    #[test]
+    fn swaps_methods_of_the_same_type() {
+        let src = "pub fn left(c: &C) -> u32 {\n    c.limit.saturating_sub(c.count).min(9)\n}\n";
+        let ms = mutants(src, "left");
+        let tos: Vec<&str> = ms.iter().map(|m| m.to.as_str()).collect();
+        assert_eq!(tos, vec![".saturating_add(", ".max(", "10"], "{ms:?}");
+        assert!(apply(src, &ms[0]).contains("c.limit.saturating_add(c.count)"));
     }
 
     #[test]
