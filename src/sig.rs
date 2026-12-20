@@ -289,6 +289,21 @@ impl Ty {
         }
     }
 
+    /// Every enum in this type, once each, as (name, variant names).
+    pub fn enums(&self, out: &mut Vec<(String, Vec<String>)>) {
+        if let Ty::Enum { name, variants } = self {
+            if !out.iter().any(|(n, _)| n == name) {
+                out.push((
+                    name.clone(),
+                    variants.iter().map(|v| v.name.clone()).collect(),
+                ));
+            }
+        }
+        for c in self.children() {
+            c.enums(out);
+        }
+    }
+
     /// A descriptor that the generated harnesses for Python and Node read.
     pub fn descriptor(&self) -> Value {
         match self {

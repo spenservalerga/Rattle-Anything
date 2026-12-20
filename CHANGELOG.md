@@ -75,6 +75,8 @@
   (harness through Bazel, proof checked by `bazel build //:port`), and a planted wrong port
   fails its proof. Two generated L3 projects, a Python `clamp` and a Rust counting loop, pass
   it too.
+- A spec's header imports the variants of the port's enums along with the enums, as a spec
+  that matches on them needs (a name two enums share, or the prelude's, is left out).
 - `mutate` also swaps methods of the same type: `min` and `max`, and the add and sub of
   `saturating_`, `wrapping_` and `checked_`. A port of `c.limit.saturating_sub(c.count)` had
   no mutant at all before.

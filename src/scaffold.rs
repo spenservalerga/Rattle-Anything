@@ -992,6 +992,11 @@ fn specs_lib(sig: &Signature, level: Level) -> String {
     s
 }
 
+/// Names that the specs' prelude import already has, so a port's type can't bring them in.
+const PRELUDE_NAMES: &[&str] = &[
+    "Bool", "Err", "List", "None", "Ok", "Option", "Result", "Some", "false", "true",
+];
+
 /// The `from` lines for a spec of `sig` that `existing` lacks (the port's structs, and the
 /// comparisons on ℤ that the prelude leaves out), and at L3 the commented-out spec to fill in.
 /// AnTT wants every `from` line above the first declaration: see [`insert_imports`].
@@ -1011,6 +1016,22 @@ fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, Str
             .lines()
             .any(|l| l.starts_with(&head) && l.split([' ', ',']).any(|w| w == n))
     };
+    // A spec matches on an enum's variants, so they come in with it. A variant name that two
+    // enums share, or that the prelude has, would be ambiguous: the spec writer imports it.
+    let mut enums = Vec::new();
+    for p in &sig.params {
+        p.ty.enums(&mut enums);
+    }
+    sig.ret.enums(&mut enums);
+    let all: Vec<&String> = enums.iter().flat_map(|(_, vs)| vs).collect();
+    for v in &all {
+        let shared = all.iter().filter(|w| w == &v).count() > 1;
+        let taken = PRELUDE_NAMES.contains(&v.as_str()) || structs.contains(*v);
+        if !shared && !taken {
+            structs.push((*v).clone());
+        }
+    }
+    structs.sort();
     structs.retain(|n| !imported("Rattle.port.types", n));
     if !structs.is_empty() {
         imports.push(format!("from Rattle.port.types use {}", structs.join(", ")));
@@ -1291,6 +1312,22 @@ fn task(project: &Project, sig: &Signature) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn specs_import_enum_variants() {
+        let env = sig::parse_decls(&[
+            "enum Dir { Up, Down }".to_string(),
+            "enum Pick { Up, Some, Left }".to_string(),
+        ])
+        .unwrap();
+        let sig = Signature::parse_with("fn f(d: &Dir, p: &Pick) -> Dir", &env).unwrap();
+        let (imports, _) = spec_todo(&sig, Level::Correct, "");
+        // `Up` is in both enums and `Some` is the prelude's, so neither comes in.
+        assert_eq!(
+            imports[0],
+            "from Rattle.port.types use Dir, Down, Left, Pick"
+        );
+    }
 
     #[test]
     fn rattle_port_skeleton() {
