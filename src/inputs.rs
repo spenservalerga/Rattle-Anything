@@ -40,13 +40,16 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// NaN is a valid input only in the Rust dialect. Plain Rattle's `f64` operators owe a proof
     /// that no NaN appears, so ports at level 1 and up are not fed one.
     pub allow_nan: bool,
     /// The longest list or string drawn at random.
     pub max_len: usize,
+    /// Integers the original's source names (see `source_ints`): with their neighbours, they
+    /// join every integer's edges, so a boundary like `0xD800` is tried from both sides.
+    pub consts: Vec<i128>,
 }
 
 impl Default for Options {
@@ -54,8 +57,134 @@ impl Default for Options {
         Options {
             allow_nan: false,
             max_len: 8,
+            consts: Vec::new(),
         }
     }
+}
+
+/// How many of the source's integers join the edges, in the order they appear.
+const MAX_CONSTS: usize = 40;
+
+/// The integer literals in a source file, in the order they first appear: decimal, `0x`, `0o`
+/// and `0b` ones, `a << b` of two literals, and char literals that are one escape
+/// (`'\U0010FFFF'`, `'\u{D800}'`, `'\x80'`). Those up to 2 and those inside names (`t1`) and
+/// floats are left out. It scans text, not syntax, so a number in a comment counts too.
+pub fn source_ints(source: &str) -> Vec<i128> {
+    let b = source.as_bytes();
+    let mut out: Vec<i128> = Vec::new();
+    let add = |n: i128, out: &mut Vec<i128>| {
+        if n.abs() > 2 && n.abs() <= u64::MAX as i128 && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    let mut i = 0;
+    while i < b.len() && out.len() < MAX_CONSTS {
+        let c = b[i];
+        if c == b'\'' && i + 2 < b.len() && b[i + 1] == b'\\' {
+            if let Some((n, end)) = char_escape(b, i + 2) {
+                if end < b.len() && b[end] == b'\'' {
+                    add(n, &mut out);
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() && (i == 0 || !crate::source::is_ident_byte(b[i - 1])) {
+            let Some((n, end)) = int_literal(b, i) else {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.')
+                {
+                    i += 1;
+                }
+                continue;
+            };
+            add(n, &mut out);
+            // `a << b`: the value, since `1 << 7` names 128 as plainly as `0x80` does.
+            let mut j = end;
+            while j < b.len() && b[j] == b' ' {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b'<' && b[j + 1] == b'<' {
+                j += 2;
+                while j < b.len() && b[j] == b' ' {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    if let Some((sh, _)) = int_literal(b, j) {
+                        if sh < 64 {
+                            add(n << sh, &mut out);
+                        }
+                    }
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// A literal starting at `i` and the index after it, or None for a float.
+fn int_literal(b: &[u8], i: usize) -> Option<(i128, usize)> {
+    let (radix, start) = if b[i] == b'0' && i + 1 < b.len() {
+        match b[i + 1] {
+            b'x' | b'X' => (16, i + 2),
+            b'o' | b'O' => (8, i + 2),
+            b'b' | b'B' if i + 2 < b.len() && matches!(b[i + 2], b'0' | b'1' | b'_') => (2, i + 2),
+            _ => (10, i),
+        }
+    } else {
+        (10, i)
+    };
+    let mut j = start;
+    let mut n: i128 = 0;
+    let mut digits = 0;
+    while j < b.len() {
+        let d = match (b[j] as char).to_digit(radix) {
+            Some(d) => d,
+            None if b[j] == b'_' => {
+                j += 1;
+                continue;
+            }
+            None => break,
+        };
+        n = n.checked_mul(radix as i128)?.checked_add(d as i128)?;
+        digits += 1;
+        j += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
+    if radix == 10 && j < b.len() && (b[j] == b'.' || b[j] == b'e' || b[j] == b'E') {
+        let next = b.get(j + 1).copied().unwrap_or(b' ');
+        if next.is_ascii_digit() || next == b'-' || next == b'+' {
+            return None;
+        }
+    }
+    // A type suffix such as `u32`, `L` or `ULL` belongs to the literal.
+    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+        j += 1;
+    }
+    Some((n, j))
+}
+
+/// The value of `\u{..}`, `\uXXXX`, `\UXXXXXXXX` or `\xHH` at `i` (after the backslash).
+fn char_escape(b: &[u8], i: usize) -> Option<(i128, usize)> {
+    let (from, len) = match *b.get(i)? {
+        b'u' if b.get(i + 1) == Some(&b'{') => {
+            let close = (i + 2..b.len()).find(|&k| b[k] == b'}')?;
+            let n = i128::from_str_radix(std::str::from_utf8(&b[i + 2..close]).ok()?, 16).ok()?;
+            return Some((n, close + 1));
+        }
+        b'u' => (i + 1, 4),
+        b'U' => (i + 1, 8),
+        b'x' => (i + 1, 2),
+        _ => return None,
+    };
+    let text = std::str::from_utf8(b.get(from..from + len)?).ok()?;
+    Some((i128::from_str_radix(text, 16).ok()?, from + len))
 }
 
 fn int_value(n: i128) -> Value {
@@ -118,7 +247,17 @@ const F64S: &[f64] = &[
 
 fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
     match ty {
-        Ty::Int(k) => int_edges(*k).into_iter().map(int_value).collect(),
+        Ty::Int(k) => {
+            let mut v = int_edges(*k);
+            for c in &opts.consts {
+                for n in [*c, c - 1, c + 1] {
+                    if n >= k.min() && n <= k.max() && !v.contains(&n) {
+                        v.push(n);
+                    }
+                }
+            }
+            v.into_iter().map(int_value).collect()
+        }
         Ty::Bool => vec![Value::Bool(false), Value::Bool(true)],
         Ty::F64 => {
             let mut v: Vec<Value> = F64S.iter().map(|f| wire::f64_value(*f)).collect();
@@ -149,7 +288,22 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             v
         }
         Ty::Unit => vec![Value::Null],
-        Ty::Char => CHARS.iter().map(|c| Value::String(c.to_string())).collect(),
+        Ty::Char => {
+            let mut v: Vec<char> = CHARS.to_vec();
+            // A number the source names may be a code point it compares with.
+            for c in &opts.consts {
+                for n in [*c, c - 1, c + 1] {
+                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32) {
+                        if !v.contains(&ch) {
+                            v.push(ch);
+                        }
+                    }
+                }
+            }
+            v.into_iter()
+                .map(|c| Value::String(c.to_string()))
+                .collect()
+        }
         Ty::Ref(t) => edge_values(t, opts),
         Ty::Array { elem, len } => {
             let e = edge_values(elem, opts);
@@ -697,6 +851,32 @@ pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_integers_join_the_edges() {
+        let src = r#"const (
+	MaxRune   = '\U0010FFFF' // Maximum valid Unicode code point.
+	surrogateMin = 0xD800
+	t2 = 0b11000000
+	rune1Max = 1<<7 - 1
+)
+x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
+"#;
+        assert_eq!(
+            source_ints(src),
+            [0x10FFFF, 0xD800, 0b1100_0000, 128, 7, 0o17, 1000, 0xDFFF]
+        );
+        let opts = Options {
+            consts: source_ints(src),
+            ..Options::default()
+        };
+        let e = edge_values(&Ty::Int(IntKind::I32), &opts);
+        for n in [0xD7FF, 0xD800, 0xD801, 0x10FFFF, 0x110000, 127, 129] {
+            assert!(e.contains(&int_value(n)), "{n:#x} in {e:?}");
+        }
+        let e = edge_values(&Ty::Int(IntKind::U8), &opts);
+        assert!(!e.contains(&int_value(0xD800)));
+    }
 
     #[test]
     fn deterministic_and_in_range() {

@@ -286,6 +286,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     );
     let _ = writeln!(text, "  signature  {sig}");
     let _ = writeln!(text, "  port       {}", root.display());
+    text.push_str(&type_notes(&a, &lang, &sig));
     if project.manifest.lock.is_some() {
         let _ = writeln!(
             text,
@@ -474,6 +475,20 @@ fn expected_unit(lang: &str, function: &str) -> String {
     }
 }
 
+/// What the inferred signature can't say about the original's types, for bridge to tell.
+fn type_notes(a: &BridgeArgs, lang: &str, sig: &Signature) -> String {
+    let runes = lang == "go"
+        && a.sig.is_none()
+        && sig.params.iter().any(|p| {
+            matches!(p.ty, Ty::Char) || matches!(&p.ty, Ty::Ref(t) if matches!(**t, Ty::Char))
+        });
+    if runes {
+        "\nA Go `rune` parameter is typed `char`, so the recording tries only Unicode scalar values. A rune can be any int32: if the function handles negative values, surrogates (0xD800 to 0xDFFF) or values past 0x10FFFF, bridge it again with --sig and `i32` in place of `char`.\n".to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// `fn NAME(..) -> ..` → NAME.
 fn signature_name(sig: &str) -> Option<String> {
     let rest = sig.trim().strip_prefix("fn ")?;
@@ -570,6 +585,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     let _ = writeln!(text, "  claim      {}", a.level.claim());
     let _ = writeln!(text, "  port       {}", dir.join(a.level.file()).display());
     let _ = writeln!(text, "  task       {}", dir.join("TASK.md").display());
+    text.push_str(&type_notes(&a, &lang, &sig));
     if rattle_home.is_none() {
         let _ = writeln!(
             text,
@@ -657,7 +673,13 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
          module(name = \"rattle_port_{name}\")\n\n\
          bazel_dep(name = \"rattle\")\n\
          local_path_override(\n    module_name = \"rattle\",\n    path = \"{path}\",{note}\n)\n",
-        name = sig.name.to_lowercase(),
+        // The crate's first unit names the module, so adding units doesn't rename it.
+        name = project
+            .all_units()
+            .first()
+            .map(|u| u.unit.clone())
+            .unwrap_or_else(|| sig.name.clone())
+            .to_lowercase(),
         path = home
             .clone()
             .unwrap_or_else(|| "/path/to/rattle/rattle".into()),

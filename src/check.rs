@@ -30,9 +30,17 @@ pub struct CaseRec {
     pub source: String,
 }
 
-pub fn gen_options(level: Level) -> Options {
+/// How inputs are drawn for a unit: no NaN above L0, and the integers its original's source
+/// names among the edges.
+pub fn gen_options(project: &Project) -> Options {
+    let consts = project
+        .original_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|src| inputs::source_ints(&src))
+        .unwrap_or_default();
     Options {
-        allow_nan: level == Level::Safe,
+        allow_nan: project.manifest.level == Level::Safe,
+        consts,
         ..Options::default()
     }
 }
@@ -68,7 +76,7 @@ pub fn each_unit(
 
 pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
     let sig = project.sig()?;
-    let opts = gen_options(project.manifest.level);
+    let opts = gen_options(project);
     let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
     if let Some(file) = inputs {
         for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
@@ -463,7 +471,7 @@ pub fn recorded_inputs(project: &Project) -> Result<usize> {
 
 pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
     let sig = project.sig()?;
-    let opts = gen_options(project.manifest.level);
+    let opts = gen_options(project);
     let recs = load_cases(project)?;
     let seed = project.manifest.seed.wrapping_add(0x5eed_0000_0000);
     let recorded: std::collections::HashSet<String> = recs

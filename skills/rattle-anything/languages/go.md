@@ -20,6 +20,11 @@ the file that it can, skipping `main` and `go test`'s `TestX`, `BenchmarkX`, `Ex
 | `type P struct {...}` declared in the file | `P` with snake-case fields; `&P` as a parameter |
 | `*P`, a pointer to such a struct, as a parameter | `&mut P`, its value compared after the call |
 
+A `rune` is any `int32`, but `char` holds only Unicode scalar values, so a rune parameter
+typed `char` is never tried with a negative value, a surrogate or one past `0x10FFFF`, and
+bridge says so. For a function that checks or encodes runes, such as `utf8.ValidRune`, bridge
+with `--sig` and `i32` in place of `char`.
+
 A struct's fields must have the types above (another of the file's structs included). Field
 tags are ignored, and `X, Y int` is two fields. The struct is written and read by field name,
 so unexported fields work: the harness is in the same package.

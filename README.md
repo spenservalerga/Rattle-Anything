@@ -163,7 +163,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
-| `record [DIR] [--inputs FILE] [--unit U]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
+| `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |

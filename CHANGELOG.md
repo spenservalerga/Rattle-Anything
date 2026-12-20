@@ -43,6 +43,11 @@
   the original's source names a flag (a string literal like `"-l"`) that no list uses,
   `record` and `mutate` name it and the command that adds it, but leave the choice to the
   user: recording runs the original. The MCP `record` tool takes `args`.
+- Generated inputs include the integers the original's source names (`0xD800`, `1 << 7`,
+  `'\U0010FFFF'`), each with its neighbours, for integer and `char` parameters. Recording Go's
+  `utf8.ValidRune` without them never reached a surrogate in 200 cases.
+- Bridging a Go function with a `rune` parameter says that `char` leaves out negative values,
+  surrogates and values past `0x10FFFF`, and how to keep them (`--sig` with `i32`).
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.
@@ -50,6 +55,8 @@
 - A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed.
 
 ### Changed
+
+- A crate's Bazel module is named after its first unit, so adding a unit doesn't rename it.
 
 - `contract lock` refuses while a clause names a spec that nobody wrote.
 - Generated specs put every `from` line above the first declaration, as AnTT requires, and

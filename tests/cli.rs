@@ -849,6 +849,39 @@ fn c_and_go_originals_round_trip() {
         let o = run(&["diff", "p", "--runner", "preview"], tmp.path());
         assert_eq!(o.status.code(), Some(1), "{}", text(&o));
 
+        // A rune parameter is typed char, and bridge says what that leaves out.
+        let runes = tmp.path().join("runes.go");
+        std::fs::write(
+            &runes,
+            "package textutil\n\nfunc IsMark(r rune) bool { return r >= 0x300 && r < 0x370 }\n",
+        )
+        .unwrap();
+        let o = run(
+            &["bridge", runes.to_str().unwrap(), "IsMark", "--out", "m"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn is_mark(r: char) -> bool"),
+            "{}",
+            text(&o)
+        );
+        assert!(text(&o).contains("--sig and `i32`"), "{}", text(&o));
+        let o = run(&["record", "m", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // The source's 0x300 and 0x370 are tried, with their neighbours.
+        let cases =
+            std::fs::read_to_string(tmp.path().join("m/.rattle-anything/cases.jsonl")).unwrap();
+        let tried: Vec<u32> = cases
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|v| v["args"][0].as_str().and_then(|s| s.chars().next()))
+            .map(|c| c as u32)
+            .collect();
+        for c in [0x2ff, 0x300, 0x36f, 0x370] {
+            assert!(tried.contains(&c), "{c:#x} in {tried:x?}");
+        }
+
         // A panic is a failure, like an exception.
         let o = run(
             &["bridge", orig.to_str().unwrap(), "FirstRune", "--out", "f"],
