@@ -267,12 +267,16 @@ Version 0.2. What has been run:
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
-  runner.
+  runner, Go 1.22 included.
+- Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
+  (the 10 with concrete types) record without changes to the originals.
+- Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
 
 What hasn't, yet:
 
-- **Rattle's own toolchain.** The `rattle` runner, the generated Bazel modules and harness, and
-  the shipped example's spec and proof haven't been built with Rattle's compiler. They follow
+- **Rattle's own toolchain.** The `rattle` and `unproved` runners, the generated Bazel modules
+  and harness, and the shipped example's spec and proof haven't been built with Rattle's
+  compiler. They follow
   Rattle's guide, skills and tests (the example mirrors the guide's own `max`), and the
   harness sticks to library calls that Rattle's standard library has, but until a run with
   Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
