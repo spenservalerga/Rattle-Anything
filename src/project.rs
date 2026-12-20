@@ -280,6 +280,49 @@ impl Project {
         Ok(())
     }
 
+    /// Adds argument lists to the program units named (or every program unit), once each.
+    /// A unit that had none was run with no arguments, so it keeps that as a list of its own.
+    pub fn add_program_args(&mut self, unit: Option<&str>, lists: &[Vec<String>]) -> Result<()> {
+        if self.sel != 0 {
+            bail!("internal error: a unit's view can't change the manifest");
+        }
+        let names: Vec<String> = self
+            .views(unit)?
+            .iter()
+            .filter(|v| v.is_program())
+            .map(|v| v.manifest.unit.clone())
+            .collect();
+        if names.is_empty() {
+            bail!(
+                "--args is for whole programs, and {} has none: a function's inputs come from its signature, or from --inputs",
+                match unit {
+                    Some(u) => format!("unit `{u}`"),
+                    None => self.dir.display().to_string(),
+                }
+            );
+        }
+        let add = |o: &mut Original| {
+            if o.args.is_empty() {
+                o.args.push(Vec::new());
+            }
+            for l in lists {
+                if !o.args.contains(l) {
+                    o.args.push(l.clone());
+                }
+            }
+        };
+        let m = &mut self.manifest;
+        if names.contains(&m.unit) {
+            add(&mut m.original);
+        }
+        for u in &mut m.units {
+            if names.contains(&u.unit) {
+                add(&mut u.original);
+            }
+        }
+        Ok(())
+    }
+
     pub fn sig(&self) -> Result<Signature> {
         let env = crate::sig::parse_decls(&self.manifest.types)?;
         Signature::parse_with(&self.manifest.signature, &env)

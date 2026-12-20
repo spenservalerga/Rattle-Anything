@@ -107,6 +107,8 @@ The loop for one unit:
 A whole program: `bridge FILE --program --args \"-l\"`. Each case runs the original with stdin
 and arguments and records stdout and the exit status; the port is the function
 fn NAME(input: &str, args: &[String]) -> (String, u8), and a generated shell does the IO.
+`record DIR --args \"-c\"` adds an argument list; record and mutate name flags the source
+has that no list uses (check what one does before recording with it: the original runs).
 
 Several functions in one crate: bridge the first, then `bridge FILE FN --into DIR` for each
 of the others. Each is a unit with its own pub fn, recording and spec; record, diff and

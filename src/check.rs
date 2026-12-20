@@ -161,6 +161,9 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     );
     let _ = writeln!(text, "{}", tally.line());
     let _ = writeln!(text, "Saved to {}", project.cases_path().display());
+    if let Some(h) = crate::program::args_hint(project) {
+        let _ = writeln!(text, "\n{h}");
+    }
     if tally.ok == 0 {
         let _ = writeln!(
             text,

@@ -50,6 +50,9 @@ To port a whole command-line program, `rattle-anything bridge FILE --program --a
 the original runs once per case with stdin and arguments, and stdout plus exit status are
 recorded. Port it as the function `fn NAME(input: &str, args: &[String]) -> (String, u8)`; the
 generated `shell/` binary does the reading and printing, and `diff` and the gate run it too.
+`record DIR --args "-c"` adds an argument list later. When `record` or `mutate` says the
+source names flags that no list uses, read what each does before adding it: recording runs the
+original, so leave out any that write, delete or reach the network.
 
 To port several functions into one crate (they share structs or call each other), bridge the
 first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is

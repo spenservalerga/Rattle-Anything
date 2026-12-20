@@ -717,8 +717,33 @@ fn whole_program_round_trip() {
     assert!(tmp.path().join("wc/shell/src/wc.rs").exists());
     let o = run(&["record", "wc", "--cases", "80"], tmp.path());
     assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("names `-l` that no recorded argument list uses"),
+        "{}",
+        text(&o)
+    );
+    let o = run(
+        &[
+            "record", "wc", "--cases", "160", "--args", "-l", "--args", "-x",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        !text(&o).contains("no recorded argument list uses"),
+        "{}",
+        text(&o)
+    );
+    let manifest = std::fs::read_to_string(tmp.path().join("wc/rattle-anything.json")).unwrap();
+    let m: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        m["original"]["args"],
+        serde_json::json!([[], ["-w", "-c"], ["-x"], ["-l"]]),
+        "{manifest}"
+    );
     let cases =
         std::fs::read_to_string(tmp.path().join("wc/.rattle-anything/cases.jsonl")).unwrap();
+    assert!(cases.contains(r#"["-l"]"#), "{cases}");
     assert!(
         cases.contains(r#"{"ok":["",2]}"#),
         "an unknown flag exits 2: {cases}"

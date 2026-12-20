@@ -274,6 +274,9 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             text.push_str("- STILL PROVES means the contract lets this wrong body through: strengthen the ensures or the spec (and ask the user to relock).\n");
         }
         text.push_str("- missed by cases means the recording never tells the two apart: record with --inputs that reach this line.\n");
+        if let Some(h) = crate::program::args_hint(project) {
+            let _ = writeln!(text, "- {h}");
+        }
     }
     if proofs && !check_proofs {
         text.push_str("\nProofs weren't checked: Rattle's toolchain isn't available here.\n");

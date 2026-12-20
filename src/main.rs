@@ -140,6 +140,10 @@ enum Cmd {
         /// One unit of a project with several (default: every unit).
         #[arg(long)]
         unit: Option<String>,
+        /// For a whole program: an argument list to add to the project and record with, as one
+        /// string (repeatable). The first keeps the run with no arguments as a list of its own.
+        #[arg(long = "args", allow_hyphen_values = true)]
+        program_args: Vec<String>,
     },
     /// Replay the recording against the port and show where they differ.
     Diff {
@@ -382,8 +386,17 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             seed,
             inputs,
             unit,
+            program_args,
         } => {
-            let p = Project::load(&dir)?;
+            let mut p = Project::load(&dir)?;
+            if !program_args.is_empty() {
+                let lists: Vec<Vec<String>> = program_args
+                    .iter()
+                    .map(|a| a.split_whitespace().map(String::from).collect())
+                    .collect();
+                p.add_program_args(unit.as_deref(), &lists)?;
+                p.save()?;
+            }
             let cases = cases.unwrap_or(p.manifest.cases);
             let seed = seed.unwrap_or(p.manifest.seed);
             check::each_unit(&p, unit.as_deref(), |v| {

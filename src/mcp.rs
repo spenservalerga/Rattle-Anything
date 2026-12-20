@@ -36,7 +36,7 @@ fn tools() -> Value {
             "sigs": {"type": "array", "items": {"type": "string"}, "description": "With `all`: signatures for functions whose types can't be inferred, each naming its function"}},
           "required": []}},
         {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
-         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}, "args": {"type": "array", "items": {"type": "string"}, "description": "For a whole program: argument lists (each one string) to add to the project and record with. Recording runs the original, so add only flags whose effect you checked"}}, "required": ["dir"]}},
         {"name": "diff", "description": "Replay the recording against the port and list the cases that differ.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner}, "required": ["dir"]}},
         {"name": "lint", "description": "Find Rattle traps in the port, its specs and BUILD file.",
@@ -149,7 +149,21 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             }
         }
         "record" => {
-            let p = project(args)?;
+            let mut p = project(args)?;
+            let lists: Vec<Vec<String>> = args
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(|x| x.split_whitespace().map(String::from).collect())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !lists.is_empty() {
+                p.add_program_args(s(args, "unit"), &lists)?;
+                p.save()?;
+            }
             let cases = n(args, "cases")
                 .map(|c| c as usize)
                 .unwrap_or(p.manifest.cases);

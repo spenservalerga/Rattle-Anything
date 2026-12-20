@@ -191,7 +191,11 @@ The original runs as a process for each case, so a program in any language works
 extension picks Python, Node (JS or TS) or a Rust file that rustc compiles, and `--program-cmd
 "ruby wc.rb"` names any other command. Inputs are texts that programs trip on (empty, no final
 newline, blank lines, tabs and other whitespace, Unicode, CSV), each tried with every `--args`
-list; `record --inputs FILE` adds real ones, one `[stdin, [args...]]` per line. Stderr isn't
+list; `record --args "-c"` adds an argument list to the project and records with it, and
+`record --inputs FILE` adds real inputs, one `[stdin, [args...]]` per line. When the original's
+source names a flag (a string literal like `"-c"` or `"--words"`) that no list uses, `record`
+and `mutate` name it and the command that adds it. They only suggest it: recording runs the
+original, and a flag like `--delete` is yours to judge. Stderr isn't
 compared, and a crash in the original is behavior to match: a Python traceback is status 1, a
 Rust panic 101.
 
@@ -269,7 +273,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (73), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (74), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -286,8 +290,12 @@ Version 0.2. What has been run:
   written as their task files say: `clamp` from Python (with a `requires` for the inputs where
   the original raises, accepted at the lock), a Rust counting loop, a two-unit crate with a
   struct changed through `&mut`, and a TypeScript function over two enums. `mutate --runner
-  rattle` kills every mutant of the last three. The `wc` program passes it at L0, its shell
-  built through Bazel and replaying all 80 recorded runs. Bazel loads and analyzes the generated modules of a program with its
+  rattle` kills every mutant of the last three. A string function passes at L3 too: Python's
+  `s.count(" ")`, specified over the string's UTF-8 bytes, with 89 of its 200 inputs
+  non-ASCII. The `wc` program passes at L0, its shell built through Bazel and replaying all 80
+  recorded runs, and at L1 (it can't panic): there the prover found that its counters could
+  overflow as `i32`, and they pass as `usize` with a loop invariant that bounds them by the
+  input's length. Bazel loads and analyzes the generated modules of a program with its
   shell, an enum port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
@@ -298,8 +306,8 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Six small functions have been proved end to end at L3, and a whole
-  program at L0. Strings and whole programs above L0 haven't been through the prover yet.
+- **Larger proofs.** Seven small functions, one over strings, have been proved end to end at
+  L3, and a whole program at L1. No real library has been proved whole, and no program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

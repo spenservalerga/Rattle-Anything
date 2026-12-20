@@ -39,6 +39,10 @@
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.
+- `record --args "ARGS"` adds an argument list to a whole program and records with it. When
+  the original's source names a flag (a string literal like `"-l"`) that no list uses,
+  `record` and `mutate` name it and the command that adds it, but leave the choice to the
+  user: recording runs the original. The MCP `record` tool takes `args`.
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.

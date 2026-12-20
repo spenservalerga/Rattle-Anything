@@ -276,6 +276,87 @@ fn run(
     Ok(Ran::Killed(status.to_string()))
 }
 
+/// Flags the source names in string literals, like `"-l"` or `'--verbose'`, sorted and once
+/// each. A program that compares its arguments with them reads them as options.
+pub fn flags_in(source: &str) -> Vec<String> {
+    let b = source.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let q = b[i];
+        if q != b'"' && q != b'\'' && q != b'`' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < b.len() && b[j] != q && b[j] != b'\n' && b[j] != b'\\' {
+            j += 1;
+        }
+        if j < b.len() && b[j] == q {
+            let lit = &source[i + 1..j];
+            if is_flag(lit) && !out.iter().any(|f| f == lit) {
+                out.push(lit.to_string());
+            }
+            i = j + 1;
+        } else {
+            i = j.max(i + 1);
+        }
+    }
+    out.sort();
+    out
+}
+
+fn is_flag(s: &str) -> bool {
+    let body = s.strip_prefix("--").or_else(|| s.strip_prefix('-'));
+    match body {
+        Some(b) => {
+            b.len() <= 30
+                && b.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && b.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }
+        None => false,
+    }
+}
+
+/// For a program whose source names flags that no recorded argument list uses: which they
+/// are, and the command that records with them. Recording runs the original, so the flags are
+/// only suggested: one like `--delete` is the user's to try.
+pub fn args_hint(project: &crate::project::Project) -> Option<String> {
+    if !project.is_program() {
+        return None;
+    }
+    let source = std::fs::read_to_string(project.original_path()?).ok()?;
+    let used = &project.manifest.original.args;
+    let missing: Vec<String> = flags_in(&source)
+        .into_iter()
+        .filter(|f| !used.iter().any(|a| a.iter().any(|x| x == f)))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let mut cmd = format!("rattle-anything record {}", project.dir.display());
+    if project.is_multi() {
+        cmd.push_str(&format!(" --unit {}", project.manifest.unit));
+    }
+    for f in &missing {
+        cmd.push_str(&format!(" --args {f}"));
+    }
+    Some(format!(
+        "The original's source names {} that no recorded argument list uses{}. Check what each does (recording runs the original), then record with the safe ones: `{cmd}`",
+        missing
+            .iter()
+            .map(|f| format!("`{f}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        if used.is_empty() {
+            ": every case runs it with no arguments"
+        } else {
+            ""
+        }
+    ))
+}
+
 /// The generated shell: reads stdin and the arguments, calls the port, prints its output and
 /// exits with its status. It uses only what Rattle's standard library has.
 pub fn shell_source(name: &str) -> String {
@@ -318,6 +399,14 @@ fn main() -> ExitCode {{
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_flags_in_string_literals() {
+        let src = r#"match a.as_str() { "-l" => l = true, "--words" => w = true, "x" => {} }
+if arg == '-c' or arg == "-" or arg == "--" or arg == "-1": pass
+print("a - b", "--no-color", `-v`, "--weird flag", "-l")"#;
+        assert_eq!(flags_in(src), ["--no-color", "--words", "-c", "-l", "-v"]);
+    }
 
     #[test]
     fn answers_with_output_and_status() {
