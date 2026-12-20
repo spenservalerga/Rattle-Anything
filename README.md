@@ -236,7 +236,9 @@ checks them all, and passes only if each does. One lock covers every unit's cont
 
 Python, TypeScript/JavaScript, Rust, Go and C originals are recorded by built-in harnesses: a
 Go function is copied into a throwaway `main` package beside a generated harness, and a C file
-is `#include`d by one (`explain go`, `explain c`). A whole program in any language needs only
+is `#include`d by one (`explain go`, `explain c`). Both read the file's structs; a pointer to
+one, a Go slice the body changes, or a C `(T *xs, size_t n)` pair is compared after the call,
+and a Go method is bridged as `Type.Method`. A whole program in any language needs only
 the command that runs it (`--program-cmd`). For a function in any other language, write a
 small program that reads cases on stdin and answers on stdout in the
 wire format, and pass it with `--original-cmd`:
