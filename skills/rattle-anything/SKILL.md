@@ -54,7 +54,8 @@ generated `shell/` binary does the reading and printing, and `diff` and the gate
 To port several functions into one crate (they share structs or call each other), bridge the
 first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is
 a unit with its own `pub fn`, recording and spec (`bridge FILE --all` bridges every function of
-a file that has an inferable signature at once, and lists the rest); `record`, `diff` and `mutate` take `--unit
+a file that has an inferable signature at once, and lists the rest; give those one `--sig`
+each); `record`, `diff` and `mutate` take `--unit
 NAME` to work on one, and the gate checks every unit.
 
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's

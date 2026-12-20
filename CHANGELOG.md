@@ -59,6 +59,8 @@
   compiler through `rattle build --unproved`, without Bazel, compiling the standard library
   from `RATTLE_HOME`. It runs Rattle's dialect and semantics but checks no proof, so the gate
   never passes on it.
+- `bridge FILE --all` takes one `--sig` for each function whose types can't be inferred (the
+  MCP tool takes `sigs`), and refuses a `--sig` that names none of the file's functions.
 - `status [DIR]` (and the MCP `status` tool): each unit's recording and port, the last diff
   and gate, the contract lock, and the next step.
 - Rust type aliases without parameters are spelled out in signatures and in the port's copy

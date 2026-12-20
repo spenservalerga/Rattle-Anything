@@ -62,8 +62,9 @@ enum Cmd {
         /// The function to port.
         function: Option<String>,
         /// The Rattle signature, when it can't be inferred: "fn clamp(x: i64, lo: i64, hi: i64) -> i64".
+        /// With --all, repeat it for each function that needs one.
         #[arg(long)]
-        sig: Option<String>,
+        sig: Vec<String>,
         /// safe, panic-free, total or correct (0-3). `explain ladder` describes each.
         #[arg(long, default_value = "safe")]
         level: String,
@@ -111,7 +112,7 @@ enum Cmd {
         program_args: Vec<String>,
         /// Port every top-level function in FILE whose signature can be inferred, as units of
         /// one project (default folder: rattle/<file stem>-rt; with --into, that project).
-        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "sig", "original_cmd"])]
+        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "original_cmd"])]
         all: bool,
     },
     /// Internal: run a program once for each case on stdin (wire format), for program units.
@@ -303,8 +304,14 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     program_cmd: None,
                     program_args: vec![],
                 };
-                return Ok(Some(scaffold::bridge_all(args, into)?));
+                return Ok(Some(scaffold::bridge_all(args, into, &sig)?));
             }
+            if sig.len() > 1 {
+                bail!(
+                    "--sig takes one signature, except with --all, where each names its function"
+                );
+            }
+            let sig = sig.into_iter().next();
             if let Some(dir) = refresh {
                 let mut p = Project::load(&dir)?;
                 if let Some(h) = rattle_home {

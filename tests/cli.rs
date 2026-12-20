@@ -896,6 +896,48 @@ fn bridge_all_ports_every_function_it_can() {
         assert!(o.status.success(), "{}", text(&o));
         assert!(text(&o).contains("== push_sorted"), "{}", text(&o));
     }
+
+    // An untyped file, with one signature given.
+    if has("python3") {
+        std::fs::write(
+            tmp.path().join("untyped.py"),
+            "def double(x):\n    return 2 * x\n\ndef halve(x):\n    return x // 2\n",
+        )
+        .unwrap();
+        let o = run(
+            &[
+                "bridge",
+                "untyped.py",
+                "--all",
+                "--out",
+                "u",
+                "--sig",
+                "fn double(x: i32) -> i64",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("ported   fn double(x: i32) -> i64"),
+            "{}",
+            text(&o)
+        );
+        assert!(text(&o).contains("skipped  halve"), "{}", text(&o));
+        let o = run(
+            &[
+                "bridge",
+                "untyped.py",
+                "--all",
+                "--out",
+                "v",
+                "--sig",
+                "fn tripple(x: i32) -> i64",
+            ],
+            tmp.path(),
+        );
+        assert!(!o.status.success());
+        assert!(text(&o).contains("double, halve"), "{}", text(&o));
+    }
 }
 
 #[test]

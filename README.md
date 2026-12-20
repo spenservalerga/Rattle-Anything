@@ -207,12 +207,15 @@ rattle-anything bridge geometry.py midpoint --into rattle/inventory-rt   # origi
 ```
 
 Or port every function and method of a file at once. Those whose signature can't be inferred
-(a Python function without type hints, say) are listed with the reason, to add later with
-`--sig` and `--into`:
+(a Python function without type hints, say) are listed with the reason. Give their
+signatures with one `--sig` each, now or later with `--into`:
 
 ```sh
 rattle-anything bridge geometry.py --all            # rattle/geometry-rt, one unit per function
 rattle-anything bridge more.py --all --into rattle/geometry-rt
+rattle-anything bridge colorsys.py --all \
+    --sig "fn rgb_to_hsv(r: f64, g: f64, b: f64) -> (f64, f64, f64)" \
+    --sig "fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64)"
 ```
 
 A method is named `Type.method`, from a Python class (a dataclass or named tuple, or any class

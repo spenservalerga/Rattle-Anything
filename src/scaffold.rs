@@ -178,13 +178,7 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
             "{lang} has no Result to pass in: a Result parameter can only be recorded from a Rust original or --original-cmd"
         );
     }
-    // Go's exported names are capitalized; the port's function is in snake case.
-    let expected = match (sig::split_method(&a.function), lang.as_str()) {
-        (Some((ty, method)), "go") => sig::method_unit(ty, &crate::native::snake_case(method)),
-        (Some((ty, method)), _) => sig::method_unit(ty, method),
-        (None, "go") => crate::native::snake_case(&a.function),
-        _ => a.function.clone(),
-    };
+    let expected = expected_unit(&lang, &a.function);
     if sig.name != expected && sig.name != format!("{expected}_") {
         bail!(
             "the signature names `{}`, but the port's function for `{}` is `{expected}`",
@@ -313,13 +307,15 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
 /// Ports every top-level function of one file whose signature can be inferred: the first makes
 /// the project (or they all join the one in `into`), and each is a unit of the same port. The
 /// others are listed with the reason, to bridge one at a time with `--sig`.
-pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
+/// `sigs`: signatures given for functions whose types can't be inferred, each naming its
+/// function's port (`fn rgb_to_hsv(..)`, or `fn counter_bump(..)` for `Counter.bump`).
+pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Result<Report> {
     let Some(path) = a.original.clone() else {
         bail!("--all needs the original's file: rattle-anything bridge FILE --all");
     };
     if a.program || a.sig.is_some() || a.original_cmd.is_some() {
         bail!(
-            "--all ports each function by the signature its source gives: it takes no --sig, --original-cmd or --program"
+            "--all ports each function by the signature its source gives, or one --sig per function: it takes no --original-cmd or --program"
         );
     }
     let lang = match &a.lang {
@@ -331,6 +327,24 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
     let text =
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let names = crate::analyze::functions_in(&lang, &text);
+    // Each given signature must name one of the file's functions.
+    let mut given: Vec<(String, String)> = Vec::new();
+    for s in sigs {
+        let name = signature_name(s)
+            .with_context(|| format!("can't read the function's name in --sig \"{s}\""))?;
+        if !names.iter().any(|n| {
+            let e = expected_unit(&lang, n);
+            e == name || format!("{e}_") == name
+        }) {
+            let ports: Vec<String> = names.iter().map(|n| expected_unit(&lang, n)).collect();
+            bail!(
+                "--sig names `{name}`, which isn't the port of any function in {}: those are {}",
+                path.display(),
+                ports.join(", ")
+            );
+        }
+        given.push((name, s.clone()));
+    }
     if names.is_empty() {
         if text.contains("def main(") || text.contains("fn main(") || text.contains("func main(") {
             bail!(
@@ -361,6 +375,11 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>) -> Result<Report> {
         one.function = name.clone();
         one.out = Some(out.clone());
         one.lang = Some(lang.clone());
+        let unit = expected_unit(&lang, &name);
+        one.sig = given
+            .iter()
+            .find(|(n, _)| *n == unit || *n == format!("{unit}_"))
+            .map(|(_, s)| s.clone());
         // Resolve first, so that a function that can't be ported leaves nothing behind.
         let sig = match resolve(&one) {
             Ok(r) => r.sig,
@@ -441,6 +460,24 @@ fn rust_original(lang: &str, function: &str, source: Option<&str>) -> Option<Str
             .map(|item| sig::expand_rust_aliases(source, &item)),
         None => Some(source.to_string()),
     }
+}
+
+/// The name of the port's function for `function` of a `lang` original. Go's exported names
+/// are capitalized, and the port's function is in snake case; a method `Type.m` is `type_m`.
+fn expected_unit(lang: &str, function: &str) -> String {
+    match (sig::split_method(function), lang) {
+        (Some((ty, method)), "go") => sig::method_unit(ty, &crate::native::snake_case(method)),
+        (Some((ty, method)), _) => sig::method_unit(ty, method),
+        (None, "go") => crate::native::snake_case(function),
+        _ => function.to_string(),
+    }
+}
+
+/// `fn NAME(..) -> ..` → NAME.
+fn signature_name(sig: &str) -> Option<String> {
+    let rest = sig.trim().strip_prefix("fn ")?;
+    let name = rest.split(['(', '<']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 fn first_line(s: &str) -> String {

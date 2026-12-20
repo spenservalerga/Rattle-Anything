@@ -32,7 +32,8 @@ fn tools() -> Value {
             "args": {"type": "array", "items": {"type": "string"}, "description": "For a program: argument lists to try each generated input with, each as one string, e.g. \"-l -w\""},
             "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"},
-            "all": {"type": "boolean", "description": "Port every top-level function in `original` as units of one project; `function` is then left out"}},
+            "all": {"type": "boolean", "description": "Port every top-level function in `original` as units of one project; `function` is then left out"},
+            "sigs": {"type": "array", "items": {"type": "string"}, "description": "With `all`: signatures for functions whose types can't be inferred, each naming its function"}},
           "required": []}},
         {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}}, "required": ["dir"]}},
@@ -129,7 +130,18 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 if s(args, "function").is_some() {
                     bail!("`all` ports every function: leave `function` out");
                 }
-                return scaffold::bridge_all(a, s(args, "into").map(PathBuf::from));
+                let mut sigs: Vec<String> = args
+                    .get("sigs")
+                    .and_then(|t| t.as_array())
+                    .map(|t| {
+                        t.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut a = a;
+                sigs.extend(a.sig.take());
+                return scaffold::bridge_all(a, s(args, "into").map(PathBuf::from), &sigs);
             }
             match s(args, "into") {
                 Some(dir) => scaffold::add_unit(Path::new(dir), a),
