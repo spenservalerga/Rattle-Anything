@@ -33,6 +33,9 @@
   included) are read from the file, a `*P` parameter is `&mut P`, and `Type.Method` bridges
   a method with its receiver as the first parameter. A slice parameter whose elements the
   body changes is inferred `&mut [T]`. `bridge FILE.go --all` skips `go test` functions.
+- **C structs:** a C original's structs (`struct NAME {..}` and typedefs, nested ones
+  included) pass by value as `&P`, through a `const` pointer as `&P`, and through any other
+  pointer as `&mut P`, compared after the call. A struct can be returned by value.
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.

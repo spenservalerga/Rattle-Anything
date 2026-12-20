@@ -16,10 +16,22 @@ The original must compile on its own with the C standard library.
 | `const char *s` | `s: &str` (a string holding a NUL byte can't be passed, so such inputs are left out) |
 | `const T *xs, size_t n` | `xs: &[T]`, the length taken from the slice |
 | `T *xs, size_t n` | `xs: &mut [T]`, compared by its contents after the call |
+| `struct point p`, a struct of the file by value | `p: &Point` |
+| `const struct point *p` | `p: &Point` |
+| `struct point *p` (not const) | `p: &mut Point`, compared after the call |
 
-A return type is an integer, `bool`, `double`, `void`, or `char *` (read as a string). Other
-shapes (structs, pointers without a length, output pointers, callbacks) need a wrapper
-function in C with one of these signatures, or `--original-cmd`.
+A return type is an integer, `bool`, `double`, `void`, `char *` (read as a string), or one of
+the file's structs by value.
+
+Structs are read from `struct NAME { .. };` and `typedef struct [TAG] { .. } NAME;` in the
+file. Their fields must be the scalars above or another of these structs; a struct with a
+pointer, array or bit field is left out. The Rattle name is the typedef's name, or else the
+tag, in CamelCase without a trailing `_t`. A name that would shadow `Box`, `Vec`, `String`,
+`Option` or `Result` gets a `T`: `box_t` is `BoxT`. Field names stay as they are, with a `_`
+after a Rust keyword.
+
+Other shapes (arrays of structs, pointers without a length, output pointers to scalars,
+callbacks) need a wrapper function in C with one of these signatures, or `--original-cmd`.
 
 ## Semantics that make recorded cases differ
 

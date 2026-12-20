@@ -224,6 +224,121 @@ fn c_base(ty: &str) -> String {
 pub struct CProto {
     pub ret: String,
     pub params: Vec<CParam>,
+    /// The file's structs.
+    pub structs: Vec<CStruct>,
+}
+
+/// A C struct of the file: how C spells it, its Rattle name, and its fields' C names and
+/// types.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CStruct {
+    /// `struct point`, and a typedef's name, `Point`.
+    pub c: Vec<String>,
+    pub rust: String,
+    pub fields: Vec<(String, String)>,
+}
+
+/// The struct of `structs` that the C type `base` (from `c_base`) names.
+fn c_struct<'a>(structs: &'a [CStruct], base: &str) -> Option<&'a CStruct> {
+    structs.iter().find(|st| st.c.iter().any(|c| c == base))
+}
+
+/// The struct of `structs` with Rattle name `rust`.
+fn c_struct_named<'a>(structs: &'a [CStruct], rust: &str) -> Result<&'a CStruct> {
+    structs
+        .iter()
+        .find(|st| st.rust == rust)
+        .with_context(|| format!("no C struct for `{rust}`"))
+}
+
+/// `struct NAME { .. };` and `typedef struct [TAG] { .. } NAME;` in C source. Fields are
+/// `TYPE a, b;` lines without pointers, arrays or bit fields.
+pub fn c_structs(source: &str) -> Vec<CStruct> {
+    let code = without_comments(source);
+    let mut out: Vec<CStruct> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "struct", from) {
+        from = at + 6;
+        let rest = &code[from..];
+        let tag: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+            .collect();
+        let after_tag = rest.trim_start()[tag.len()..].trim_start();
+        if !after_tag.starts_with('{') {
+            continue;
+        }
+        let open = code.len() - after_tag.len();
+        let Some(close) = matching_paren(&code, open) else {
+            continue;
+        };
+        from = close;
+        let typedef = code[..at].trim_end().ends_with("typedef");
+        let alias: String = if typedef {
+            code[close + 1..]
+                .trim_start()
+                .chars()
+                .take_while(|c| *c == '_' || c.is_ascii_alphanumeric())
+                .collect()
+        } else {
+            String::new()
+        };
+        let mut c = Vec::new();
+        if !tag.is_empty() {
+            c.push(format!("struct {tag}"));
+        }
+        if !alias.is_empty() {
+            c.push(alias.clone());
+        }
+        let Some(name) = [&alias, &tag].into_iter().find(|n| !n.is_empty()) else {
+            continue;
+        };
+        let name = name.strip_suffix("_t").unwrap_or(name);
+        let mut fields = Vec::new();
+        let mut plain = true;
+        for decl in code[open + 1..close].split(';') {
+            let decl = decl.trim();
+            if decl.is_empty() {
+                continue;
+            }
+            if decl.contains(['*', '[', ':', '(', '{']) {
+                plain = false;
+                break;
+            }
+            let items = split_top(decl);
+            let first: Vec<&str> = items[0].split_whitespace().collect();
+            if first.len() < 2 {
+                plain = false;
+                break;
+            }
+            let ty = first[..first.len() - 1].join(" ");
+            fields.push((first[first.len() - 1].to_string(), ty.clone()));
+            for item in &items[1..] {
+                fields.push((item.trim().to_string(), ty.clone()));
+            }
+        }
+        if plain && !fields.is_empty() {
+            // A name that would shadow one of Rust's prelude types gets a `T`.
+            let mut rust = crate::sig::camel_case(name);
+            if matches!(
+                rust.as_str(),
+                "Box" | "Vec" | "String" | "Option" | "Result" | "Some" | "None" | "Ok" | "Err"
+            ) {
+                rust.push('T');
+            }
+            out.push(CStruct { c, rust, fields });
+        }
+    }
+    out
+}
+
+/// The Rattle type of a C struct field or by-value parameter: a scalar, or another struct.
+fn c_value(base: &str, structs: &[CStruct]) -> Result<String> {
+    match c_struct(structs, base) {
+        Some(st) => Ok(st.rust.clone()),
+        None => c_scalar(base),
+    }
 }
 
 /// Finds the definition of `name` in C source: the occurrence of `name(...)` followed by `{`.
@@ -270,7 +385,11 @@ pub fn c_proto(source: &str, name: &str) -> Result<CProto> {
                 });
             }
         }
-        return Ok(CProto { ret, params });
+        return Ok(CProto {
+            ret,
+            params,
+            structs: c_structs(source),
+        });
     }
     bail!("no definition of `{name}(...) {{` in the C source")
 }
@@ -336,13 +455,25 @@ fn c_scalar(base: &str) -> Result<String> {
 /// size_t n` becomes `p: &mut [T]`, and `const char *s` becomes `s: &str`.
 pub fn infer_c(source: &str, name: &str) -> Result<Signature> {
     let proto = c_proto(source, name)?;
+    let structs = &proto.structs;
     let mut params = Vec::new();
     let mut i = 0;
     while i < proto.params.len() {
         let p = &proto.params[i];
         let pname = rust_name(&p.name);
+        let st = c_struct(structs, &p.base());
         match p.pointers() {
+            0 if st.is_some() => params.push(format!("{pname}: &{}", st.unwrap().rust)),
             0 => params.push(format!("{pname}: {}", c_scalar(&p.base())?)),
+            // A pointer to one struct: changed through it unless it is const.
+            1 if st.is_some() => {
+                let rust = &st.unwrap().rust;
+                if p.is_const() {
+                    params.push(format!("{pname}: &{rust}"));
+                } else {
+                    params.push(format!("{pname}: &mut {rust}"));
+                }
+            }
             1 if p.base() == "char" && p.is_const() => params.push(format!("{pname}: &str")),
             1 => {
                 let len = proto.params.get(i + 1);
@@ -377,11 +508,25 @@ pub fn infer_c(source: &str, name: &str) -> Result<Signature> {
     } else if ret_base == "void" {
         String::new()
     } else {
-        format!(" -> {}", c_scalar(&ret_base)?)
+        format!(" -> {}", c_value(&ret_base, structs)?)
     };
+    // The structs as Rust declarations, fields in the same order.
+    let mut env = Vec::new();
+    for st in structs {
+        let mut fs = Vec::new();
+        for (f, t) in &st.fields {
+            match c_value(&c_base(t), structs) {
+                Ok(rt) => fs.push((rust_name(f), rt)),
+                Err(_) => break,
+            }
+        }
+        if fs.len() == st.fields.len() {
+            env.push(crate::sig::StructDecl::new(&st.rust, fs));
+        }
+    }
     Signature::parse_with(
         &format!("fn {}({}){ret}", rust_name(name), params.join(", ")),
-        &[],
+        &env,
     )
 }
 
@@ -436,8 +581,47 @@ fn c_read(ty: &Ty, c_base: &str) -> Result<String> {
     })
 }
 
-fn c_put(ty: &Ty, expr: &str) -> Result<String> {
+/// C statements that read a value of `ty` into the lvalue `into`, whose C type is `c_base`.
+fn c_read_into(ty: &Ty, into: &str, base: &str, structs: &[CStruct]) -> Result<String> {
     Ok(match ty {
+        Ty::Struct { name, fields, .. } => {
+            let st = c_struct_named(structs, name)?;
+            let mut out = String::from("ra_expect(&p, '{'); ");
+            for (k, ((_, fty), (cname, cty))) in fields.iter().zip(&st.fields).enumerate() {
+                if k > 0 {
+                    out.push_str("ra_expect(&p, ','); ");
+                }
+                out.push_str(&c_read_into(
+                    fty,
+                    &format!("{into}.{cname}"),
+                    &c_base(cty),
+                    structs,
+                )?);
+            }
+            out.push_str("ra_expect(&p, '}'); ");
+            out
+        }
+        Ty::Ref(inner) => c_read_into(inner, into, base, structs)?,
+        other => format!("{into} = {}; ", c_read(other, base)?),
+    })
+}
+
+fn c_put(ty: &Ty, expr: &str, structs: &[CStruct]) -> Result<String> {
+    Ok(match ty {
+        Ty::Struct { name, fields, .. } => {
+            let st = c_struct_named(structs, name)?;
+            let mut out = String::from("putchar('{'); ");
+            for (k, ((_, fty), (cname, _))) in fields.iter().zip(&st.fields).enumerate() {
+                if k > 0 {
+                    out.push_str("putchar(','); ");
+                }
+                out.push_str(&c_put(fty, &format!("({expr}).{cname}"), structs)?);
+                out.push(' ');
+            }
+            out.push_str("putchar('}');");
+            out
+        }
+        Ty::Ref(inner) => c_put(inner, expr, structs)?,
         Ty::Int(k) if k.signed() => format!("printf(\"%lld\", (long long)({expr}));"),
         Ty::Int(_) => format!("printf(\"%llu\", (unsigned long long)({expr}));"),
         Ty::Bool => format!("putchar(({expr}) ? 't' : 'f');"),
@@ -510,11 +694,27 @@ pub fn c_harness(
                 args.push(format!("({len_ty})n{i}"));
                 ci += 2;
                 if param.mutable {
-                    let put = c_put(elem, &format!("a{i}[k]"))?;
+                    let put = c_put(elem, &format!("a{i}[k]"), &proto.structs)?;
                     let _ = writeln!(
                         after,
                         "            putchar(','); putchar('['); for (size_t k = 0; k < n{i}; k++) {{ if (k) putchar(','); {put} }} putchar(']');\n"
                     );
+                }
+            }
+            Ty::Struct { .. } | Ty::Ref(_) => {
+                // A struct, by value or through a pointer to one read in full.
+                let base = cp.base();
+                let read = c_read_into(&param.ty, &format!("a{i}"), &base, &proto.structs)?;
+                let _ = writeln!(s, "        {base} a{i}; {read}");
+                args.push(if cp.pointers() == 1 {
+                    format!("&a{i}")
+                } else {
+                    format!("a{i}")
+                });
+                ci += 1;
+                if param.mutable {
+                    let put = c_put(&param.ty, &format!("a{i}"), &proto.structs)?;
+                    let _ = writeln!(after, "            putchar(','); {put}\n");
                 }
             }
             other => {
@@ -552,7 +752,7 @@ pub fn c_harness(
         if matches!(sig.ret, Ty::Str { .. }) {
             s.push_str("        if (r == NULL) { printf(\"\\n\"); fflush(stdout); continue; }\n");
         }
-        let _ = writeln!(s, "        {}", c_put(&sig.ret, "r")?);
+        let _ = writeln!(s, "        {}", c_put(&sig.ret, "r", &proto.structs)?);
     }
     s.push_str(&after);
     if multi {
@@ -1378,6 +1578,37 @@ mod tests {
         let proto = go_proto(&src, "Tally.Bump").unwrap();
         let h = go_harness(&sig, "Tally.Bump", &proto).unwrap();
         assert!(h.contains("a0.Bump("), "{h}");
+    }
+
+    #[test]
+    fn reads_c_structs() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/originals/rect.c"),
+        )
+        .unwrap();
+        let structs = c_structs(&src);
+        assert_eq!(structs.len(), 2);
+        assert_eq!(structs[0].rust, "Point");
+        assert_eq!(structs[0].c, ["struct point"]);
+        // `int32_t x, y;` is two fields.
+        assert_eq!(structs[0].fields.len(), 2);
+        // `box_t` loses its `_t`, then gains a `T` so as not to shadow Rust's `Box`.
+        assert_eq!(structs[1].rust, "BoxT");
+        assert_eq!(structs[1].c, ["box_t"]);
+        assert_eq!(
+            infer_c(&src, "mid").unwrap().to_string(),
+            "fn mid(a: &Point, b: &Point) -> Point"
+        );
+        assert_eq!(
+            infer_c(&src, "grow").unwrap().to_string(),
+            "fn grow(b: &mut BoxT, k: i32) -> bool"
+        );
+        assert_eq!(
+            infer_c(&src, "area").unwrap().to_string(),
+            "fn area(b: &BoxT) -> i64"
+        );
+        // A struct with a pointer field isn't read.
+        assert!(c_structs("struct s { char *name; int n; };").is_empty());
     }
 
     #[test]

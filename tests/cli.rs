@@ -282,7 +282,10 @@ fn mcp_lists_tools_without_a_lock_tool() {
 
 #[test]
 fn analyze_ranks_examples() {
-    let o = run(&["--json", "analyze", "examples/originals"], &repo());
+    let o = run(
+        &["--json", "analyze", "examples/originals", "--limit", "100"],
+        &repo(),
+    );
     assert!(o.status.success());
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     let names: Vec<&str> = v["result"]["candidates"]
@@ -643,6 +646,32 @@ fn c_and_go_originals_round_trip() {
         fill_port(&tmp.path().join("s/src/lib.rs"), "    xs.sort();");
         let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
         assert!(o.status.success(), "{}", text(&o));
+
+        // Structs: by value, nested, and through const and non-const pointers.
+        let orig = repo().join("examples/originals/rect.c");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "grow", "--out", "r"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn grow(b: &mut BoxT, k: i32) -> bool"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "r", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let good = "    if b.open {\n        return false;\n    }\n    b.lo.x = b.lo.x.wrapping_sub(k);\n    b.lo.y = b.lo.y.wrapping_sub(k);\n    b.hi.x = b.hi.x.wrapping_add(k);\n    b.hi.y = b.hi.y.wrapping_add(k);\n    true";
+        fill_port(&tmp.path().join("r/src/lib.rs"), good);
+        let o = run(&["diff", "r", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets one corner is caught through the box after the call.
+        fill_port(
+            &tmp.path().join("r/src/lib.rs"),
+            &good.replace("    b.hi.y = b.hi.y.wrapping_add(k);\n", ""),
+        );
+        let o = run(&["diff", "r", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     } else {
         eprintln!("skipped the C half: needs cc and rustc");
     }

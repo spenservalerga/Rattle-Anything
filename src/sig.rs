@@ -2237,7 +2237,7 @@ fn ts_enums(source: &str, code: &str) -> Vec<StructDecl> {
 }
 
 /// A string as a variant name: `"up-left"` is `UpLeft`, `"2d"` is `V2d`, `""` is `Empty`.
-fn camel_case(lit: &str) -> String {
+pub fn camel_case(lit: &str) -> String {
     let mut out = String::new();
     let mut upper = true;
     for c in lit.chars() {
