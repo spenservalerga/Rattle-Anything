@@ -138,15 +138,18 @@ turns those warnings into checks:
 | Runner | What it does | What it proves |
 | --- | --- | --- |
 | `rattle` | builds the harness and port with Rattle through Bazel, then `bazel build //:port` | behavior, and every proof |
-| `unproved` | compiles the standard library, port and harness with Rattle's compiler through `rattle build --unproved`, without Bazel | behavior, in Rattle's dialect and semantics; no proofs |
+| `unproved` | compiles the port and harness with Rattle's compiler step by step, as Rattle's bootstrap does, and links them with `--unproved`, without Bazel | behavior, in Rattle's dialect and semantics; no proofs |
 | `preview` | strips contracts, ghost code, `prove!` and Rattle's marks, and compiles with rustc, overflow checks on | behavior only |
 | `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
 through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
 so the preview exists to get behavior right first, and proofs follow. `unproved` needs the
-compiler but not Bazel (`RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose library sources it
-compiles), for code that only Rattle can compile.
+compiler but not Bazel: `RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose standard library
+it compiles once per compiler into `~/.cache/rattle-anything` (`RATTLE_ANYTHING_CACHE` moves it).
+The bootstrap's first stage is enough (`build/stage1/bootstrap`, about a third of the
+bootstrap's time), so Rattle's own compiler can run a port's behavior long before proofs can be
+checked.
 
 A Rattle panic aborts the process with SIGILL, and there is no unwinding. Each harness reports
 a failure by dying, and the runner marks the case that had no answer and restarts after it.
@@ -263,7 +266,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (70), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (71), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -271,16 +274,21 @@ Version 0.2. What has been run:
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
+- **Rattle's own compiler, without proofs.** With the stage-1 compiler of a Rattle bootstrap,
+  the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
+  behavior steps, mutation testing), and generated ports and harnesses from all six languages:
+  Rust structs, enums and methods; Python and TypeScript structs and enums; Go strings,
+  `Result`, `char`, tuples and slices; C structs behind pointers; and the `wc` program with
+  its shell. Each harness compiled as generated, and every hand-written port matched.
 
 What hasn't, yet:
 
-- **Rattle's own toolchain.** The `rattle` and `unproved` runners, the generated Bazel modules
-  and harness, and the shipped example's spec and proof haven't been built with Rattle's
-  compiler. They follow
-  Rattle's guide, skills and tests (the example mirrors the guide's own `max`), and the
-  harness sticks to library calls that Rattle's standard library has, but until a run with
-  Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
-  toolchain are very welcome.
+- **Proofs with Rattle's own toolchain.** The `rattle` runner, the generated Bazel modules and
+  the shipped example's spec and proof haven't been through Rattle's prover or Bazel: Bazel
+  needs bcr.bazel.build, which the machine that ran the rest couldn't reach. They follow
+  Rattle's guide, skills and tests (the example mirrors the guide's own `max`), but until a
+  run with Rattle confirms them, treat them as unchecked. Reports from anyone with a
+  bootstrapped toolchain and Bazel are very welcome.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

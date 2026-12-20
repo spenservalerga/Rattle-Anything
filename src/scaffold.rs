@@ -263,6 +263,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     if project.view(project.manifest.units.len()).is_program() {
         port.push_str(&program_doc(&sig.name));
     }
+    port.push_str(&const_items(&sig, rust_original, &port.clone()));
     port.push_str(&unit_item(level, &sig, rust_original, &from));
     std::fs::write(&root, port)?;
     let specs = dir.join("specs/Lib.antt");
@@ -759,7 +760,52 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     if project.is_program() {
         s.push_str(&program_doc(&sig.name));
     }
+    s.push_str(&const_items(sig, rust_original, ""));
     s.push_str(&unit_item(level, sig, rust_original, &from));
+    s
+}
+
+/// The Rust original's top-level consts that the unit's copied function uses, directly or
+/// through another const, in the original's order, leaving out those that `existing` (the
+/// port's text) already declares.
+fn const_items(sig: &Signature, rust_original: Option<&str>, existing: &str) -> String {
+    let Some(src) = rust_original else {
+        return String::new();
+    };
+    let Some(f) = source::find_fn(src, &sig.name) else {
+        return String::new();
+    };
+    let consts = sig::rust_consts(src);
+    let declared: Vec<String> = sig::rust_consts(existing)
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    let mut used = source::mask(&src[f.item_start..=f.body_close]);
+    let mut picked = vec![false; consts.len()];
+    loop {
+        let mut grew = false;
+        for (i, (name, text)) in consts.iter().enumerate() {
+            if !picked[i] && sig::uses_name(&used, name) {
+                picked[i] = true;
+                used.push('\n');
+                used.push_str(&source::mask(text));
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    let mut s = String::new();
+    for (i, (name, text)) in consts.iter().enumerate() {
+        if picked[i] && !declared.contains(name) {
+            s.push_str(&sig::expand_rust_aliases(src, text));
+            s.push('\n');
+        }
+    }
+    if !s.is_empty() {
+        s.push('\n');
+    }
     s
 }
 

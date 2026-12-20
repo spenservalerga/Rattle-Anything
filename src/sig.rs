@@ -1291,6 +1291,64 @@ fn rust_aliases(source: &str) -> Vec<(String, String)> {
     out
 }
 
+/// The `const` items of Rust code at its own top level (not inside a block), as
+/// `(name, item)` with the item rewritten as `const NAME: T = value;`.
+pub fn rust_consts(source: &str) -> Vec<(String, String)> {
+    let code = crate::source::mask(source);
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "const", from) {
+        from = at + 5;
+        let depth = code[..at].matches('{').count() as i64 - code[..at].matches('}').count() as i64;
+        if depth != 0 {
+            continue;
+        }
+        // The `;` that ends the item, past any block in its value.
+        let mut d = 0i64;
+        let mut end = None;
+        for (i, &c) in b.iter().enumerate().skip(from) {
+            match c {
+                b'{' | b'(' | b'[' => d += 1,
+                b'}' | b')' | b']' => d -= 1,
+                b';' if d == 0 => {
+                    end = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+            if d < 0 {
+                break;
+            }
+        }
+        let Some(end) = end else { continue };
+        let Some((name, rest)) = source[from..end].split_once(':') else {
+            continue; // `const fn`, or a const generic
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.bytes().all(crate::source::is_ident_byte) {
+            continue;
+        }
+        out.push((name.to_string(), format!("const {name}:{rest};")));
+        from = end;
+    }
+    out
+}
+
+/// Whether `code` (masked) names `name` on its own: not as a path's last segment
+/// (`u8::MAX`) or a field (`x.len`).
+pub fn uses_name(code: &str, name: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(code, name, from) {
+        let before = code[..at].trim_end();
+        if !before.ends_with("::") && !before.ends_with('.') {
+            return true;
+        }
+        from = at + name.len();
+    }
+    false
+}
+
 /// `text` (a Rust header) with the file's type aliases spelled out, so that
 /// `-> HammingResult` reads as `-> Result<usize, StrSimError>`.
 pub fn expand_rust_aliases(source: &str, text: &str) -> String {
@@ -1575,6 +1633,9 @@ pub fn rust_method_as_fn(source: &str, ty: &str, method: &str) -> Option<String>
         let item = format!("{prefix}{new_header}{rest}");
         let item = replace_word(&item, "Self", ty);
         let item = replace_word(&item, "self", &recv);
+        // Out of the `impl`, an associated const the method uses (`Self::MAX`) becomes a
+        // top-level one (`STACK_MAX`), placed before the function.
+        let (consts, item) = hoist_assoc_consts(source, ty, item);
         // Out of the `impl` block, one level of indentation goes.
         let before = block[..f.item_start].rsplit('\n').next().unwrap_or("");
         let indent = if before.trim().is_empty() && !before.is_empty() {
@@ -1595,12 +1656,75 @@ pub fn rust_method_as_fn(source: &str, ty: &str, method: &str) -> Option<String>
             };
             out.push_str(&line[cut..]);
         }
-        return Some(out);
+        return Some(format!("{consts}{out}"));
     }
     None
 }
 
 /// `text` with each whole-word `word` outside strings and comments replaced.
+/// The associated consts of `ty` (in its inherent `impl` blocks) that `item` names as
+/// `ty::NAME`, renamed `TY_NAME` in `item`, and declared as top-level consts.
+fn hoist_assoc_consts(source: &str, ty: &str, mut item: String) -> (String, String) {
+    let code = crate::source::mask(source);
+    let mut assoc = Vec::new();
+    let mut from = 0;
+    while let Some(at) = crate::source::find_word(&code, "impl", from) {
+        from = at + 4;
+        let Some(open) = code[at..].find('{').map(|o| at + o) else {
+            break;
+        };
+        let head = code[at + 4..open].trim();
+        if head.contains(" for ") || head.split_whitespace().next() != Some(ty) {
+            continue;
+        }
+        let Some(close) = crate::source::matching(&code, open) else {
+            break;
+        };
+        assoc.extend(rust_consts(&source[open + 1..close]));
+    }
+    let prefix = crate::native::snake_case(ty).to_uppercase();
+    let mut hoisted: Vec<(String, String)> = Vec::new();
+    // A const may name another, so this goes round until nothing new is named.
+    loop {
+        let mut grew = false;
+        for (name, text) in &assoc {
+            let path = format!("{ty}::{name}");
+            let new_name = format!("{prefix}_{name}");
+            let named =
+                |t: &str| crate::source::find_word(&crate::source::mask(t), &path, 0).is_some();
+            if hoisted.iter().any(|(n, _)| *n == new_name)
+                || !(named(&item) || hoisted.iter().any(|(_, t)| named(t)))
+            {
+                continue;
+            }
+            let decl = replace_word(text, "Self", ty).replacen(
+                &format!("const {name}:"),
+                &format!("const {new_name}:"),
+                1,
+            );
+            hoisted.push((new_name, decl));
+            grew = true;
+        }
+        if !grew {
+            break;
+        }
+    }
+    let mut consts = String::new();
+    for (name, _) in &assoc {
+        let new_name = format!("{prefix}_{name}");
+        let path = format!("{ty}::{name}");
+        item = replace_word(&item, &path, &new_name);
+        for (_, decl) in hoisted.iter_mut() {
+            *decl = replace_word(decl, &path, &new_name);
+        }
+    }
+    for (_, decl) in &hoisted {
+        consts.push_str(decl);
+        consts.push_str("\n\n");
+    }
+    (consts, item)
+}
+
 fn replace_word(text: &str, word: &str, with: &str) -> String {
     let code = crate::source::mask(text);
     let mut out = String::new();
@@ -2599,6 +2723,31 @@ mod tests {
         );
         // An associated type isn't an alias of the file's.
         assert_eq!(rust_aliases(src).len(), 2);
+    }
+
+    #[test]
+    fn hoists_the_consts_a_method_uses() {
+        let src = "const TOP: u8 = 1;\nconst fn twice(x: u8) -> u8 { x * 2 }\n\
+                   struct Stack { n: usize }\n\
+                   impl Stack {\n    fn cap(&self) -> usize {\n        self.n.min(Self::MAX)\n    }\n}\n\
+                   impl Stack {\n    const MAX: usize = Self::BASE * 2;\n    const BASE: usize = 4;\n    const UNUSED: u8 = 0;\n}\n\
+                   impl Default for Stack { fn default() -> Self { Stack { n: 0 } } }\n";
+        let item = rust_method_as_fn(src, "Stack", "cap").unwrap();
+        assert!(
+            item.contains("const STACK_MAX: usize = STACK_BASE * 2;"),
+            "{item}"
+        );
+        assert!(item.contains("const STACK_BASE: usize = 4;"), "{item}");
+        assert!(!item.contains("UNUSED"), "{item}");
+        assert!(item.contains("stack.n.min(STACK_MAX)"), "{item}");
+        // Top-level consts, not `const fn`s or a block's own.
+        let names: Vec<String> = rust_consts(src).into_iter().map(|c| c.0).collect();
+        assert_eq!(names, vec!["TOP"]);
+        // `u8::MAX` isn't a use of a const named MAX, and `x.len` isn't one of `len`.
+        let code = crate::source::mask("u8::MAX + x.len + LEN");
+        assert!(!uses_name(&code, "MAX"));
+        assert!(!uses_name(&code, "len"));
+        assert!(uses_name(&code, "LEN"));
     }
 
     #[test]

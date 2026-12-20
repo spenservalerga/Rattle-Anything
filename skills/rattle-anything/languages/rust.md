@@ -13,8 +13,10 @@ The original is recorded by compiling it with rustc and the same harness as the 
 must build alone with `std`. The harness is a child module of the original's, so private
 functions, fields and methods work as they are. A method is bridged as `Type.method`: the
 port starts from its body as a free function `type_method`, with the receiver as its first
-parameter, `self` renamed to match and `Self` spelled out. Calls to the type's other methods
-or constants then need porting too (or a `--into` unit of their own). Structs the signature names are read from the file, and the
+parameter, `self` renamed to match and `Self` spelled out. The type's associated consts it
+uses come along as top-level ones (`Self::MAX` is `STACK_MAX`), as do the file's top-level
+consts any port function uses. Calls to the type's other methods then need porting too (or a
+`--into` unit of their own). Structs the signature names are read from the file, and the
 port gets a copy with public fields (with `#[derive(Drop)]` from L1 up). `Result` errors are
 compared by value, so a port must produce the same error, message included; `&mut` parameters
 are compared by their value after the call. Enums (unit, tuple and struct variants) are read

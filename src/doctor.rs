@@ -109,6 +109,12 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         ok: compiler_ok,
         detail: match (&compiler, compiler_ok) {
             (Some(c), true) => c.display().to_string(),
+            (Some(c), false)
+                if c.parent()
+                    .is_some_and(|b| b.join("stage1/bootstrap").is_file()) =>
+            {
+                "bootstrapping: its stage-1 compiler is built, which is enough for `--runner unproved`; proofs wait for build/rattle".into()
+            }
             (Some(_), false) => "not bootstrapped: (cd $RATTLE_HOME/antt && rustup target add x86_64-unknown-linux-musl) && (cd $RATTLE_HOME/rattle && ./bootstrap.sh), 4-6 hours on 12 cores".into(),
             (None, _) => "needs RATTLE_HOME".into(),
         },

@@ -428,7 +428,7 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     } else if *runner == PortRunner::Unproved {
         let _ = writeln!(
             text,
-            "\nRattle's compiler built the port with `rattle build --unproved`, so it says nothing about proofs."
+            "\nRattle's compiler built the port without proofs (`link --unproved`), so it says nothing about proofs."
         );
     }
     std::fs::write(

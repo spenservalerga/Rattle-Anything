@@ -114,8 +114,8 @@ fn the_unproved_runner_never_passes_the_gate() {
         .unwrap();
     assert!(!o.status.success());
     assert!(text(&o).contains("RATTLE_COMPILER"), "{}", text(&o));
-    // A stand-in for Rattle's compiler: it "builds" the preview's harness, so the behavior
-    // checks pass and only the proofs are left.
+    // A stand-in for Rattle's compiler: every step "builds" the preview's harness, so the
+    // behavior checks pass and only the proofs are left. It logs the steps it is asked for.
     let o = run(
         &["diff", "examples/ports/larger-rt", "--runner", "preview"],
         tmp.path(),
@@ -129,7 +129,8 @@ fn the_unproved_runner_never_passes_the_gate() {
     std::fs::write(
         &fake,
         format!(
-            "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\ncp {} \"$2\"\n",
+            "#!/bin/sh\necho \"$*\" >> {}\nwhile [ \"$1\" != --output ]; do shift; done\ncp {} \"$2\"\n",
+            tmp.path().join("steps.log").display(),
             preview.display()
         ),
     )
@@ -146,10 +147,27 @@ fn the_unproved_runner_never_passes_the_gate() {
         ])
         .env("RATTLE_HOME", &home)
         .env("RATTLE_COMPILER", &fake)
+        .env("RATTLE_ANYTHING_CACHE", tmp.path().join("cache"))
         .current_dir(tmp.path())
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    // The steps of Rattle's bootstrap: the standard library into the cache, then the port and
+    // the harness, then a link with no proofs.
+    let log = std::fs::read_to_string(tmp.path().join("steps.log")).unwrap();
+    assert!(
+        log.contains(
+            "interface --library-crates core,os,access,heap,global,alloc,std --crate-name core"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("object --library-crates") && log.contains("--baseline"),
+        "{log}"
+    );
+    assert!(log.contains("--crate-name port"), "{log}");
+    assert!(log.contains("link --unproved"), "{log}");
+    assert!(tmp.path().join("cache/library").is_dir(), "{log}");
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["result"]["passed"], false);
     for s in v["result"]["steps"].as_array().unwrap() {
@@ -971,6 +989,38 @@ fn methods_round_trip() {
         std::fs::write(&lib, broken).unwrap();
         let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
         assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        // An associated const the method uses comes along as a top-level one.
+        let o = run(
+            &[
+                "bridge",
+                orig.to_str().unwrap(),
+                "Stack.new_limit",
+                "--into",
+                "s",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let port = std::fs::read_to_string(&lib).unwrap();
+        assert!(port.contains("const STACK_MAX: usize = 8;"), "{port}");
+        assert!(port.contains("limit.min(STACK_MAX)"), "{port}");
+        let o = run(
+            &["record", "s", "--unit", "stack_new_limit", "--cases", "40"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(
+            &[
+                "diff",
+                "s",
+                "--unit",
+                "stack_new_limit",
+                "--runner",
+                "preview",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
     }
     if has("python3") {
         let orig = repo().join("examples/originals/counter.py");

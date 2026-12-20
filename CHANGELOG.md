@@ -56,15 +56,21 @@
 - Strings in diffs render with Rust escapes.
 - `bridge --all --into DIR` says to use `--out` when DIR isn't a project yet.
 - **The `unproved` runner:** `--runner unproved` builds the port and harness with Rattle's
-  compiler through `rattle build --unproved`, without Bazel, compiling the standard library
-  from `RATTLE_HOME`. It runs Rattle's dialect and semantics but checks no proof, so the gate
-  never passes on it.
+  compiler step by step, as Rattle's bootstrap does, and links them with `--unproved`, without
+  Bazel. The standard library is compiled from `RATTLE_HOME` once per compiler, into the user's
+  cache. The stage-1 bootstrap compiler works. It runs Rattle's dialect and semantics but
+  checks no proof, so the gate never passes on it. Checked with Rattle's stage-1 compiler on
+  the shipped example and on generated ports from all six languages: strings, `char`,
+  `Result`, tuples, slices, structs behind pointers, enums and a whole program.
 - `bridge FILE --all` takes one `--sig` for each function whose types can't be inferred (the
   MCP tool takes `sigs`), and refuses a `--sig` that names none of the file's functions.
 - `status [DIR]` (and the MCP `status` tool): each unit's recording and port, the last diff
   and gate, the contract lock, and the next step.
 - Rust type aliases without parameters are spelled out in signatures and in the port's copy
   of the body.
+- The consts a Rust port's copied body uses come with it: the file's top-level ones, and a
+  method's associated ones as top-level consts (`Self::MAX` is `STACK_MAX`). Found by building
+  `stack.rs`'s port with Rattle's compiler.
 - Found by bridging real code (Go's `unicode/utf8` and the `strsim` crate): the analyzer
   panicked on a method's parameters in a Rust `impl`, and a multi-line `#![allow(..)]` broke
   the Rust original's harness. Both are fixed.

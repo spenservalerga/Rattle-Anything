@@ -291,8 +291,8 @@ pub enum PortRunner {
     Rattle,
     /// Contracts stripped and compiled with rustc. Behavior only.
     Preview,
-    /// Rattle's compiler with `rattle build --unproved`, without Bazel: Rattle's dialect and
-    /// semantics, but no proofs.
+    /// Rattle's compiler step by step, linked with `--unproved`, without Bazel: Rattle's
+    /// dialect and semantics, but no proofs.
     Unproved,
     Cmd(Vec<String>),
 }
@@ -402,17 +402,25 @@ const LIBRARY: [(&str, &[&str]); 7] = [
 ];
 
 /// Rattle's compiler: `RATTLE_COMPILER`, the bootstrapped one in the Rattle folder, or
-/// `rattle` on the PATH.
+/// `rattle` on the PATH. A bootstrap still on its later stages already has its stage-1
+/// compiler, which has every step the unproved runner uses.
 pub fn rattle_compiler(project: &Project) -> Option<PathBuf> {
     std::env::var_os("RATTLE_COMPILER")
         .map(PathBuf::from)
         .filter(|p| p.is_file())
         .or_else(|| compiler_path(project))
         .or_else(|| which("rattle"))
+        .or_else(|| {
+            let p = project.rattle_home()?.join("rattle/build/stage1/bootstrap");
+            p.is_file().then_some(p)
+        })
 }
 
-/// Builds the binary crate `name` at `root` against the port with `rattle build --unproved`,
-/// compiling the standard library from the Rattle folder's sources. No proof is checked.
+/// Builds the binary crate `name` at `root` against the port with Rattle's compiler, one step at
+/// a time as Rattle's own bootstrap does: `interface`, `codegen-interface` and `object --baseline`
+/// for each crate, then `link --unproved`. So the bootstrap compiler, which has only these steps,
+/// works as well as `rattle`. No proof is checked. The standard library is compiled from the
+/// Rattle folder's sources once, into `.rattle-anything/unproved/library`.
 pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<PathBuf> {
     let compiler = rattle_compiler(project).context(
         "no Rattle compiler: bootstrap Rattle (its README), then set RATTLE_HOME to the folder that holds rattle/, or RATTLE_COMPILER to the compiler",
@@ -422,7 +430,7 @@ pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<Path
         .map(|h| h.join("rattle/library"))
         .filter(|l| l.join("core/src/lib.rt").is_file())
         .context(
-            "`rattle build` compiles the standard library from Rattle's sources: set RATTLE_HOME to the folder that holds rattle/",
+            "Rattle's compiler builds the standard library from Rattle's sources: set RATTLE_HOME to the folder that holds rattle/",
         )?;
     let src = project.dir.join("src");
     let port_root = ["lib.rt", "lib.rs"]
@@ -432,42 +440,180 @@ pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<Path
         .context("no src/lib.rt or src/lib.rs to build")?;
     let out_dir = project.state().join("unproved");
     std::fs::create_dir_all(&out_dir)?;
-    let bin = out_dir.join(name);
-    let mut fingerprint = format!("{}\n", compiler.display());
-    for f in crate::lint::files_under(&src)
-        .into_iter()
-        .chain([root.to_path_buf()])
-    {
-        fingerprint.push_str(&f.display().to_string());
-        fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    let compiler_id = {
+        let meta = std::fs::metadata(&compiler).ok();
+        format!(
+            "{}\n{:?}\n{:?}\n{}\n",
+            compiler.display(),
+            meta.as_ref().map(|m| m.len()),
+            meta.and_then(|m| m.modified().ok()),
+            library.display()
+        )
+    };
+    let fresh = |dir: &Path, stamp_name: &str, stamp: &str| {
+        std::fs::read_to_string(dir.join(stamp_name)).is_ok_and(|s| s == stamp)
+    };
+
+    // The standard library, once per compiler, for every project.
+    let lib_stamp = crate::gate::hash(&compiler_id);
+    let lib_dir = library_cache(project).join(&lib_stamp[..16]);
+    if !fresh(&lib_dir, "library.stamp", &lib_stamp) {
+        eprintln!(
+            "Compiling Rattle's standard library into {}: once per compiler, it takes minutes.",
+            lib_dir.display()
+        );
+        // Built aside and moved into place, so a build that stops halfway, or one beside it,
+        // leaves no half-built library.
+        let parent = lib_dir.parent().context("library cache")?;
+        std::fs::create_dir_all(parent)?;
+        let staging = parent.join(format!("{}.{}", &lib_stamp[..16], std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging)?;
+        for (crate_name, deps) in LIBRARY {
+            let deps: Vec<(&Path, &str)> = deps.iter().map(|d| (staging.as_path(), *d)).collect();
+            compile_crate(
+                &compiler,
+                crate_name,
+                &library.join(crate_name).join("src/lib.rt"),
+                &staging,
+                &deps,
+            )?;
+        }
+        std::fs::write(staging.join("library.stamp"), &lib_stamp)?;
+        let _ = std::fs::remove_dir_all(&lib_dir);
+        if std::fs::rename(&staging, &lib_dir).is_err() {
+            // Another build put it there first.
+            let _ = std::fs::remove_dir_all(&staging);
+        }
     }
-    let stamp = crate::gate::hash(&fingerprint);
+
+    // The port, again whenever its sources change.
+    let mut port_fingerprint = compiler_id.clone();
+    for f in crate::lint::files_under(&src) {
+        port_fingerprint.push_str(&f.display().to_string());
+        port_fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    }
+    let port_stamp = crate::gate::hash(&port_fingerprint);
+    let std_deps = [(lib_dir.as_path(), "core"), (lib_dir.as_path(), "std")];
+    if !fresh(&out_dir, "port.stamp", &port_stamp) {
+        let _ = std::fs::remove_file(out_dir.join("port.stamp"));
+        compile_crate(&compiler, "port", &port_root, &out_dir, &std_deps)?;
+        std::fs::write(out_dir.join("port.stamp"), &port_stamp)?;
+    }
+
+    // The binary, linked with everything below it.
+    let bin = out_dir.join(name);
+    let stamp = crate::gate::hash(&format!(
+        "{port_stamp}\n{}\n{}",
+        root.display(),
+        std::fs::read_to_string(root).unwrap_or_default()
+    ));
     let stamp_file = out_dir.join(format!("{name}.stamp"));
-    if bin.exists() && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp) {
+    if bin.exists() && fresh(&out_dir, &format!("{name}.stamp"), &stamp) {
         return Ok(bin);
     }
-    let names: Vec<&str> = LIBRARY.iter().map(|(n, _)| *n).collect();
+    let _ = std::fs::remove_file(&stamp_file);
+    let mut deps = std_deps.to_vec();
+    deps.push((out_dir.as_path(), "port"));
+    let crate_name = name.replace('-', "_");
+    compile_crate(&compiler, &crate_name, root, &out_dir, &deps)?;
+    let link = out_dir.join(format!("{crate_name}.link"));
+    let _ = std::fs::remove_file(&link);
     let mut cmd = Command::new(&compiler);
-    cmd.args(["build", "--unproved", "--crate-name", name, "--output"])
-        .arg(&bin)
-        .args(["--library-crates", &names.join(",")]);
-    for (crate_name, deps) in LIBRARY {
-        let mut spec = format!(
-            "{crate_name}={}",
-            library.join(crate_name).join("src/lib.rt").display()
-        );
-        for d in deps {
-            spec.push(',');
-            spec.push_str(d);
-        }
-        cmd.arg(spec);
+    cmd.args(["link", "--unproved", "--library-crates", &library_names()])
+        .args(["--crate-name", &crate_name, "--output"])
+        .arg(&link);
+    for (c, _) in LIBRARY {
+        cmd.arg(lib_dir.join(format!("{c}.object")));
     }
-    cmd.arg(format!("port={},core,std", port_root.display()));
-    cmd.arg(format!("{name}={},core,std,port", root.display()));
+    cmd.arg(out_dir.join("port.object"));
+    cmd.arg(out_dir.join(format!("{crate_name}.object")));
+    run_step(cmd, "link", &crate_name)?;
+    std::fs::rename(&link, &bin)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::write(&stamp_file, stamp)?;
+    Ok(bin)
+}
+
+/// Where compiled standard libraries are kept: `RATTLE_ANYTHING_CACHE`, else the user's cache
+/// folder, else the project's own state folder.
+fn library_cache(project: &Project) -> PathBuf {
+    if let Some(dir) = std::env::var_os("RATTLE_ANYTHING_CACHE") {
+        return PathBuf::from(dir).join("library");
+    }
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+    match base {
+        Some(b) => b.join("rattle-anything/library"),
+        None => project.state().join("unproved/library"),
+    }
+}
+
+fn library_names() -> String {
+    let names: Vec<&str> = LIBRARY.iter().map(|(n, _)| *n).collect();
+    names.join(",")
+}
+
+/// Runs the three compile steps of one crate into `out_dir`, side by side, as Rattle's
+/// bootstrap does. `deps` are the crates it uses, each in the folder that holds its files.
+fn compile_crate(
+    compiler: &Path,
+    crate_name: &str,
+    root: &Path,
+    out_dir: &Path,
+    deps: &[(&Path, &str)],
+) -> Result<()> {
+    let steps: [&[&str]; 3] = [
+        &["interface"],
+        &["codegen-interface"],
+        &["object", "--baseline"],
+    ];
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = steps
+            .iter()
+            .map(|step| {
+                scope.spawn(move || {
+                    let mut cmd = Command::new(compiler);
+                    cmd.arg(step[0])
+                        .args(["--library-crates", &library_names()])
+                        .args(["--crate-name", crate_name, "--output"])
+                        .arg(out_dir.join(format!("{crate_name}.{}", step[0])));
+                    for (dir, dep) in deps {
+                        cmd.arg("--interface")
+                            .arg(dir.join(format!("{dep}.interface")))
+                            .arg("--codegen-interface")
+                            .arg(dir.join(format!("{dep}.codegen-interface")));
+                    }
+                    cmd.args(&step[1..]).arg(root);
+                    run_step(cmd, step[0], crate_name)
+                })
+            })
+            .collect();
+        // The first failing step's message, so an error in the source is said once.
+        let mut first = Ok(());
+        for job in jobs {
+            let result = job
+                .join()
+                .unwrap_or_else(|_| bail!("a compile step panicked"));
+            if first.is_ok() {
+                first = result;
+            }
+        }
+        first
+    })
+}
+
+fn run_step(mut cmd: Command, step: &str, crate_name: &str) -> Result<()> {
     let out = cmd.output().context("running Rattle's compiler")?;
     if !out.status.success() {
         bail!(
-            "`rattle build --unproved` failed:\n{}",
+            "Rattle's compiler failed on `{step}` of the crate `{crate_name}`:\n{}",
             crate::runner::tail(
                 &format!(
                     "{}{}",
@@ -478,8 +624,7 @@ pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<Path
             )
         );
     }
-    std::fs::write(&stamp_file, stamp)?;
-    Ok(bin)
+    Ok(())
 }
 
 /// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.
