@@ -22,14 +22,19 @@ use std::process::Command;
 pub fn contract_snapshot(project: &Project) -> Result<String> {
     let root = project.port_root()?;
     let src = std::fs::read_to_string(&root)?;
-    let unit = &project.manifest.unit;
-    let f = source::find_fn(&src, unit)
-        .with_context(|| format!("no `fn {unit}` in {}", root.display()))?;
     let mut s = String::new();
     for a in source::inner_attrs(&src) {
         let _ = writeln!(s, "{a}");
     }
-    s.push_str(&source::contract_text(&src, &f));
+    for (i, u) in project.all_units().iter().enumerate() {
+        let unit = &u.unit;
+        let f = source::find_fn(&src, unit)
+            .with_context(|| format!("no `fn {unit}` in {}", root.display()))?;
+        if i > 0 {
+            s.push('\n');
+        }
+        s.push_str(&source::contract_text(&src, &f));
+    }
     let specs = project.dir.join("specs");
     for file in lint::files_under(&specs) {
         if file.extension().is_none_or(|e| e != "antt") {
@@ -115,9 +120,14 @@ pub fn show(project: &Project) -> Result<Report> {
         LockState::Matches => "locked, unchanged".to_string(),
         LockState::Changed { .. } => "CHANGED since it was locked".to_string(),
     };
+    let names: Vec<String> = project
+        .all_units()
+        .iter()
+        .map(|u| format!("`{}`", u.unit))
+        .collect();
     let mut text = format!(
-        "Contract of `{}` ({status}):\n\n{}",
-        project.manifest.unit,
+        "Contract of {} ({status}):\n\n{}",
+        names.join(", "),
         review_view(&snap)
     );
     if let LockState::Changed { locked, now } = &state {
@@ -131,32 +141,80 @@ pub fn show(project: &Project) -> Result<Report> {
     })
 }
 
+/// How many recorded inputs each unit may leave out, as the lock says.
+fn excluded_text(project: &Project, lock: &Lock) -> String {
+    if !project.is_multi() {
+        return lock.accepted_excluded.to_string();
+    }
+    let mut parts = Vec::new();
+    for u in project.all_units() {
+        let n = if u.unit == project.manifest.unit {
+            lock.accepted_excluded
+        } else {
+            lock.accepted_units.get(&u.unit).copied().unwrap_or(0)
+        };
+        parts.push(format!("{n} (`{}`)", u.unit));
+    }
+    parts.join(", ")
+}
+
+/// Locks the contract. `accept_excluded` is for `unit`, or the first unit when none is named.
 pub fn lock(
     project: &mut Project,
     accept_excluded: Option<usize>,
+    unit: Option<&str>,
     axioms: Vec<String>,
 ) -> Result<Report> {
+    let undefined = crate::lint::undefined_specs(&project.dir)?;
+    if let Some(f) = undefined.first() {
+        bail!(
+            "not locked: {}:{}: {}. A contract that names a spec nobody wrote says nothing yet: \
+             write the specs, then lock",
+            f.file,
+            f.line,
+            f.message
+        );
+    }
     let snap = contract_snapshot(project)?;
     let previous = project.manifest.lock.clone();
+    let first = project.manifest.unit.clone();
+    let target = unit.unwrap_or(&first).to_string();
+    project.views(Some(&target))?;
+    let mut accepted_units = previous
+        .as_ref()
+        .map(|l| l.accepted_units.clone())
+        .unwrap_or_default();
+    let mut accepted_first = previous.as_ref().map(|l| l.accepted_excluded).unwrap_or(0);
+    if let Some(n) = accept_excluded {
+        if target == first {
+            accepted_first = n;
+        } else {
+            accepted_units.insert(target.clone(), n);
+        }
+    }
     let lock = Lock {
         hash: hash(&snap),
         contract: snap.clone(),
-        accepted_excluded: accept_excluded
-            .or(previous.as_ref().map(|l| l.accepted_excluded))
-            .unwrap_or(0),
+        accepted_excluded: accepted_first,
         axioms: if axioms.is_empty() {
             previous.map(|l| l.axioms).unwrap_or_default()
         } else {
             axioms
         },
+        accepted_units,
     };
     let text = format!(
-        "Locked the contract of `{}`. The gate now refuses any change to it or to the specs.\n\
+        "Locked the contract of {}. The gate now refuses any change to it or to the specs.\n\
          Inputs that the port may leave out: {}. Axioms allowed: {}.\n\n{}\n\
          Locking is the user's decision: read the contract above and the specs it names, and ask\n\
          what a lazy or wrong program could return and still meet it.\n",
-        project.manifest.unit,
-        lock.accepted_excluded,
+        project
+            .all_units()
+            .iter()
+            .map(|u| format!("`{}`", u.unit))
+            .collect::<Vec<_>>()
+            .join(", "),
+        excluded_text(project, &lock),
         if lock.axioms.is_empty() {
             "none".to_string()
         } else {
@@ -190,8 +248,25 @@ fn line_diff(old: &str, new: &str) -> String {
     s
 }
 
-/// The highest rung that the port's source reaches, from its file and marks.
+/// The highest rung that every unit's function reaches, from the port's file and marks.
 pub fn level_reached(project: &Project) -> Result<(Level, String)> {
+    let units = project.all_units();
+    let mut lowest: Option<(Level, String)> = None;
+    for u in &units {
+        let (l, why) = unit_level(project, &u.unit)?;
+        let why = if units.len() > 1 {
+            format!("`{}`: {why}", u.unit)
+        } else {
+            why
+        };
+        if lowest.as_ref().is_none_or(|(m, _)| l < *m) {
+            lowest = Some((l, why));
+        }
+    }
+    Ok(lowest.expect("a project has a unit"))
+}
+
+fn unit_level(project: &Project, unit: &str) -> Result<(Level, String)> {
     let root = project.port_root()?;
     let src = std::fs::read_to_string(&root)?;
     let inner = source::inner_attrs(&src);
@@ -199,7 +274,6 @@ pub fn level_reached(project: &Project) -> Result<(Level, String)> {
     if is_rs || inner.iter().any(|a| a.contains("dialect(Rust)")) {
         return Ok((Level::Safe, "the port is in the Rust dialect".into()));
     }
-    let unit = &project.manifest.unit;
     let f = source::find_fn(&src, unit)
         .with_context(|| format!("no `fn {unit}` in {}", root.display()))?;
     let crate_total = inner.iter().any(|a| a == "#![total]");
@@ -298,23 +372,35 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         ),
     }
 
-    // 4. Recorded cases
-    let sig = project.sig()?;
-    let recs = check::load_cases(project)?;
-    let port = runners::port(project, &args.runner)?;
-    let cases: Vec<_> = recs
-        .iter()
-        .map(|r| crate::runner::Case {
-            id: r.id,
-            args: &r.args,
-        })
-        .collect();
-    let got = crate::runner::run(&port, &sig, &cases)?;
-    let c = check::compare_all(&sig, level, &recs, &got, "recorded");
-    push(
-        "recorded",
-        c.passed(),
-        format!(
+    // 4-6. Recorded cases, the domain and held-out inputs, for each unit.
+    let views = project.views(None)?;
+    let multi = views.len() > 1;
+    let mut rec = (true, Vec::new());
+    let mut dom = (true, Vec::new());
+    let mut held = (true, Vec::new());
+    let mut shell = (true, Vec::new());
+    for v in &views {
+        let name = |t: String| {
+            if multi {
+                format!("`{}`: {t}", v.manifest.unit)
+            } else {
+                t
+            }
+        };
+        let sig = v.sig()?;
+        let recs = check::load_cases(v)?;
+        let port = runners::port(v, &args.runner)?;
+        let cases: Vec<_> = recs
+            .iter()
+            .map(|r| crate::runner::Case {
+                id: r.id,
+                args: &r.args,
+            })
+            .collect();
+        let got = crate::runner::run(&port, &sig, &cases)?;
+        let c = check::compare_all(&sig, level, &recs, &got, "recorded");
+        rec.0 &= c.passed();
+        rec.1.push(name(format!(
             "{}/{} match{}",
             c.matched,
             c.matched + c.mismatched,
@@ -323,33 +409,72 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
             } else {
                 format!("\n{}", c.details.join("\n"))
             }
-        ),
-    );
+        )));
 
-    // 5. Inputs left out of the domain
-    let accepted = args
-        .accept_excluded
-        .or(project.manifest.lock.as_ref().map(|l| l.accepted_excluded))
-        .unwrap_or(0);
-    push(
-        "domain",
-        c.excluded == accepted,
-        if c.excluded == 0 {
-            "every recorded input is in the port's domain".into()
+        let accepted = if v.sel == 0 {
+            args.accept_excluded
+                .unwrap_or_else(|| v.accepted_excluded())
         } else {
+            v.accepted_excluded()
+        };
+        dom.0 &= c.excluded == accepted;
+        dom.1.push(name(if c.excluded == 0 {
+            "every recorded input is in the port's domain".into()
+        } else if c.excluded == accepted {
             format!(
-                "{} recorded inputs where the original fails or overflows are left out of the port's domain; the user accepted {accepted}. Review them, then `contract lock --accept-excluded {}`",
+                "{accepted} recorded inputs where the original fails or overflows are left out of the port's domain, as the user accepted"
+            )
+        } else {
+            let unit_flag = if multi {
+                format!(" --unit {}", v.manifest.unit)
+            } else {
+                String::new()
+            };
+            format!(
+                "{} recorded inputs where the original fails or overflows are left out of the port's domain; the user accepted {accepted}. Review them, then `contract lock --accept-excluded {}{unit_flag}`",
                 c.excluded, c.excluded
             )
-        },
-    );
+        }));
 
-    // 6. Held-out inputs
-    let (h, n) = check::held_out(project, &port, args.held_out)?;
-    push(
-        "held-out",
-        h.mismatched == 0 && n > 0,
-        format!(
+        if v.is_program() {
+            match check::shell_check(v, &args.runner)? {
+                Some(s) => {
+                    shell.0 &= s.passed();
+                    shell.1.push(name(format!(
+                        "the built program (shell/src/{}.rs) matches {}/{} recorded cases end to end. \
+                         It reads and prints with std's IO, which has no proofs, so only what it calls is proved{}",
+                        v.manifest.unit,
+                        s.matched,
+                        s.matched + s.mismatched,
+                        if s.details.is_empty() {
+                            String::new()
+                        } else {
+                            format!("\n{}", s.details.join("\n"))
+                        }
+                    )));
+                }
+                None => {
+                    shell.0 = false;
+                    shell.1.push(name(format!(
+                        "not run: the runner is {}, which serves only the function",
+                        args.runner.label()
+                    )));
+                }
+            }
+        }
+
+        let (h, n) = check::held_out(v, &port, args.held_out)?;
+        // With few possible inputs, the recording may hold them all, leaving none to hold out.
+        let every = v.sig()?.input_count();
+        if n == 0 && every.is_some() && Some(check::recorded_inputs(v)? as u128) == every {
+            held.1.push(name(format!(
+                "nothing to hold out: the recording has all {} inputs the signature allows",
+                every.unwrap_or(0)
+            )));
+            continue;
+        }
+        held.0 &= h.mismatched == 0 && n > 0;
+        held.1.push(name(format!(
             "{}/{} fresh and perturbed inputs match{}",
             h.matched,
             h.matched + h.mismatched,
@@ -358,8 +483,14 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
             } else {
                 format!("\n{}", h.details.join("\n"))
             }
-        ),
-    );
+        )));
+    }
+    push("recorded", rec.0, rec.1.join("\n"));
+    if !shell.1.is_empty() {
+        push("program", shell.0, shell.1.join("\n"));
+    }
+    push("domain", dom.0, dom.1.join("\n"));
+    push("held-out", held.0, held.1.join("\n"));
 
     // 7. Proofs
     let proofs = match &args.runner {
@@ -423,10 +554,15 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
 
     let passed = steps.iter().all(|s| s.status == "pass");
     let mut text = String::new();
+    let names: Vec<String> = project
+        .all_units()
+        .iter()
+        .map(|u| format!("`{}`", u.unit))
+        .collect();
     let _ = writeln!(
         text,
-        "Gate for `{}` at {level}: {}\n",
-        project.manifest.unit,
+        "Gate for {} at {level}: {}\n",
+        names.join(", "),
         level.claim()
     );
     for s in &steps {
@@ -454,7 +590,8 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     } else {
         let _ = writeln!(text, "\nGate not passed.");
     }
-    let json = json!({"unit": project.manifest.unit, "level": level.name(), "passed": passed, "runner": args.runner.label(), "steps": steps});
+    let units: Vec<String> = project.all_units().into_iter().map(|u| u.unit).collect();
+    let json = json!({"unit": project.manifest.unit, "units": units, "level": level.name(), "passed": passed, "runner": args.runner.label(), "steps": steps});
     std::fs::create_dir_all(project.state())?;
     std::fs::write(
         project.state().join("gate.json"),
@@ -475,9 +612,15 @@ pub fn set_level(project: &mut Project, to: Level) -> Result<Report> {
     }
     project.manifest.level = to;
     project.save()?;
+    let names: Vec<String> = project
+        .all_units()
+        .iter()
+        .map(|u| format!("`{}`", u.unit))
+        .collect();
+    let verb = if names.len() > 1 { "aim" } else { "aims" };
     let mut text = format!(
-        "`{}` now aims for {to}: {}.\n",
-        project.manifest.unit,
+        "{} now {verb} for {to}: {}.\n",
+        names.join(", "),
         to.claim()
     );
     if to > Level::Safe {
@@ -490,8 +633,8 @@ pub fn set_level(project: &mut Project, to: Level) -> Result<Report> {
         );
     }
     match to {
-        Level::PanicFree => text.push_str("Mark the function #[never_panics]. Every `+`, `[i]` and `as` is now a goal.\n"),
-        Level::Total => text.push_str("Mark the function #[total]. Every `while`/`loop` needs a measure in proofs/Invariants.antt.\n"),
+        Level::PanicFree => text.push_str("Mark each function #[never_panics]. Every `+`, `[i]` and `as` is now a goal.\n"),
+        Level::Total => text.push_str("Mark each function #[total]. Every `while`/`loop` needs a measure in proofs/Invariants.antt.\n"),
         Level::Correct => text.push_str("Add `ensures { result ≡ specs.NAME .. }`, define the spec in specs/Lib.antt, and have the user lock it.\n"),
         Level::Safe => {}
     }

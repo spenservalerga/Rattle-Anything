@@ -23,7 +23,18 @@ pub fn which(program: &str) -> Option<PathBuf> {
 }
 
 fn types_json(sig: &Signature) -> (String, String) {
-    let types: Vec<_> = sig.params.iter().map(|p| p.ty.descriptor()).collect();
+    // A `&mut` parameter is marked, so the harness answers with its final value too.
+    let types: Vec<_> = sig
+        .params
+        .iter()
+        .map(|p| {
+            let mut d = p.ty.descriptor();
+            if p.mutable {
+                d["mut"] = serde_json::Value::Bool(true);
+            }
+            d
+        })
+        .collect();
     (
         serde_json::to_string(&types).unwrap(),
         serde_json::to_string(&sig.ret.descriptor()).unwrap(),
@@ -35,6 +46,9 @@ pub fn original(project: &Project) -> Result<Harness> {
     let o = &project.manifest.original;
     let dir = project.state().join("harness");
     std::fs::create_dir_all(&dir)?;
+    if let Some(words) = &o.program {
+        return program_original(project, words);
+    }
     if let Some(cmd) = &o.cmd {
         let (program, args) = cmd.split_first().context("empty original command")?;
         let mut h = Harness::new(program.clone(), args.to_vec());
@@ -75,7 +89,7 @@ pub fn original(project: &Project) -> Result<Harness> {
                 .extension()
                 .is_some_and(|e| e == "ts" || e == "mts" || e == "cts")
             {
-                args.push("--experimental-strip-types".into());
+                args.push("--experimental-transform-types".into());
             }
             args.extend([
                 script.display().to_string(),
@@ -87,7 +101,31 @@ pub fn original(project: &Project) -> Result<Harness> {
             Ok(Harness::new("node", args))
         }
         "rust" => {
-            let bin = build_rust_original(&sig, &path, &dir.join("original-rs"))?;
+            let bin = build_rust_original(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-rs-{}", sig.name)),
+            )?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        "c" => {
+            let bin = crate::native::build_c(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-c-{}", sig.name)),
+            )?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        "go" => {
+            let bin = crate::native::build_go(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-go-{}", sig.name)),
+            )?;
+            let bin = std::fs::canonicalize(&bin).unwrap_or(bin);
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         other => bail!(
@@ -96,30 +134,139 @@ pub fn original(project: &Project) -> Result<Harness> {
     }
 }
 
+/// A whole program as the original: `program-harness` runs it once for each case.
+fn program_original(project: &Project, words: &[String]) -> Result<Harness> {
+    let mut cmd = Vec::new();
+    for w in words {
+        match w.as_str() {
+            "{original}" | "{binary}" => {
+                let path = project
+                    .original_path()
+                    .context("the manifest names no original file")?;
+                let path = std::fs::canonicalize(&path)
+                    .with_context(|| format!("the original {} is missing", path.display()))?;
+                if w == "{binary}" {
+                    let dir = project
+                        .state()
+                        .join("harness")
+                        .join(format!("original-bin-{}", project.manifest.unit));
+                    let bin = crate::program::build_rust(&path, &dir)?;
+                    cmd.push(std::fs::canonicalize(&bin)?.display().to_string());
+                } else {
+                    cmd.push(path.display().to_string());
+                }
+            }
+            _ => cmd.push(w.clone()),
+        }
+    }
+    let mut h = program_harness(&cmd)?;
+    h.cwd = Some(project.dir.clone());
+    Ok(h)
+}
+
+/// `rattle-anything program-harness -- CMD...`, which speaks the wire format for a program.
+pub fn program_harness(cmd: &[String]) -> Result<Harness> {
+    let exe = std::env::current_exe().context("finding rattle-anything's own path")?;
+    let mut args = vec!["program-harness".to_string(), "--".to_string()];
+    args.extend(cmd.iter().cloned());
+    let mut h = Harness::new(exe.display().to_string(), args);
+    // A run may take up to program-harness's own limit, so allow a little more.
+    h.case_timeout = std::time::Duration::from_secs(15);
+    Ok(h)
+}
+
+/// The built shell of a program unit: the binary that reads stdin, calls the port and prints.
+/// None for a `cmd:` runner, which only serves the function.
+pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<PathBuf>> {
+    let name = project.manifest.unit.clone();
+    match runner {
+        PortRunner::Cmd(_) => Ok(None),
+        PortRunner::Rattle => {
+            let target = format!("//shell:{name}");
+            let out = Command::new("bazel")
+                .args(["build", &target])
+                .current_dir(&project.dir)
+                .output()
+                .context("running bazel")?;
+            if !out.status.success() {
+                bail!(
+                    "`bazel build {target}` failed:\n{}",
+                    crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+                );
+            }
+            let bin = project.dir.join("bazel-bin/shell").join(&name);
+            Ok(Some(std::fs::canonicalize(&bin).unwrap_or(bin)))
+        }
+        PortRunner::Unproved => {
+            let root = project.dir.join("shell/src").join(format!("{name}.rs"));
+            Ok(Some(build_unproved(project, &name, &root)?))
+        }
+        PortRunner::Preview => {
+            build_preview(project, &project.dir, &project.all_sigs()?)?;
+            let out_dir = project.state().join("preview");
+            let bin = out_dir.join(format!("shell-{name}"));
+            if !bin.exists() {
+                let main = format!("shell-{name}.rs");
+                std::fs::write(out_dir.join(&main), crate::program::shell_source(&name))?;
+                let bin_name = format!("shell-{name}");
+                rustc(
+                    &out_dir,
+                    &[
+                        "--edition",
+                        "2021",
+                        "-O",
+                        "-A",
+                        "warnings",
+                        "-C",
+                        "overflow-checks=on",
+                        &main,
+                        "--extern",
+                        "port=libport.rlib",
+                        "-o",
+                        &bin_name,
+                    ],
+                )?;
+            }
+            Ok(Some(std::fs::canonicalize(&bin)?))
+        }
+    }
+}
+
 /// Compiles a Rust original with the same harness that the Rattle port uses.
-fn build_rust_original(sig: &Signature, path: &Path, dir: &Path) -> Result<PathBuf> {
+fn build_rust_original(
+    sig: &Signature,
+    function: &str,
+    path: &Path,
+    dir: &Path,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let src = std::fs::read_to_string(path)?;
-    let f = source::find_fn(&src, &sig.name)
-        .with_context(|| format!("no `fn {}` in {}", sig.name, path.display()))?;
-    // Make the function reachable from the harness.
-    let mut module = src.clone();
-    let before = &src[..f.fn_start];
-    if !before.trim_end().ends_with("pub") && !before.trim_end().ends_with(")") {
-        module.insert_str(f.fn_start, "pub ");
-    }
+    let callee = function.replace('.', "::");
     // Inner attributes such as `#![no_std]` belong to a crate, not a module.
-    let module: String = module
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("#!["))
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::fs::write(dir.join("original.rs"), module)?;
-    let main = harness::rust(sig, "original", "mod original;\n\n");
-    std::fs::write(dir.join("main.rs"), main)?;
+    let mut module = without_inner_attributes(&src);
+    // The harness is a child module of the original's, so it can reach private functions,
+    // methods and fields as they are.
+    let harness = harness::rust_calling(sig, &callee, "super", "").replacen(
+        "\nfn main() {",
+        "\npub fn main() {",
+        1,
+    );
+    module.push_str(
+        "\n\n#[allow(dead_code, unused_imports, clippy::all)]\npub mod rattle_anything_harness {\n",
+    );
+    module.push_str(&harness);
+    module.push_str("}\n");
+    let main = "mod original;\n\nfn main() {\n    original::rattle_anything_harness::main();\n}\n";
     let bin = dir.join("original-bin");
+    let stamp = crate::gate::hash(&format!("{module}\n{main}"));
+    if bin.exists() && std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {
+        return Ok(bin);
+    }
+    std::fs::write(dir.join("original.rs"), module)?;
+    std::fs::write(dir.join("main.rs"), main)?;
     rustc(dir, &["--edition", "2021", "-O", "-A", "warnings", "-C", "overflow-checks=on", "main.rs", "-o", "original-bin"])
         .context("compiling the Rust original with its harness. If it needs crates, record it with --original-cmd instead")?;
+    std::fs::write(dir.join("stamp"), stamp)?;
     Ok(bin)
 }
 
@@ -144,6 +291,9 @@ pub enum PortRunner {
     Rattle,
     /// Contracts stripped and compiled with rustc. Behavior only.
     Preview,
+    /// Rattle's compiler step by step, linked with `--unproved`, without Bazel: Rattle's
+    /// dialect and semantics, but no proofs.
+    Unproved,
     Cmd(Vec<String>),
 }
 
@@ -152,6 +302,7 @@ impl PortRunner {
         Ok(match s {
             "rattle" => PortRunner::Rattle,
             "preview" => PortRunner::Preview,
+            "unproved" => PortRunner::Unproved,
             "auto" => {
                 if rattle_available(project) {
                     PortRunner::Rattle
@@ -163,7 +314,9 @@ impl PortRunner {
                 if let Some(cmd) = other.strip_prefix("cmd:") {
                     PortRunner::Cmd(cmd.split_whitespace().map(String::from).collect())
                 } else {
-                    bail!("unknown runner `{other}`: use auto, rattle, preview or cmd:<command>")
+                    bail!(
+                        "unknown runner `{other}`: use auto, rattle, unproved, preview or cmd:<command>"
+                    )
                 }
             }
         })
@@ -173,6 +326,7 @@ impl PortRunner {
         match self {
             PortRunner::Rattle => "rattle".into(),
             PortRunner::Preview => "preview (rustc, contracts stripped)".into(),
+            PortRunner::Unproved => "unproved (Rattle's compiler, no proofs)".into(),
             PortRunner::Cmd(c) => format!("cmd: {}", c.join(" ")),
         }
     }
@@ -191,7 +345,12 @@ pub fn compiler_path(project: &Project) -> Option<PathBuf> {
 }
 
 pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
-    let sig = project.sig()?;
+    let mut h = port_harness(project, runner)?;
+    h.prelude = project.unit_line();
+    Ok(h)
+}
+
+fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
     match runner {
         PortRunner::Cmd(cmd) => {
             let (program, args) = cmd.split_first().context("empty port command")?;
@@ -220,22 +379,286 @@ pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         PortRunner::Preview => {
-            let bin = build_preview(project, &project.dir, &sig)?;
+            let bin = build_preview(project, &project.dir, &project.all_sigs()?)?;
+            Ok(Harness::new(bin.display().to_string(), vec![]))
+        }
+        PortRunner::Unproved => {
+            let main = project.dir.join("harness/src/main.rs");
+            let bin = build_unproved(project, "harness", &main)?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
     }
 }
 
+/// The standard library's crates, in order, each with the crates it depends on.
+const LIBRARY: [(&str, &[&str]); 7] = [
+    ("core", &[]),
+    ("os", &["core"]),
+    ("access", &["core", "os"]),
+    ("heap", &["core", "access", "os"]),
+    ("global", &["core"]),
+    ("alloc", &["core", "global"]),
+    ("std", &["core", "access", "alloc", "global", "heap", "os"]),
+];
+
+/// Rattle's compiler: `RATTLE_COMPILER`, the bootstrapped one in the Rattle folder, or
+/// `rattle` on the PATH. A bootstrap still on its later stages already has its stage-1
+/// compiler, which has every step the unproved runner uses.
+pub fn rattle_compiler(project: &Project) -> Option<PathBuf> {
+    std::env::var_os("RATTLE_COMPILER")
+        .map(PathBuf::from)
+        .filter(|p| p.is_file())
+        .or_else(|| compiler_path(project))
+        .or_else(|| which("rattle"))
+        .or_else(|| {
+            let p = project.rattle_home()?.join("rattle/build/stage1/bootstrap");
+            p.is_file().then_some(p)
+        })
+}
+
+/// Builds the binary crate `name` at `root` against the port with Rattle's compiler, one step at
+/// a time as Rattle's own bootstrap does: `interface`, `codegen-interface` and `object --baseline`
+/// for each crate, then `link --unproved`. So the bootstrap compiler, which has only these steps,
+/// works as well as `rattle`. No proof is checked. The standard library is compiled from the
+/// Rattle folder's sources once, into `.rattle-anything/unproved/library`.
+pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<PathBuf> {
+    let compiler = rattle_compiler(project).context(
+        "no Rattle compiler: bootstrap Rattle (its README), then set RATTLE_HOME to the folder that holds rattle/, or RATTLE_COMPILER to the compiler",
+    )?;
+    let library = project
+        .rattle_home()
+        .map(|h| h.join("rattle/library"))
+        .filter(|l| l.join("core/src/lib.rt").is_file())
+        .context(
+            "Rattle's compiler builds the standard library from Rattle's sources: set RATTLE_HOME to the folder that holds rattle/",
+        )?;
+    let src = project.dir.join("src");
+    let port_root = ["lib.rt", "lib.rs"]
+        .iter()
+        .map(|f| src.join(f))
+        .find(|p| p.is_file())
+        .context("no src/lib.rt or src/lib.rs to build")?;
+    let out_dir = project.state().join("unproved");
+    std::fs::create_dir_all(&out_dir)?;
+    let compiler_id = {
+        let meta = std::fs::metadata(&compiler).ok();
+        format!(
+            "{}\n{:?}\n{:?}\n{}\n",
+            compiler.display(),
+            meta.as_ref().map(|m| m.len()),
+            meta.and_then(|m| m.modified().ok()),
+            library.display()
+        )
+    };
+    let fresh = |dir: &Path, stamp_name: &str, stamp: &str| {
+        std::fs::read_to_string(dir.join(stamp_name)).is_ok_and(|s| s == stamp)
+    };
+
+    // The standard library, once per compiler, for every project.
+    let lib_stamp = crate::gate::hash(&compiler_id);
+    let lib_dir = library_cache(project).join(&lib_stamp[..16]);
+    if !fresh(&lib_dir, "library.stamp", &lib_stamp) {
+        eprintln!(
+            "Compiling Rattle's standard library into {}: once per compiler, it takes minutes.",
+            lib_dir.display()
+        );
+        // Built aside and moved into place, so a build that stops halfway, or one beside it,
+        // leaves no half-built library.
+        let parent = lib_dir.parent().context("library cache")?;
+        std::fs::create_dir_all(parent)?;
+        let staging = parent.join(format!("{}.{}", &lib_stamp[..16], std::process::id()));
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir_all(&staging)?;
+        for (crate_name, deps) in LIBRARY {
+            let deps: Vec<(&Path, &str)> = deps.iter().map(|d| (staging.as_path(), *d)).collect();
+            compile_crate(
+                &compiler,
+                crate_name,
+                &library.join(crate_name).join("src/lib.rt"),
+                &staging,
+                &deps,
+            )?;
+        }
+        std::fs::write(staging.join("library.stamp"), &lib_stamp)?;
+        let _ = std::fs::remove_dir_all(&lib_dir);
+        if std::fs::rename(&staging, &lib_dir).is_err() {
+            // Another build put it there first.
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+    }
+
+    // The port, again whenever its sources change.
+    let mut port_fingerprint = compiler_id.clone();
+    for f in crate::lint::files_under(&src) {
+        port_fingerprint.push_str(&f.display().to_string());
+        port_fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    }
+    let port_stamp = crate::gate::hash(&port_fingerprint);
+    let std_deps = [(lib_dir.as_path(), "core"), (lib_dir.as_path(), "std")];
+    if !fresh(&out_dir, "port.stamp", &port_stamp) {
+        let _ = std::fs::remove_file(out_dir.join("port.stamp"));
+        compile_crate(&compiler, "port", &port_root, &out_dir, &std_deps)?;
+        std::fs::write(out_dir.join("port.stamp"), &port_stamp)?;
+    }
+
+    // The binary, linked with everything below it.
+    let bin = out_dir.join(name);
+    let stamp = crate::gate::hash(&format!(
+        "{port_stamp}\n{}\n{}",
+        root.display(),
+        std::fs::read_to_string(root).unwrap_or_default()
+    ));
+    let stamp_file = out_dir.join(format!("{name}.stamp"));
+    if bin.exists() && fresh(&out_dir, &format!("{name}.stamp"), &stamp) {
+        return Ok(bin);
+    }
+    let _ = std::fs::remove_file(&stamp_file);
+    let mut deps = std_deps.to_vec();
+    deps.push((out_dir.as_path(), "port"));
+    let crate_name = name.replace('-', "_");
+    compile_crate(&compiler, &crate_name, root, &out_dir, &deps)?;
+    let link = out_dir.join(format!("{crate_name}.link"));
+    let _ = std::fs::remove_file(&link);
+    let mut cmd = Command::new(&compiler);
+    cmd.args(["link", "--unproved", "--library-crates", &library_names()])
+        .args(["--crate-name", &crate_name, "--output"])
+        .arg(&link);
+    for (c, _) in LIBRARY {
+        cmd.arg(lib_dir.join(format!("{c}.object")));
+    }
+    cmd.arg(out_dir.join("port.object"));
+    cmd.arg(out_dir.join(format!("{crate_name}.object")));
+    run_step(cmd, "link", &crate_name)?;
+    std::fs::rename(&link, &bin)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
+    }
+    std::fs::write(&stamp_file, stamp)?;
+    Ok(bin)
+}
+
+/// The folder for what every project shares: `RATTLE_ANYTHING_CACHE`, else `rattle-anything`
+/// in the user's cache folder.
+pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("RATTLE_ANYTHING_CACHE") {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .map(|b| b.join("rattle-anything"))
+}
+
+/// Where compiled standard libraries are kept: the shared cache, else the project's own state
+/// folder.
+fn library_cache(project: &Project) -> PathBuf {
+    match cache_dir() {
+        Some(c) => c.join("library"),
+        None => project.state().join("unproved/library"),
+    }
+}
+
+fn library_names() -> String {
+    let names: Vec<&str> = LIBRARY.iter().map(|(n, _)| *n).collect();
+    names.join(",")
+}
+
+/// Runs the three compile steps of one crate into `out_dir`, side by side, as Rattle's
+/// bootstrap does. `deps` are the crates it uses, each in the folder that holds its files.
+fn compile_crate(
+    compiler: &Path,
+    crate_name: &str,
+    root: &Path,
+    out_dir: &Path,
+    deps: &[(&Path, &str)],
+) -> Result<()> {
+    let steps: [&[&str]; 3] = [
+        &["interface"],
+        &["codegen-interface"],
+        &["object", "--baseline"],
+    ];
+    std::thread::scope(|scope| {
+        let jobs: Vec<_> = steps
+            .iter()
+            .map(|step| {
+                scope.spawn(move || {
+                    let mut cmd = Command::new(compiler);
+                    cmd.arg(step[0])
+                        .args(["--library-crates", &library_names()])
+                        .args(["--crate-name", crate_name, "--output"])
+                        .arg(out_dir.join(format!("{crate_name}.{}", step[0])));
+                    for (dir, dep) in deps {
+                        cmd.arg("--interface")
+                            .arg(dir.join(format!("{dep}.interface")))
+                            .arg("--codegen-interface")
+                            .arg(dir.join(format!("{dep}.codegen-interface")));
+                    }
+                    cmd.args(&step[1..]).arg(root);
+                    run_step(cmd, step[0], crate_name)
+                })
+            })
+            .collect();
+        // The first failing step's message, so an error in the source is said once.
+        let mut first = Ok(());
+        for job in jobs {
+            let result = job
+                .join()
+                .unwrap_or_else(|_| bail!("a compile step panicked"));
+            if first.is_ok() {
+                first = result;
+            }
+        }
+        first
+    })
+}
+
+fn run_step(mut cmd: Command, step: &str, crate_name: &str) -> Result<()> {
+    let out = cmd.output().context("running Rattle's compiler")?;
+    if !out.status.success() {
+        bail!(
+            "Rattle's compiler failed on `{step}` of the crate `{crate_name}`:\n{}",
+            crate::runner::tail(
+                &format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                60
+            )
+        );
+    }
+    Ok(())
+}
+
 /// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.
-pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Result<PathBuf> {
+/// A build of the same stripped sources and harness is reused.
+pub fn build_preview(project: &Project, crate_dir: &Path, sigs: &[Signature]) -> Result<PathBuf> {
     let out_dir = project.state().join("preview");
-    let _ = std::fs::remove_dir_all(&out_dir);
-    std::fs::create_dir_all(out_dir.join("src"))?;
-    copy_stripped(&crate_dir.join("src"), &out_dir.join("src"))?;
-    let root = out_dir.join("src/lib.rs");
-    if !root.exists() {
+    let staged = project.state().join("preview-src");
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged)?;
+    copy_stripped(&crate_dir.join("src"), &staged)?;
+    if !staged.join("lib.rs").exists() {
         bail!("no src/lib.rt or src/lib.rs to preview");
     }
+    let main = harness::rust_units(sigs, "port", "");
+    let mut fingerprint = main.clone();
+    for f in crate::lint::files_under(&staged) {
+        fingerprint.push_str(&f.display().to_string());
+        fingerprint.push_str(&std::fs::read_to_string(&f).unwrap_or_default());
+    }
+    let stamp = crate::gate::hash(&fingerprint);
+    let bin = out_dir.join("harness");
+    if bin.exists() && std::fs::read_to_string(out_dir.join("stamp")).is_ok_and(|s| s == stamp) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Ok(bin);
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir)?;
+    std::fs::rename(&staged, out_dir.join("src"))?;
     rustc(
         &out_dir,
         &[
@@ -259,7 +682,7 @@ pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Re
         "the preview couldn't compile the port. Rattle-only code that the preview can't strip \
          (a Model's view in code, std::slot, &pin) needs --runner rattle",
     )?;
-    std::fs::write(out_dir.join("main.rs"), harness::rust(sig, "port", ""))?;
+    std::fs::write(out_dir.join("main.rs"), main)?;
     rustc(
         &out_dir,
         &[
@@ -277,7 +700,8 @@ pub fn build_preview(project: &Project, crate_dir: &Path, sig: &Signature) -> Re
             "harness",
         ],
     )?;
-    Ok(out_dir.join("harness"))
+    std::fs::write(out_dir.join("stamp"), stamp)?;
+    Ok(bin)
 }
 
 fn copy_stripped(from: &Path, to: &Path) -> Result<()> {
@@ -304,4 +728,39 @@ fn copy_stripped(from: &Path, to: &Path) -> Result<()> {
         std::fs::write(to.join(stem_name), strip::strip(&text, rattle_syntax))?;
     }
     Ok(())
+}
+
+/// Rust source without its inner attributes (`#![..]`, over several lines too), each replaced
+/// by blank lines so that line numbers stay as they were.
+fn without_inner_attributes(src: &str) -> String {
+    let code = crate::source::mask(src);
+    let mut out = String::with_capacity(src.len());
+    let mut from = 0;
+    while let Some(off) = code[from..].find("#![") {
+        let at = from + off;
+        let Some(end) = crate::source::matching(&code, at + 2) else {
+            break;
+        };
+        out.push_str(&src[from..at]);
+        out.push_str(&"\n".repeat(src[at..=end].matches('\n').count()));
+        from = end + 1;
+    }
+    out.push_str(&src[from..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_inner_attributes() {
+        let src = "//! Doc.\n#![forbid(unsafe_code)]\n#![allow(\n    // why\n    clippy::x,\n)]\nfn f() {}\n";
+        let out = without_inner_attributes(src);
+        assert!(!out.contains("#!["), "{out}");
+        assert!(!out.contains("clippy::x"), "{out}");
+        // Line numbers stay as they were.
+        assert_eq!(out.lines().count(), src.lines().count());
+        assert!(out.contains("fn f() {}"));
+    }
 }

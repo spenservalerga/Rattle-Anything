@@ -76,6 +76,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
             "typescript" | "javascript" => brace_funcs(&text, &["function "], true),
             "rust" => rust_funcs(&text),
             "go" => brace_funcs(&text, &["func "], false),
+            "c" => c_funcs(&text),
             _ => {
                 other_langs.insert(lang);
                 vec![]
@@ -119,7 +120,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
         files.len()
     );
     if cands.is_empty() {
-        text.push_str("No Python, TypeScript/JavaScript, Rust or Go functions found.\n");
+        text.push_str("No Python, TypeScript/JavaScript, Rust, Go or C functions found.\n");
     } else {
         let _ = writeln!(
             text,
@@ -177,6 +178,195 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
         json: json!({"candidates": cands.iter().take(limit).collect::<Vec<_>>(), "blockers": blockers}),
         text,
     })
+}
+
+/// The functions in one file that `bridge --all` tries, in source order: top-level, not methods,
+/// tests or `main`. Whether each can be ported is for its signature to say.
+pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
+    let found = match lang {
+        "python" => python_funcs(text),
+        "typescript" | "javascript" => brace_funcs(text, &["function "], true),
+        "rust" => rust_funcs(text),
+        "go" => brace_funcs(text, &["func "], false),
+        "c" => c_funcs(text),
+        _ => vec![],
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found: Vec<Func> = found
+        .into_iter()
+        .filter(|f| {
+            let line = lines.get(f.line - 1).copied().unwrap_or("");
+            !f.method
+                && f.name != "main"
+                && !f.name.starts_with("test")
+                && !(lang == "go" && go_test_name(&f.name))
+                && !(f.name.starts_with("__") && f.name.ends_with("__"))
+                && (lang != "python" || line.starts_with("def "))
+                && (lang != "rust" || !line.starts_with(char::is_whitespace))
+        })
+        .collect();
+    found.sort_by_key(|f| f.line);
+    let mut names: Vec<String> = Vec::new();
+    for f in found {
+        if !names.contains(&f.name) {
+            names.push(f.name);
+        }
+    }
+    for m in methods_in(lang, text) {
+        if !names.contains(&m) {
+            names.push(m);
+        }
+    }
+    names
+}
+
+/// Methods as `Type.method`: of Python classes, TypeScript classes, Go types and inherent Rust
+/// `impl` blocks (a trait's methods, such as `fmt`, are left out). Constructors, dunders and
+/// accessors are left out.
+fn methods_in(lang: &str, text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    match lang {
+        "python" => {
+            let mut class: Option<String> = None;
+            let mut member_indent: Option<usize> = None;
+            for line in text.lines() {
+                let t = line.trim_start();
+                let indent = line.len() - t.len();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                if indent == 0 {
+                    class = t.strip_prefix("class ").map(|r| {
+                        r.chars()
+                            .take_while(|c| *c == '_' || c.is_alphanumeric())
+                            .collect()
+                    });
+                    member_indent = None;
+                    continue;
+                }
+                let Some(c) = &class else { continue };
+                let mi = *member_indent.get_or_insert(indent);
+                if indent != mi {
+                    continue;
+                }
+                if let Some(r) = t.strip_prefix("def ") {
+                    let name: String = r
+                        .chars()
+                        .take_while(|c| *c == '_' || c.is_alphanumeric())
+                        .collect();
+                    if !name.starts_with("__") && !name.starts_with("test") {
+                        out.push(format!("{c}.{name}"));
+                    }
+                }
+            }
+        }
+        "rust" | "typescript" | "javascript" => {
+            let code = if lang == "rust" {
+                source::mask(text)
+            } else {
+                mask_c_like(text)
+            };
+            let kw = if lang == "rust" { "impl" } else { "class" };
+            let mut from = 0;
+            while let Some(at) = source::find_word(&code, kw, from) {
+                from = at + kw.len();
+                let Some(open) = code[at..].find('{').map(|o| at + o) else {
+                    break;
+                };
+                let head = code[from..open].trim();
+                if head.starts_with('<') || (lang == "rust" && head.contains(" for ")) {
+                    continue;
+                }
+                let ty: String = head
+                    .chars()
+                    .take_while(|c| *c == '_' || c.is_alphanumeric())
+                    .collect();
+                let Some(close) = source::matching(&code, open) else {
+                    break;
+                };
+                let b = code.as_bytes();
+                let mut depth = 0;
+                let mut i = open;
+                let mut member_start = open + 1;
+                while i < close {
+                    match b[i] {
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 1 {
+                                member_start = i + 1;
+                            }
+                        }
+                        b';' if depth == 1 => member_start = i + 1,
+                        _ => {}
+                    }
+                    if depth == 1 && b[i] == b'(' && !ty.is_empty() {
+                        let head = code[member_start..i].trim();
+                        let words: Vec<&str> = head.split_whitespace().collect();
+                        let name = words.last().copied().unwrap_or("");
+                        let modifiers = &words[..words.len().saturating_sub(1)];
+                        let ok = if lang == "rust" {
+                            modifiers.last() == Some(&"fn")
+                        } else {
+                            !modifiers
+                                .iter()
+                                .any(|m| matches!(*m, "get" | "set" | "async"))
+                                && !name.contains(['=', ':', '.'])
+                        };
+                        if ok
+                            && !name.is_empty()
+                            && name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                            && name != "constructor"
+                            && name != "new"
+                            && !name.starts_with("test")
+                        {
+                            let m = format!("{ty}.{name}");
+                            if !out.contains(&m) {
+                                out.push(m);
+                            }
+                        }
+                        // Skip the member's parameters, so they aren't read as members.
+                        match source::matching(&code, i) {
+                            Some(end) if end < close => {
+                                i = end;
+                                member_start = end + 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    i += 1;
+                }
+                from = close;
+            }
+        }
+        "go" => {
+            for f in brace_funcs(text, &["func "], false) {
+                if f.method {
+                    out.push(f.name);
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Whether a Go function is one `go test` runs: `TestX`, `BenchmarkX`, `ExampleX`, `FuzzX`.
+fn go_test_name(name: &str) -> bool {
+    ["Test", "Benchmark", "Example", "Fuzz"].iter().any(|p| {
+        name.strip_prefix(p)
+            .is_some_and(|r| r.is_empty() || !r.starts_with(|c: char| c.is_lowercase()))
+    })
+}
+
+/// The type of a Go method's receiver, `c *Counter` → `Counter`, without its pointer star or
+/// type parameters.
+fn go_receiver_type(receiver: &str) -> String {
+    let last = receiver.split_whitespace().last().unwrap_or("");
+    last.trim_start_matches('*')
+        .chars()
+        .take_while(|c| *c == '_' || c.is_alphanumeric())
+        .collect()
 }
 
 fn rel(p: &Path, root: &Path) -> String {
@@ -269,16 +459,22 @@ fn brace_funcs(text: &str, keywords: &[&str], arrows: bool) -> Vec<Func> {
                 continue;
             }
             let mut rest = code[at + kw.len()..].trim_start();
+            let mut ty = String::new();
             if rest.starts_with('(') {
-                // Go method receiver: func (r *T) name(
-                if let Some(close) = rest.find(')') {
-                    rest = rest[close + 1..].trim_start();
-                }
+                // A Go method, `func (r *T) name(`, named `T.name`.
+                let Some(close) = rest.find(')') else {
+                    continue;
+                };
+                ty = go_receiver_type(&rest[1..close]);
+                rest = rest[close + 1..].trim_start();
             }
-            let name: String = rest
+            let mut name: String = rest
                 .chars()
                 .take_while(|c| *c == '_' || *c == '$' || c.is_alphanumeric())
                 .collect();
+            if !ty.is_empty() && !name.is_empty() {
+                name = format!("{ty}.{name}");
+            }
             if !name.is_empty() {
                 starts.push((at, name));
             }
@@ -322,11 +518,82 @@ fn brace_funcs(text: &str, keywords: &[&str], arrows: bool) -> Vec<Func> {
             continue;
         };
         out.push(Func {
-            name,
             line: line_at(text, at),
             body: text[open..=close].to_string(),
-            method: false,
+            method: name.contains('.'),
+            name,
         });
+    }
+    out
+}
+
+/// C function definitions: a `{` at the top level whose text before it ends with `name(...)`.
+fn c_funcs(text: &str) -> Vec<Func> {
+    let code = mask_c_like(text);
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut stmt_start = 0;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' if depth == 0 => {
+                let head = code[stmt_start..i].trim_end();
+                if head.ends_with(')') {
+                    if let Some(open) = head.rfind('(') {
+                        let name: String = head[..open]
+                            .trim_end()
+                            .chars()
+                            .rev()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect::<String>()
+                            .chars()
+                            .rev()
+                            .collect();
+                        let keyword = matches!(
+                            name.as_str(),
+                            "if" | "while" | "for" | "switch" | "return" | "sizeof"
+                        );
+                        if let (false, false, Some(close)) =
+                            (name.is_empty(), keyword, source::matching(&code, i))
+                        {
+                            out.push(Func {
+                                name,
+                                line: line_at(
+                                    text,
+                                    stmt_start
+                                        + (code[stmt_start..].len()
+                                            - code[stmt_start..].trim_start().len()),
+                                ),
+                                body: text[i..=close].to_string(),
+                                method: false,
+                            });
+                            i = close + 1;
+                            stmt_start = i;
+                            continue;
+                        }
+                    }
+                }
+                depth += 1;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    stmt_start = i + 1;
+                }
+            }
+            b';' if depth == 0 => stmt_start = i + 1,
+            b'#' if depth == 0 => {
+                // A preprocessor line ends a declaration.
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                stmt_start = i;
+            }
+            _ => {}
+        }
+        i += 1;
     }
     out
 }
@@ -468,14 +735,16 @@ fn assess(
     let body = &f.body;
     let mut notes = Vec::new();
     let mut score: i32 = 100;
-    let signature = sig::infer(lang, text, &f.name).ok().map(|s| s.to_string());
+    let signature = sig::infer(lang, text, &f.name, &[])
+        .ok()
+        .map(|i| i.sig.to_string());
     if signature.is_none() {
         score -= 25;
         notes.push("needs --sig (untyped or unsupported types)".into());
     }
     if f.method {
-        score -= 20;
-        notes.push("a method: wrap it in a free function".into());
+        score -= 10;
+        notes.push("a method: bridge it as `Type.method` (Python, TypeScript, Rust, Go)".into());
     }
     let has = |pats: &[&str]| pats.iter().any(|p| body.contains(p));
     let io = has(&[
@@ -492,6 +761,10 @@ fn assess(
         "os.",
         "process.",
         "File::",
+        "printf(",
+        "fopen(",
+        "puts(",
+        "scanf(",
     ]);
     if io {
         score -= 25;
@@ -499,6 +772,10 @@ fn assess(
             "does IO: start in the Rust dialect, then model the IO (see rattle/tests/programs/cat)"
                 .into(),
         );
+    }
+    if lang == "c" && has(&["malloc(", "free(", "realloc("]) {
+        score -= 15;
+        notes.push("manages memory by hand: use Vec or Box in the port".into());
     }
     let unsafe_code = lang == "rust" && has(&["unsafe", "*const ", "*mut ", "transmute"]);
     if unsafe_code {
@@ -576,7 +853,7 @@ fn assess(
     let lines = body.lines().count();
     score -= (lines as i32 / 6).min(20);
     let score = score.clamp(0, 100);
-    let start_level = if io || unsafe_code || f.method {
+    let start_level = if io || unsafe_code {
         "safe"
     } else if floats || !leaf {
         "panic-free"
@@ -602,6 +879,21 @@ fn assess(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn functions_for_bridge_all() {
+        let py = "def a(x: int) -> int:\n    def inner(y):\n        return y\n    return x\n\nclass C:\n    def m(self): pass\n\ndef test_a(): pass\ndef __dunder__(): pass\ndef b() -> None: pass\n";
+        assert_eq!(functions_in("python", py), vec!["a", "b", "C.m"]);
+        let rs = "fn one() {}\nimpl S { fn m(&self) {} }\nfn main() {}\nmod tests {\n    fn helper() {}\n}\n";
+        assert_eq!(functions_in("rust", rs), vec!["one", "S.m"]);
+        let ts = "export class R {\n  constructor(public w: number) {}\n  area(): number { return f(this.w); }\n  static sq(n: number): number { return n * n; }\n  get big(): boolean { return true; }\n}\n";
+        assert_eq!(functions_in("typescript", ts), vec!["R.area", "R.sq"]);
+        let go = "package t\n\ntype T struct{ N int }\n\nfunc (t *T) Add(k int) int { t.N += k; return t.N }\nfunc Free(x int) int { return x }\nfunc TestFree(t *testing.T) {}\n";
+        assert_eq!(functions_in("go", go), ["Free", "T.Add"]);
+        // An `impl Trait` return type isn't an impl block, and its parameters aren't members.
+        let rs = "fn bigrams(s: &str) -> impl Iterator<Item = (char, char)> + '_ {\n    s.chars().zip(s.chars().skip(1))\n}\npub fn f(a: i32) -> i32 { a }\n";
+        assert_eq!(functions_in("rust", rs), ["bigrams", "f"]);
+    }
 
     #[test]
     fn python_functions_and_methods() {

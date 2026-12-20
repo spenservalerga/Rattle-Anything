@@ -1,0 +1,204 @@
+//! `status`: where a port stands, and the next step.
+
+use crate::check::Report;
+use crate::gate::{self, LockState};
+use crate::project::{Level, Project};
+use anyhow::Result;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+
+/// One unit's state.
+struct UnitState {
+    name: String,
+    cases: Option<usize>,
+    /// The last diff of this unit.
+    diff: Option<Value>,
+    /// Whether the port's function still has its `todo!()`.
+    stub: bool,
+    found: bool,
+}
+
+pub fn status(project: &Project) -> Result<Report> {
+    let dir = project.dir.display().to_string();
+    let level = project.manifest.level;
+    let port = project
+        .port_root()
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let read_json = |name: &str| -> Option<Value> {
+        let text = std::fs::read_to_string(project.state().join(name)).ok()?;
+        serde_json::from_str(&text).ok()
+    };
+    let mut units = Vec::new();
+    for view in project.views(None)? {
+        let sig = view.sig()?;
+        let cases = std::fs::read_to_string(view.cases_path())
+            .ok()
+            .map(|t| t.lines().filter(|l| !l.trim().is_empty()).count());
+        let (found, stub) = match crate::source::find_fn(&port, &sig.name) {
+            Some(f) => (true, port[f.body_open..=f.body_close].contains("todo!(")),
+            None => (false, false),
+        };
+        units.push(UnitState {
+            diff: read_json(&format!("last-diff-{}.json", view.manifest.unit)),
+            name: view.manifest.unit.clone(),
+            cases,
+            stub,
+            found,
+        });
+    }
+    let last_gate = read_json("gate.json");
+    let lock = gate::lock_state(project).ok();
+
+    let mut text = format!(
+        "Status of {dir}, {} unit{} at L{} {}: {}\n\n",
+        units.len(),
+        if units.len() == 1 { "" } else { "s" },
+        level.number(),
+        level.name(),
+        level.claim(),
+    );
+    let width = units.iter().map(|u| u.name.len()).max().unwrap_or(4).max(4);
+    let _ = writeln!(
+        text,
+        "  {:width$}  {:<11}  {:<8}  last diff",
+        "unit", "recorded", "port"
+    );
+    for u in &units {
+        let rec = match u.cases {
+            Some(n) => format!("{n} cases"),
+            None => "not yet".into(),
+        };
+        let port = match (u.found, u.stub) {
+            (false, _) => "missing",
+            (true, true) => "todo!()",
+            (true, false) => "written",
+        };
+        let diff = match &u.diff {
+            Some(d) => format!(
+                "{}/{} match ({})",
+                d["matched"],
+                d["matched"].as_u64().unwrap_or(0) + d["mismatched"].as_u64().unwrap_or(0),
+                d["runner"]
+                    .as_str()
+                    .unwrap_or("?")
+                    .split(' ')
+                    .next()
+                    .unwrap_or("?")
+            ),
+            None => "none yet".into(),
+        };
+        let _ = writeln!(text, "  {:width$}  {rec:<11}  {port:<8}  {diff}", u.name);
+    }
+    text.push('\n');
+    let lock_text = match &lock {
+        Some(LockState::Matches) => "locked, unchanged".to_string(),
+        Some(LockState::Changed { .. }) => {
+            "CHANGED since the lock: only the user relocks (`contract check` shows how)".into()
+        }
+        Some(LockState::Missing) if level == Level::Correct => {
+            "not locked: the user reviews and locks it before the gate can pass".into()
+        }
+        Some(LockState::Missing) => "nothing to lock below L3".into(),
+        None => "can't read the contract".into(),
+    };
+    let _ = writeln!(text, "contract    {lock_text}");
+    match &last_gate {
+        Some(g) => {
+            let failed: Vec<&str> = g["steps"]
+                .as_array()
+                .map(|s| {
+                    s.iter()
+                        .filter(|x| x["status"] != "pass")
+                        .filter_map(|x| x["name"].as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let verdict = if g["passed"] == true {
+                "passed".to_string()
+            } else {
+                format!("not passed (failing: {})", failed.join(", "))
+            };
+            let _ = writeln!(
+                text,
+                "last gate   {verdict} ({})",
+                g["runner"].as_str().unwrap_or("?")
+            );
+        }
+        None => text.push_str("last gate   not run yet\n"),
+    }
+
+    // The next step: the first thing that is missing, in the loop's order.
+    let multi = units.len() > 1;
+    let unit_flag = |u: &UnitState| {
+        if multi {
+            format!(" --unit {}", u.name)
+        } else {
+            String::new()
+        }
+    };
+    let next = if let Some(u) = units.iter().find(|u| u.cases.is_none()) {
+        format!(
+            "record the original: rattle-anything record {dir}{}",
+            unit_flag(u)
+        )
+    } else if let Some(u) = units.iter().find(|u| u.stub || !u.found) {
+        format!(
+            "write the port of `{}` in {}, then: rattle-anything diff {dir}{} --runner preview",
+            u.name,
+            project
+                .port_root()
+                .map(|p| crate::project::relative_to(&p, &project.dir))
+                .unwrap_or_else(|_| "src/".into()),
+            unit_flag(u)
+        )
+    } else if let Some(u) = units.iter().find(|u| {
+        u.diff
+            .as_ref()
+            .is_none_or(|d| d["mismatched"].as_u64().unwrap_or(1) > 0)
+    }) {
+        let verb = if u.diff.is_none() {
+            "compare"
+        } else {
+            "make the port match"
+        };
+        format!(
+            "{verb}: rattle-anything diff {dir}{} --runner preview",
+            unit_flag(u)
+        )
+    } else if level == Level::Correct && matches!(lock, Some(LockState::Missing)) {
+        format!(
+            "the user reviews the contract and locks it: rattle-anything contract show {dir}, then contract lock"
+        )
+    } else if last_gate.as_ref().is_some_and(|g| g["passed"] == true) {
+        "done: the gate passed. Climb a level with `rattle-anything level`, or port the next function"
+            .into()
+    } else if last_gate.as_ref().is_some_and(|g| {
+        g["runner"] != "rattle"
+            && g["steps"].as_array().is_some_and(|s| {
+                s.iter()
+                    .all(|x| x["status"] == "pass" || x["name"] == "proofs")
+            })
+    }) {
+        format!(
+            "every behavior check passes; only Rattle's toolchain checks the proofs: rattle-anything gate {dir} --runner rattle (`rattle-anything doctor` says what it needs)"
+        )
+    } else {
+        format!("run the gate: rattle-anything gate {dir}")
+    };
+    let _ = writeln!(text, "\nnext        {next}");
+
+    let json_units: Vec<Value> = units
+        .iter()
+        .map(|u| json!({"unit": u.name, "cases": u.cases, "port_written": u.found && !u.stub, "last_diff": u.diff}))
+        .collect();
+    Ok(Report {
+        ok: true,
+        json: json!({
+            "dir": dir, "level": level.name(), "units": json_units,
+            "contract": lock_text, "last_gate": last_gate, "next": next,
+        }),
+        text,
+    })
+}

@@ -2,7 +2,8 @@
 
 <p align="center"><b>Port code to Rattle, and prove it.</b></p>
 
-Rattle Anything moves functions from Python, TypeScript/JavaScript and Rust into
+Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
+Go and C into
 [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose programs
 come with machine-checked proofs. It records what the original does, replays the same inputs
 against the Rattle port, and only calls the port done when its behavior matches **and**
@@ -23,7 +24,8 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 
 ## Try it
 
-You need Rust. Python is used by the selftest; Node.js 22.6+ handles TypeScript originals.
+You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
+22.7+ handles TypeScript originals, `cc` C originals and `go` Go originals.
 
 ```sh
 cargo install --git https://github.com/spenservalerga/Rattle-Anything
@@ -31,13 +33,15 @@ rattle-anything doctor
 rattle-anything selftest
 ```
 
+Tagged releases also carry prebuilt binaries for x86-64 Linux and macOS.
+
 `selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
 plants wrong Rattle ports to check that each check refuses its port:
 
 ```text
 ok    record               expected values from Python: 80 returned a value, 0 failed ...
-ok    wrong port           expected diff fails: 66/80 recorded cases match
-ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 35/60 match
+ok    wrong port           expected diff fails: 67/80 recorded cases match
+ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 34/60 match
 ok    good port            expected recorded and held-out pass: held-out 60/60 match
 ok    proved = False       expected lint refuses: RA012
 ok    weakened contract    expected the lock notices: changed since the lock
@@ -104,6 +108,29 @@ Not passed: every behavior check passes, but no proof was checked. Run the gate 
 The gate never passes on a preview. With Rattle's toolchain, the `proofs` step runs
 `bazel build //:port`, which checks every proof and prints any axioms the build assumed.
 
+### A proved example from Go's standard library
+
+[`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
+`unicode/utf8` as one crate: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`. With
+Rattle's toolchain its gate passes, proofs included. Its specs say what UTF-8 is, not how Go
+computes it. `AppendRune` builds the encoding with shifts and masks; its spec says the same
+with `/` and `%`:
+
+```text
+encode_valid n =
+    cond (ltb n 128) (n ∷ [])
+    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])
+    ...
+append_rune p r = p ++ encode r
+```
+
+The proof connects them with four two-line lemmas in `proofs/Lib.antt`, such as `bit_or 192 y
+≡ 192 + y` for `y < 32`, which the default tactic then uses. To try it, set `RATTLE_HOME`, run
+`rattle-anything bridge --refresh examples/ports/utf8-rt` (it writes this machine's paths
+into `MODULE.bazel` and `.bazelrc`), then `rattle-anything gate examples/ports/utf8-rt --runner
+rattle`. The original, [`examples/originals/utf8.go`](examples/originals/utf8.go), is Go 1.24.7's,
+under [Go's BSD license](examples/originals/LICENSE-go), and so is the port derived from it.
+
 ## Why a lock, lint and mutants
 
 A proof is only as good as the claim it proves. Rattle's own skill for agents warns: "Never get
@@ -134,12 +161,23 @@ turns those warnings into checks:
 | Runner | What it does | What it proves |
 | --- | --- | --- |
 | `rattle` | builds the harness and port with Rattle through Bazel, then `bazel build //:port` | behavior, and every proof |
+| `unproved` | compiles the port and harness with Rattle's compiler step by step, as Rattle's bootstrap does, and links them with `--unproved`, without Bazel | behavior, in Rattle's dialect and semantics; no proofs |
 | `preview` | strips contracts, ghost code, `prove!` and Rattle's marks, and compiles with rustc, overflow checks on | behavior only |
 | `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
-through `RATTLE_HOME`. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
-so the preview exists to get behavior right first, and proofs follow.
+through `RATTLE_HOME`. [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
+sets that up step by step, and `rattle-anything explain proofs` collects what answered the
+goals of the proved examples. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
+so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
+disk cache (`~/.cache/rattle-anything/bazel`), so the standard library is proved once per
+compiler rather than once per port, but each port's Bazel output still holds a copy of the
+proved library, about 7 GB: `bazel clean --expunge` in a finished port gives it back. `unproved` needs the
+compiler but not Bazel: `RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose standard library
+it compiles once per compiler into `~/.cache/rattle-anything` (`RATTLE_ANYTHING_CACHE` moves it).
+The bootstrap's first stage is enough (`build/stage1/bootstrap`, about a third of the
+bootstrap's time), so Rattle's own compiler can run a port's behavior long before proofs can be
+checked.
 
 A Rattle panic aborts the process with SIGILL, and there is no unwinding. Each harness reports
 a failure by dying, and the runner marks the case that had no answer and restarts after it.
@@ -148,21 +186,83 @@ a failure by dying, and the runner marks the case that had no answer and restart
 
 | Command | What it does |
 | --- | --- |
-| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust and Go by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
-| `bridge FILE FN [--level L] [--sig S]` | Scaffolds the Rattle crate for one function. `--refresh DIR` regenerates the harness and BUILD files. |
-| `record [DIR] [--inputs FILE]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
-| `diff [DIR] [--runner R]` | Replays the recording against the port. |
+| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
+| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
+| `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
+| `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
-| `mutate [DIR] [--proofs]` | Plants bugs, each of which must be caught. |
+| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
+| `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
-| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`. |
+| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
 | `mcp` | Serves the same steps as MCP tools over stdio. |
 
 Every command takes `--json`.
+
+### Whole programs
+
+A command-line tool ports as a whole: stdin and arguments in, stdout and exit status out.
+
+```sh
+rattle-anything bridge wc.py --program --args "" --args "-l" --args "-w -c" --level total
+rattle-anything record rattle/wc-rt          # runs `python3 wc.py ARGS < input` once per case
+```
+
+The original runs as a process for each case, so a program in any language works: the
+extension picks Python, Node (JS or TS) or a Rust file that rustc compiles, and `--program-cmd
+"ruby wc.rb"` names any other command. Inputs are texts that programs trip on (empty, no final
+newline, blank lines, tabs and other whitespace, Unicode, CSV), each tried with every `--args`
+list; `record --args "-c"` adds an argument list to the project and records with it, and
+`record --inputs FILE` adds real inputs, one `[stdin, [args...]]` per line. When the original's
+source names a flag (a string literal like `"-c"` or `"--words"`) that no list uses, `record`
+and `mutate` name it and the command that adds it. They only suggest it: recording runs the
+original, and a flag like `--delete` is yours to judge. Stderr isn't
+compared, and a crash in the original is behavior to match: a Python traceback is status 1, a
+Rust panic 101.
+
+The port is one function, `fn wc(input: &str, args: &[String]) -> (String, u8)`, which climbs
+the ladder like any other. A generated shell, `shell/src/wc.rs`, reads stdin, calls it and
+prints. `diff` and the gate replay the recording through the function and through the built
+program end to end. The shell uses std's reading and printing, which have no proofs in Rattle,
+so the gate says so: what's proved is the function.
+
+### Several functions in one crate
+
+A module usually ports as a whole: functions that share structs, or call each other. Bridge
+the first one, then add the rest with `--into`:
+
+```sh
+rattle-anything bridge inventory.rs take --out rattle/inventory-rt
+rattle-anything bridge inventory.rs rotate --into rattle/inventory-rt
+rattle-anything bridge geometry.py midpoint --into rattle/inventory-rt   # originals may mix languages
+```
+
+Or port every function and method of a file at once. Those whose signature can't be inferred
+(a Python function without type hints, say) are listed with the reason. Give their
+signatures with one `--sig` each, now or later with `--into`:
+
+```sh
+rattle-anything bridge geometry.py --all            # rattle/geometry-rt, one unit per function
+rattle-anything bridge more.py --all --into rattle/geometry-rt
+rattle-anything bridge colorsys.py --all \
+    --sig "fn rgb_to_hsv(r: f64, g: f64, b: f64) -> (f64, f64, f64)" \
+    --sig "fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64)"
+```
+
+A method is named `Type.method`, from a Python class (a dataclass or named tuple, or any class
+with `--types`), a TypeScript class, a Rust `impl` block or a Go type. The port is a free function named
+after both, whose first parameter is the receiver: `bridge stack.rs Stack.push` makes
+`fn stack_push(stack: &mut Stack, x: i32) -> bool`, `&mut` because the method changes it, so
+the receiver's value after the call is compared too. A static method has no receiver.
+
+Each function is a *unit*: its own `pub fn` in the one port file, its own recording
+(`.rattle-anything/cases-NAME.jsonl`) and its own spec. Structs that units share are declared
+once. `record`, `diff` and `mutate` work on every unit, or on one with `--unit NAME`; the gate
+checks them all, and passes only if each does. One lock covers every unit's contract.
 
 ## Agents
 
@@ -176,41 +276,89 @@ Every command takes `--json`.
 
 ## Other languages
 
-Python, TypeScript/JavaScript and Rust originals are recorded by built-in harnesses. For any
-other language, write a small program that reads cases on stdin and answers on stdout in the
+Python, TypeScript/JavaScript, Rust, Go and C originals are recorded by built-in harnesses: a
+Go function is copied into a throwaway `main` package beside a generated harness, and a C file
+is `#include`d by one (`explain go`, `explain c`). Both read the file's structs; a pointer to
+one, a Go slice the body changes, or a C `(T *xs, size_t n)` pair is compared after the call,
+and a Go method is bridged as `Type.Method`. A whole program in any language needs only
+the command that runs it (`--program-cmd`). For a function in any other language, write a
+small program that reads cases on stdin and answers on stdout in the
 wire format, and pass it with `--original-cmd`:
 
 ```text
 request    <id> TAB <arg> TAB ...       ints as decimal, bools t/f, strings x<hex>, lists [a,b],
-response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>
+response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of its bits>,
+                                        chars c<n>, tuples (a,b), structs {a,b}, results k<v> / e<v>,
+                                        enums v<variant index>{fields}
 ```
 
 `rattle-anything explain wire` has the full format.
 
 ## Status
 
-Version 0.1. What has been run:
+Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (36), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
-  on every push.
-- Recording Python, TypeScript and Rust originals, and the preview runner.
+- The CLI, all of its checks, and its unit and integration tests (76), on Linux with Rust
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
+  shipped examples with the preview runner, where every step but proofs must pass.
+- Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
+  runner, Go 1.22 included.
+- Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
+  (the 10 with concrete types) record without changes to the originals.
+- Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
+- **Rattle's own toolchain, proofs included.** With compilers from Rattle's bootstrap (its
+  second stage for the first runs, the finished compiler since) and Bazel 9.3.1,
+  `gate --runner rattle` passes on:
+  - the shipped `larger` example: the harness built through Bazel matches all 120 recorded
+    cases and 100 held-out inputs, and `bazel build //:port` checks the proof with no axioms.
+    A wrong port planted in its place fails the proof, with a counterexample.
+  - four generated L3 projects, with specs and an invariant written as their task files say:
+    `clamp` from Python (with a `requires` for the inputs where the original raises, accepted
+    at the lock), a Rust counting loop, a two-unit crate with a struct changed through `&mut`,
+    and a TypeScript function over two enums. `mutate --runner rattle` kills every mutant of
+    the last three.
+  - a string function at L3: Python's `s.count(" ")`, specified over the string's UTF-8
+    bytes, with 89 of its 200 inputs non-ASCII.
+  - the `wc` program at L0, its shell built through Bazel and replaying all 80 recorded runs,
+    and at L1 (it can't panic). There the prover found that its counters could overflow as
+    `i32`; they pass as `usize`, with a loop invariant that bounds them by the input's length.
+  - four functions of Go's `unicode/utf8`, ported as written, as one crate, shipped as
+    `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against
+    specs written from Unicode's rules rather than from the code. `AppendRune` copies a slice
+    and encodes a code point with shifts and masks; its spec says the same with `/` and `%`.
+    It proved with four two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added
+    to the default tactic, and `RuneStart`'s `b & 0xC0 != 0x80` with a 14-line lemma that the
+    mask leaves `b / 64`. Rattle's `as` must fit, unlike Go's conversions, so the port masks
+    before each cast. `mutate --runner rattle --proofs` plants 43 mutants, and the cases and
+    the proofs refuse all but one, which is the same function: a guard that Go's own code
+    makes redundant.
+
+  Bazel also loads and analyzes the generated modules of a program with its shell, an enum
+  port and a multi-unit port.
+- **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
+  the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
+  behavior steps, mutation testing), and generated ports and harnesses from all six languages:
+  Rust structs, enums and methods; Python and TypeScript structs and enums; Go strings,
+  `Result`, `char`, tuples and slices; C structs behind pointers; and the `wc` program with
+  its shell. Each harness compiled as generated, and every hand-written port matched.
 
 What hasn't, yet:
 
-- **Rattle's own toolchain.** The `rattle` runner, the generated Bazel modules and harness, and
-  the shipped example's spec and proof haven't been built with Rattle's compiler. They follow
-  Rattle's guide, skills and tests (the example mirrors the guide's own `max`), and the
-  harness sticks to library calls that Rattle's standard library has, but until a run with
-  Rattle confirms them, treat them as unchecked. Reports from anyone with a bootstrapped
-  toolchain are very welcome.
+- **Larger proofs.** Eleven functions have been proved end to end at L3, four of them from
+  Go's standard library (one builds a byte list) and one over strings, and a whole program at
+  L1. No library has been proved whole, nor a program at L3.
 
-Known limits: the wire format covers integers, `bool`, `f64`, `String`/`&str`,
-`Vec<T>`/`&[T]`, `Option<T>` and `()` for free functions; methods, generics, structs, `&mut`
-parameters and IO need a wrapper. Comparisons are on return values. The preview can't compile
-code that only Rattle has, such as `std::slot` or `&pin`.
+Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
+The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
+`Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
+generics) and `()`, for free functions and methods; `&mut` parameters are compared by their
+final value. Generics, trait objects and IO need a wrapper. The preview can't compile code that
+only Rattle has, such as `std::slot` or `&pin`.
 
 ## License
 
-MIT or Apache-2.0, at your option. Rattle is Copyright Anthropic PBC under Apache-2.0; this
-project is independent and not affiliated with Anthropic.
+MIT or Apache-2.0, at your option, except `examples/originals/utf8.go` and the port derived
+from it in `examples/ports/utf8-rt`, which are Copyright 2009 The Go Authors under Go's
+BSD-3-Clause license ([`examples/originals/LICENSE-go`](examples/originals/LICENSE-go)).
+Rattle is Copyright Anthropic PBC under Apache-2.0; this project is independent and not
+affiliated with Anthropic.

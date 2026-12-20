@@ -1,0 +1,67 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The tactic that tries every goal you don't answer yourself. When open goals need lemmas,
+-- replace this line with a rule set, as in Rattle's `rattle` skill:
+--   from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.port.crate.needs use rune_start-returns-goal
+--   pub ruleset default_tactic = (auto, append-nil, append_assoc, my-lemma)
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Bits use bit_and_step, bit_and-two-pow-sub-one, mul-two-pow-bit_or
+
+-- The bytes of UTF-8 are a marker or'ed with bits that don't reach it, so `|` adds them.
+pub lead2 : (y : ℕ) → y < 32 → bit_or 192 y ≡ 192 + y
+lead2 y h = mul-two-pow-bit_or 5 6 y h
+
+pub lead3 : (y : ℕ) → y < 16 → bit_or 224 y ≡ 224 + y
+lead3 y h = mul-two-pow-bit_or 4 14 y h
+
+pub lead4 : (y : ℕ) → y < 8 → bit_or 240 y ≡ 240 + y
+lead4 y h = mul-two-pow-bit_or 3 30 y h
+
+-- A continuation byte: 0b10 and the low six bits.
+pub low6 : (x : ℕ) → bit_or 128 (bit_and x 63) ≡ 128 + x % 64
+low6 x = ap (bit_or 128) (bit_and-two-pow-sub-one 6 x) ∙ mul-two-pow-bit_or 6 2 (x % 64) (omega)
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, lead2, lead3, lead4, low6)
+
+-- Answer the goals that are left here, one at a time, by the name the build prints:
+-- pub NAME-GOAL {𝓁} : NAME-GOAL-goal {𝓁}
+-- NAME-GOAL known = grind (..)
+
+
+-- A byte's top two bits, `b & 0xC0`, peeled off one bit at a time: the mask's low six bits are
+-- clear, so each step halves both sides, and what is left is `b / 64 & 3`, that is `b / 64 % 4`.
+top_two : (b : ℕ) → bit_and b 192 ≡ b / 64 % 4 * 64
+top_two b =
+    let h1 = b / 2 in
+    let h2 = h1 / 2 in
+    let h3 = h2 / 2 in
+    let h4 = h3 / 2 in
+    let h5 = h4 / 2 in
+    let h6 = h5 / 2 in
+    let s1 : bit_and b 192 ≡ bit_and h1 96 * 2 = omega (bit_and_step b 192) in
+    let s2 : bit_and h1 96 ≡ bit_and h2 48 * 2 = omega (bit_and_step h1 96) in
+    let s3 : bit_and h2 48 ≡ bit_and h3 24 * 2 = omega (bit_and_step h2 48) in
+    let s4 : bit_and h3 24 ≡ bit_and h4 12 * 2 = omega (bit_and_step h3 24) in
+    let s5 : bit_and h4 12 ≡ bit_and h5 6 * 2 = omega (bit_and_step h4 12) in
+    let s6 : bit_and h5 6 ≡ bit_and h6 3 * 2 = omega (bit_and_step h5 6) in
+    let low : bit_and h6 3 ≡ h6 % 4 = bit_and-two-pow-sub-one 2 h6 in
+    omega (s1, s2, s3, s4, s5, s6, low)
+
+pub rune_start-returns {𝓁} : rune_start-returns-goal {𝓁}
+rune_start-returns known = grind (top_two known.args.b, known.ranges.b)

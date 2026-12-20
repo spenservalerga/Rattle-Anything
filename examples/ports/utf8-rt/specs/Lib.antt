@@ -1,0 +1,49 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, magnitude, neg_ℤ, ◌%ℤ◌, ◌/ℤ◌
+
+-- Unicode's scalar values: 0 to 0x10FFFF, less the surrogates 0xD800 to 0xDFFF.
+abbrev pub valid_rune : ℤ → Bool
+valid_rune r =
+    (leb_ℤ (pos 0) r && ltb_ℤ r (pos 55296)) || (ltb_ℤ (pos 57343) r && leb_ℤ r (pos 1114111))
+
+-- The bytes UTF-8 takes for a code point: 1 below 0x80, 2 below 0x800, 3 below 0x10000, else 4.
+abbrev pub utf8_bytes : ℤ → ℤ
+utf8_bytes r =
+    cond (ltb_ℤ r (pos 128)) (pos 1) (cond (ltb_ℤ r (pos 2048)) (pos 2) (cond (ltb_ℤ r (pos 65536)) (pos 3) (pos 4)))
+
+-- Go's RuneLen: the bytes of a valid rune's encoding, else -1.
+abbrev pub rune_len : ℤ → ℤ
+rune_len r = cond (valid_rune r) (utf8_bytes r) (neg_ℤ (pos 1))
+
+-- UTF-8's continuation bytes are 0x80 to 0xBF; every other byte can start a rune.
+abbrev pub rune_start : ℕ → Bool
+rune_start b = not (leb 128 b && ltb b 192)
+
+-- UTF-8's bytes for a valid code point: its bits after a marker, six to each byte that follows.
+abbrev pub encode_valid : ℕ → List ℕ
+encode_valid n =
+    cond (ltb n 128) (n ∷ [])
+    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])
+    (cond (ltb n 65536) ((224 + n / 4096) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])
+    ((240 + n / 262144) ∷ (128 + n / 4096 % 64) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])))
+
+-- A rune's encoding; one that isn't a valid code point is encoded as U+FFFD.
+abbrev pub encode : ℤ → List ℕ
+encode r = cond (valid_rune r) (encode_valid (magnitude r)) (239 ∷ 191 ∷ 189 ∷ [])
+
+-- Go's AppendRune: the bytes, then the rune's encoding.
+abbrev pub append_rune : List ℕ → ℤ → List ℕ
+append_rune p r = p ++ encode r

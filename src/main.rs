@@ -10,6 +10,8 @@ mod inputs;
 mod lint;
 mod mcp;
 mod mutate;
+mod native;
+mod program;
 mod project;
 mod runner;
 mod runners;
@@ -17,6 +19,7 @@ mod scaffold;
 mod selftest;
 mod sig;
 mod source;
+mod status;
 mod strip;
 mod wire;
 
@@ -43,6 +46,7 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 enum Cmd {
     /// Rank a repository's functions by readiness for Rattle, with a starting level for each.
     Analyze {
@@ -51,15 +55,16 @@ enum Cmd {
         #[arg(long, default_value_t = 25)]
         limit: usize,
     },
-    /// Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md.
+    /// Create the Rattle crate for a function, a method, a whole file or a program: port stub, harness, specs, proofs and TASK.md.
     Bridge {
         /// The original's source file (Python, TypeScript/JavaScript or Rust).
         original: Option<PathBuf>,
         /// The function to port.
         function: Option<String>,
         /// The Rattle signature, when it can't be inferred: "fn clamp(x: i64, lo: i64, hi: i64) -> i64".
+        /// With --all, repeat it for each function that needs one.
         #[arg(long)]
-        sig: Option<String>,
+        sig: Vec<String>,
         /// safe, panic-free, total or correct (0-3). `explain ladder` describes each.
         #[arg(long, default_value = "safe")]
         level: String,
@@ -75,6 +80,10 @@ enum Cmd {
         /// Override the language that the file extension implies.
         #[arg(long)]
         lang: Option<String>,
+        /// A struct or enum the signature names, when the source doesn't declare it readably:
+        /// "struct Point { x: i32, y: i32 }" or "enum Dir { Up, Down }". Repeat for several.
+        #[arg(long = "types", value_name = "DECL")]
+        types: Vec<String>,
         /// How many cases `record` draws by default.
         #[arg(long, default_value_t = 200)]
         cases: usize,
@@ -86,6 +95,36 @@ enum Cmd {
         /// Rewrite the harness, BUILD files and TASK.md of an existing unit (give its folder).
         #[arg(long, value_name = "DIR", conflicts_with_all = ["original", "function"])]
         refresh: Option<PathBuf>,
+        /// Add the function to the project in DIR, as another unit of the same port.
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["out", "refresh"])]
+        into: Option<PathBuf>,
+        /// Port a whole program: stdin and arguments in, stdout and exit status out. The
+        /// positional name after FILE, if any, names the unit (default: the file's stem).
+        #[arg(long)]
+        program: bool,
+        /// The command that runs the original program, when its extension doesn't say:
+        /// "ruby wc.rb". Implies --program.
+        #[arg(long, value_name = "CMD")]
+        program_cmd: Option<String>,
+        /// An argument list to try every generated input with, as one string: "-l -w".
+        /// Repeat for several (default: no arguments).
+        #[arg(long = "args", value_name = "ARGS", allow_hyphen_values = true)]
+        program_args: Vec<String>,
+        /// Port every top-level function in FILE whose signature can be inferred, as units of
+        /// one project (default folder: rattle/<file stem>-rt; with --into, that project).
+        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "original_cmd"])]
+        all: bool,
+    },
+    /// Internal: run a program once for each case on stdin (wire format), for program units.
+    #[command(hide = true)]
+    ProgramHarness {
+        /// Seconds that one run may take.
+        #[arg(long, default_value_t = 10.0)]
+        timeout: f64,
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        #[arg(last = true, required = true)]
+        cmd: Vec<String>,
     },
     /// Run the original on generated (and given) inputs, and save the results as ground truth.
     Record {
@@ -98,14 +137,24 @@ enum Cmd {
         /// Real inputs: a JSONL file with one JSON array of arguments per line.
         #[arg(long)]
         inputs: Option<PathBuf>,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
+        /// For a whole program: an argument list to add to the project and record with, as one
+        /// string (repeatable). The first keeps the run with no arguments as a list of its own.
+        #[arg(long = "args", allow_hyphen_values = true)]
+        program_args: Vec<String>,
     },
     /// Replay the recording against the port and show where they differ.
     Diff {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// auto, rattle, preview or cmd:<command>
+        /// auto, rattle, unproved, preview or cmd:<command>
         #[arg(long, default_value = "auto")]
         runner: String,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Find Rattle traps in the port, its specs and BUILD file.
     Lint {
@@ -128,6 +177,9 @@ enum Cmd {
         /// Also build each mutant with Rattle: at L3 it must fail to prove.
         #[arg(long)]
         proofs: bool,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Decide whether the port is done.
     Gate {
@@ -141,9 +193,15 @@ enum Cmd {
     },
     /// Change the level that a unit aims for.
     Level { dir: PathBuf, level: String },
+    /// Where a port stands: each unit's recording and port, the last diff and gate, the lock,
+    /// and the next step.
+    Status {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
     /// Check the tools for recording, previews and Rattle builds.
     Doctor { dir: Option<PathBuf> },
-    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust.
+    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, proofs, python, typescript, rust, c, go.
     Explain { topic: Option<String> },
     /// Check that the checks catch planted wrong ports (needs Python and rustc).
     Selftest {
@@ -169,6 +227,9 @@ enum ContractCmd {
         /// Recorded inputs that the port may leave out of its domain (the original fails there).
         #[arg(long)]
         accept_excluded: Option<usize>,
+        /// The unit that --accept-excluded is for, in a project with several (default: the first).
+        #[arg(long)]
+        unit: Option<String>,
         /// An axiom that //:port may list in BUILD.bazel. Repeat for several.
         #[arg(long)]
         allow_axiom: Vec<String>,
@@ -205,6 +266,10 @@ fn main() {
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
+        Cmd::ProgramHarness { timeout, jobs, cmd } => {
+            program::serve(&cmd, std::time::Duration::from_secs_f64(timeout), jobs)?;
+            return Ok(None);
+        }
         Cmd::Bridge {
             original,
             function,
@@ -214,11 +279,43 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             rattle_home,
             original_cmd,
             lang,
+            types,
             cases,
             seed,
             force,
             refresh,
+            into,
+            program,
+            program_cmd,
+            program_args,
+            all,
         } => {
+            if all {
+                let args = scaffold::BridgeArgs {
+                    original,
+                    function: String::new(),
+                    lang,
+                    sig: None,
+                    level: Level::parse(&level)?,
+                    out,
+                    rattle_home,
+                    original_cmd: None,
+                    types,
+                    cases,
+                    seed,
+                    force,
+                    program: false,
+                    program_cmd: None,
+                    program_args: vec![],
+                };
+                return Ok(Some(scaffold::bridge_all(args, into, &sig)?));
+            }
+            if sig.len() > 1 {
+                bail!(
+                    "--sig takes one signature, except with --all, where each names its function"
+                );
+            }
+            let sig = sig.into_iter().next();
             if let Some(dir) = refresh {
                 let mut p = Project::load(&dir)?;
                 if let Some(h) = rattle_home {
@@ -228,18 +325,36 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 }
                 return Ok(Some(scaffold::refresh(&p)?));
             }
-            // With --original-cmd, the one positional argument is the function.
-            let (original, function) = match (original, function, &original_cmd) {
-                (Some(o), None, Some(_)) => (None, o.display().to_string()),
-                (o, Some(f), _) => (o, f),
-                (Some(_), None, None) => {
-                    bail!("name the function to port: rattle-anything bridge FILE FUNCTION")
+            let program = program || program_cmd.is_some();
+            let program_cmd: Option<Vec<String>> =
+                program_cmd.map(|c| c.split_whitespace().map(String::from).collect());
+            // A program's name is optional; with only --program-cmd, the positional is the name.
+            let (original, function) = if program {
+                match (original, function, &program_cmd) {
+                    (Some(o), None, Some(_)) if !o.exists() => (None, o.display().to_string()),
+                    (Some(o), Some(f), _) => (Some(o), f),
+                    (Some(o), None, _) => {
+                        let name = scaffold::program_name(&o);
+                        (Some(o), name)
+                    }
+                    (None, _, _) => bail!(
+                        "usage: rattle-anything bridge FILE --program [NAME], or bridge --program-cmd CMD NAME"
+                    ),
                 }
-                (None, None, _) => {
-                    bail!("usage: rattle-anything bridge FILE FUNCTION [--level ..]")
+            } else {
+                // With --original-cmd, the one positional argument is the function.
+                match (original, function, &original_cmd) {
+                    (Some(o), None, Some(_)) => (None, o.display().to_string()),
+                    (o, Some(f), _) => (o, f),
+                    (Some(_), None, None) => {
+                        bail!("name the function to port: rattle-anything bridge FILE FUNCTION")
+                    }
+                    (None, None, _) => {
+                        bail!("usage: rattle-anything bridge FILE FUNCTION [--level ..]")
+                    }
                 }
             };
-            scaffold::bridge(scaffold::BridgeArgs {
+            let args = scaffold::BridgeArgs {
                 original,
                 function,
                 lang,
@@ -249,26 +364,49 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 rattle_home,
                 original_cmd: original_cmd
                     .map(|c| c.split_whitespace().map(String::from).collect()),
+                types,
                 cases,
                 seed,
                 force,
-            })?
+                program,
+                program_cmd,
+                program_args: program_args
+                    .iter()
+                    .map(|a| a.split_whitespace().map(String::from).collect())
+                    .collect(),
+            };
+            match into {
+                Some(dir) => scaffold::add_unit(&dir, args)?,
+                None => scaffold::bridge(args)?,
+            }
         }
         Cmd::Record {
             dir,
             cases,
             seed,
             inputs,
+            unit,
+            program_args,
         } => {
-            let p = Project::load(&dir)?;
+            let mut p = Project::load(&dir)?;
+            if !program_args.is_empty() {
+                let lists: Vec<Vec<String>> = program_args
+                    .iter()
+                    .map(|a| a.split_whitespace().map(String::from).collect())
+                    .collect();
+                p.add_program_args(unit.as_deref(), &lists)?;
+                p.save()?;
+            }
             let cases = cases.unwrap_or(p.manifest.cases);
             let seed = seed.unwrap_or(p.manifest.seed);
-            check::record(&p, cases, seed, inputs.as_deref())?
+            check::each_unit(&p, unit.as_deref(), |v| {
+                check::record(v, cases, seed, inputs.as_deref())
+            })?
         }
-        Cmd::Diff { dir, runner } => {
+        Cmd::Diff { dir, runner, unit } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
-            check::diff(&p, &r)?
+            check::each_unit(&p, unit.as_deref(), |v| check::diff(v, &r))?
         }
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
         Cmd::Contract { action } => match action {
@@ -276,10 +414,11 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             ContractCmd::Lock {
                 dir,
                 accept_excluded,
+                unit,
                 allow_axiom,
             } => {
                 let mut p = Project::load(&dir)?;
-                gate::lock(&mut p, accept_excluded, allow_axiom)?
+                gate::lock(&mut p, accept_excluded, unit.as_deref(), allow_axiom)?
             }
             ContractCmd::Check { dir } => gate::show(&Project::load(&dir)?)?,
         },
@@ -288,10 +427,11 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             runner,
             max,
             proofs,
+            unit,
         } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
-            mutate::run(&p, &r, max, proofs)?
+            check::each_unit(&p, unit.as_deref(), |v| mutate::run(v, &r, max, proofs))?
         }
         Cmd::Gate {
             dir,
@@ -313,6 +453,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let mut p = Project::load(&dir)?;
             gate::set_level(&mut p, Level::parse(&level)?)?
         }
+        Cmd::Status { dir } => status::status(&Project::load(&dir)?)?,
         Cmd::Doctor { dir } => doctor::doctor(dir.as_deref()),
         Cmd::Explain { topic } => {
             let text = match topic {

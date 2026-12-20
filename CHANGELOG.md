@@ -1,0 +1,122 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+### Added
+
+- **More types without a wrapper:** `char`, `[T; N]`, tuples, `Result<T, E>`, plain structs
+  and `&T` of any of them. `&mut` parameters are compared by their value after the call.
+  Structs are read from Rust structs, Python dataclasses and named tuples, and TypeScript
+  interfaces, or given with `--types`.
+- **Several functions per crate:** `bridge FILE FN --into DIR` adds a unit to an existing
+  crate. `record`, `diff` and `mutate` take `--unit`; the gate and the contract lock cover
+  every unit.
+- **Whole programs:** `bridge FILE --program` records stdin and arguments against stdout
+  and exit status, for Python, Node, a Rust file, or any command (`--program-cmd`). The port
+  is a function, and a generated shell does the reading and printing; the gate also replays
+  the recording through the built program.
+- **C and Go originals** with built-in harnesses (`explain c`, `explain go`).
+- **Enums:** unit, tuple and struct variants, in the wire format (`v<index>{fields}`) and in
+  signatures. They are read from Rust enums, Python `Enum` classes, and TypeScript `enum`s
+  and string-literal unions, or given with `--types "enum Dir { Up, Down }"`. When the
+  recording already holds every input the signature allows, the gate's held-out step says
+  so instead of failing for want of new inputs.
+- **Methods:** `bridge FILE Type.method` for Python classes, TypeScript classes and Rust
+  `impl` blocks. The port is a free function `type_method` whose first parameter is the
+  receiver, `&mut` if the method changes it. A Rust method's body is copied with `self`
+  renamed. The Rust original's harness is now a child module of the original, so private
+  items work as they are.
+- **A whole file at once:** `bridge FILE --all` bridges every top-level function whose
+  signature can be inferred, methods included, as units of one crate, and lists the others
+  with the reason.
+- **Go structs, pointers and methods:** a Go original's structs (unexported fields and tags
+  included) are read from the file, a `*P` parameter is `&mut P`, and `Type.Method` bridges
+  a method with its receiver as the first parameter. A slice parameter whose elements the
+  body changes is inferred `&mut [T]`. `bridge FILE.go --all` skips `go test` functions.
+- **C structs:** a C original's structs (`struct NAME {..}` and typedefs, nested ones
+  included) pass by value as `&P`, through a `const` pointer as `&P`, and through any other
+  pointer as `&mut P`, compared after the call. A struct can be returned by value.
+- **A second shipped example, `examples/ports/utf8-rt`:** four functions of Go's
+  `unicode/utf8` at L3, whose gate passes with Rattle's toolchain. The original is Go
+  1.24.7's `utf8.go`, under Go's BSD license (`examples/originals/LICENSE-go`).
+- **Guides:** `docs/verify-with-rattle.md` sets up Rattle's toolchain and runs the shipped
+  examples through it; `explain proofs` (`skills/rattle-anything/proofs.md`) collects the
+  patterns that answered their goals: invariants, rule sets for the default tactic, bit laws,
+  lemma chains through `omega`, and checked casts.
+- Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
+  `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
+  call is recorded and compared.
+- `record --args "ARGS"` adds an argument list to a whole program and records with it. When
+  the original's source names a flag (a string literal like `"-l"`) that no list uses,
+  `record` and `mutate` name it and the command that adds it, but leave the choice to the
+  user: recording runs the original. The MCP `record` tool takes `args`.
+- Generated inputs include the integers the original's source names (`0xD800`, `1 << 7`,
+  `'\U0010FFFF'`), each with its neighbours, for integer and `char` parameters. Recording Go's
+  `utf8.ValidRune` without them never reached a surrogate in 200 cases.
+- Bridging a Go function with a `rune` parameter says that `char` leaves out negative values,
+  surrogates and values past `0x10FFFF`, and how to keep them (`--sig` with `i32`).
+- `mutate --proofs` marks a mutant `same`, not a survivor, when it still proves a contract
+  that fixes the result (`ensures { result ≡ .. }` on a `#[total]` function with no `&mut`
+  parameter): it computes the same function. Go's `AppendRune` has one, a guard that an
+  earlier branch makes redundant.
+- Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
+- The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
+  `record`, `diff` and `mutate` take `unit`.
+- `doctor` checks for `cc` and `go`; `analyze` ranks C functions.
+- A release workflow that attaches binaries to a GitHub release when a `v*` tag is pushed.
+
+### Changed
+
+- A crate's Bazel module is named after its first unit, so adding a unit doesn't rename it.
+- A port's generated `.gitignore` leaves out `.bazelrc` and `MODULE.bazel.lock`, which hold
+  this machine's paths; `bridge --refresh` writes them.
+
+- `contract lock` refuses while a clause names a spec that nobody wrote.
+- Generated specs put every `from` line above the first declaration, as AnTT requires, and
+  import `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ`, `◌/ℤ◌` and `◌%ℤ◌` from `RattleIntegers.Integer` when a
+  signature has signed integers. Both came from checking generated specs with Rattle's AnTT.
+- The Node harness reports integers past 2^53 as out of range: the original's value may
+  already be rounded.
+- Strings in diffs render with Rust escapes.
+- `bridge --all --into DIR` says to use `--out` when DIR isn't a project yet.
+- **The `unproved` runner:** `--runner unproved` builds the port and harness with Rattle's
+  compiler step by step, as Rattle's bootstrap does, and links them with `--unproved`, without
+  Bazel. The standard library is compiled from `RATTLE_HOME` once per compiler, into the user's
+  cache. The stage-1 bootstrap compiler works. It runs Rattle's dialect and semantics but
+  checks no proof, so the gate never passes on it. Checked with Rattle's stage-1 compiler on
+  the shipped example and on generated ports from all six languages: strings, `char`,
+  `Result`, tuples, slices, structs behind pointers, enums and a whole program.
+- `bridge FILE --all` takes one `--sig` for each function whose types can't be inferred (the
+  MCP tool takes `sigs`), and refuses a `--sig` that names none of the file's functions.
+- `status [DIR]` (and the MCP `status` tool): each unit's recording and port, the last diff
+  and gate, the contract lock, and the next step.
+- Rust type aliases without parameters are spelled out in signatures and in the port's copy
+  of the body.
+- A port's `.bazelrc` sets a Bazel disk cache shared by every port
+  (`~/.cache/rattle-anything/bazel`), so Rattle's standard library is proved once rather than
+  in each port's first build.
+- First runs with Rattle's own toolchain: `gate --runner rattle` passes on the shipped example
+  (harness through Bazel, proof checked by `bazel build //:port`), and a planted wrong port
+  fails its proof. Two generated L3 projects, a Python `clamp` and a Rust counting loop, pass
+  it too.
+- A spec's header imports the variants of the port's enums along with the enums, as a spec
+  that matches on them needs (a name two enums share, or the prelude's, is left out).
+- `mutate` also swaps methods of the same type: `min` and `max`, and the add and sub of
+  `saturating_`, `wrapping_` and `checked_`. A port of `c.limit.saturating_sub(c.count)` had
+  no mutant at all before.
+- The invariants template shows what proved there: the spec imported under another name (the
+  invariant record has the function's), and a `for` loop's invariant that bounds its counter.
+- The consts a Rust port's copied body uses come with it: the file's top-level ones, and a
+  method's associated ones as top-level consts (`Self::MAX` is `STACK_MAX`). Found by building
+  `stack.rs`'s port with Rattle's compiler.
+- Found by bridging real code (Go's `unicode/utf8` and the `strsim` crate): the analyzer
+  panicked on a method's parameters in a Rust `impl`, and a multi-line `#![allow(..)]` broke
+  the Rust original's harness. Both are fixed.
+- The end-to-end tests now find `go` (it takes `go version`, not `--version`), so their Go
+  half runs.
+
+## 0.1.0
+
+First release: `analyze`, `bridge`, `record`, `diff`, `lint`, `contract`, `mutate`, `gate`,
+`level`, `doctor`, `explain`, `selftest` and an MCP server, for Python, TypeScript/JavaScript
+and Rust functions, with the `rattle`, `preview` and `cmd:` runners and an agent skill.

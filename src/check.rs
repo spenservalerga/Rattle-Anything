@@ -30,16 +30,53 @@ pub struct CaseRec {
     pub source: String,
 }
 
-pub fn gen_options(level: Level) -> Options {
+/// How inputs are drawn for a unit: no NaN above L0, and the integers its original's source
+/// names among the edges.
+pub fn gen_options(project: &Project) -> Options {
+    let consts = project
+        .original_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|src| inputs::source_ints(&src))
+        .unwrap_or_default();
     Options {
-        allow_nan: level == Level::Safe,
+        allow_nan: project.manifest.level == Level::Safe,
+        consts,
         ..Options::default()
     }
 }
 
+/// Runs `f` on each unit's view (or the one named), and joins the reports. With one unit the
+/// report is that unit's.
+pub fn each_unit(
+    project: &Project,
+    unit: Option<&str>,
+    f: impl Fn(&Project) -> Result<Report>,
+) -> Result<Report> {
+    let views = project.views(unit)?;
+    if views.len() == 1 {
+        return f(&views[0]);
+    }
+    let mut text = String::new();
+    let mut ok = true;
+    let mut json = serde_json::Map::new();
+    for v in &views {
+        let r = f(v)?;
+        let _ = writeln!(text, "== {}", v.manifest.unit);
+        text.push_str(&r.text);
+        text.push('\n');
+        ok &= r.ok;
+        json.insert(v.manifest.unit.clone(), r.json);
+    }
+    Ok(Report {
+        text,
+        ok,
+        json: json!({"units": json}),
+    })
+}
+
 pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
     let sig = project.sig()?;
-    let opts = gen_options(project.manifest.level);
+    let opts = gen_options(project);
     let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
     if let Some(file) = inputs {
         for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
@@ -80,7 +117,12 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
             all.push((args, "given"));
         }
     }
-    for args in inputs::generate(&sig, count, seed, &opts) {
+    let generated = if project.is_program() {
+        inputs::program_inputs(&project.manifest.original.args, count, seed)
+    } else {
+        inputs::generate(&sig, count, seed, &opts)
+    };
+    for args in generated {
         all.push((args, "generated"));
     }
     let harness = runners::original(project)?;
@@ -127,6 +169,9 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     );
     let _ = writeln!(text, "{}", tally.line());
     let _ = writeln!(text, "Saved to {}", project.cases_path().display());
+    if let Some(h) = crate::program::args_hint(project) {
+        let _ = writeln!(text, "\n{h}");
+    }
     if tally.ok == 0 {
         let _ = writeln!(
             text,
@@ -230,7 +275,7 @@ pub fn compare(sig: &Signature, level: Level, expected: &Outcome, got: &Outcome)
     match (expected, got) {
         (Outcome::Timeout(_), _) => Verdict::Skipped,
         (Outcome::Ok(a), Outcome::Ok(b)) => {
-            if wire::same(&sig.ret, a, b) {
+            if wire::same(&sig.out_ty(), a, b) {
                 Verdict::Match
             } else {
                 Verdict::Mismatch
@@ -320,6 +365,28 @@ fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
         .collect()
 }
 
+/// For a program unit, the recorded cases replayed through its built shell, end to end: stdin
+/// and arguments in, stdout and status out. None for a function, or a `cmd:` runner.
+pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comparison>> {
+    if !project.is_program() {
+        return Ok(None);
+    }
+    let Some(bin) = runners::shell_binary(project, runner)? else {
+        return Ok(None);
+    };
+    let sig = project.sig()?;
+    let recs = load_cases(project)?;
+    let h = runners::program_harness(&[bin.display().to_string()])?;
+    let got = runner::run(&h, &sig, &as_cases(&recs))?;
+    Ok(Some(compare_all(
+        &sig,
+        project.manifest.level,
+        &recs,
+        &got,
+        "recorded",
+    )))
+}
+
 pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     let sig = project.sig()?;
     let recs = load_cases(project)?;
@@ -348,15 +415,37 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     if c.mismatched > 10 {
         let _ = writeln!(text, "... and {} more", c.mismatched - 10);
     }
+    let mut ok = c.passed();
+    if c.passed() {
+        if let Some(s) = shell_check(project, runner)? {
+            let _ = writeln!(
+                text,
+                "through the built program (shell/src/{}.rs): {}/{} match",
+                project.manifest.unit,
+                s.matched,
+                s.matched + s.mismatched
+            );
+            for d in &s.details {
+                let _ = writeln!(text, "{d}");
+            }
+            ok &= s.passed();
+        }
+    }
     if *runner == PortRunner::Preview {
         let _ = writeln!(
             text,
             "\nThis is a preview: rustc ran the port with its contracts stripped, so it says nothing about proofs."
         );
+    } else if *runner == PortRunner::Unproved {
+        let _ = writeln!(
+            text,
+            "\nRattle's compiler built the port without proofs (`link --unproved`), so it says nothing about proofs."
+        );
     }
-    let ok = c.passed();
     std::fs::write(
-        project.state().join("last-diff.json"),
+        project
+            .state()
+            .join(format!("last-diff-{}.json", project.manifest.unit)),
         serde_json::to_string_pretty(&json!({
             "runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched,
             "excluded": c.excluded, "skipped": c.skipped, "details": c.details,
@@ -370,23 +459,43 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
 }
 
 /// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
+/// How many distinct argument lists the recording holds.
+pub fn recorded_inputs(project: &Project) -> Result<usize> {
+    let recs = load_cases(project)?;
+    let set: std::collections::HashSet<String> = recs
+        .iter()
+        .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
+        .collect();
+    Ok(set.len())
+}
+
 pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
     let sig = project.sig()?;
-    let opts = gen_options(project.manifest.level);
+    let opts = gen_options(project);
     let recs = load_cases(project)?;
     let seed = project.manifest.seed.wrapping_add(0x5eed_0000_0000);
     let recorded: std::collections::HashSet<String> = recs
         .iter()
         .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
         .collect();
-    let mut inputs: Vec<(Vec<Value>, &str)> = inputs::generate(&sig, count * 2, seed, &opts)
+    let fresh = if project.is_program() {
+        inputs::program_inputs(&project.manifest.original.args, count * 2, seed)
+    } else {
+        inputs::generate(&sig, count * 2, seed, &opts)
+    };
+    let mut inputs: Vec<(Vec<Value>, &str)> = fresh
         .into_iter()
         .filter(|a| !recorded.contains(&serde_json::to_string(a).unwrap_or_default()))
         .take(count / 2)
         .map(|a| (a, "fresh"))
         .collect();
     let base: Vec<Vec<Value>> = recs.iter().map(|r| r.args.clone()).collect();
-    for a in inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts) {
+    let perturbed = if project.is_program() {
+        inputs::program_perturb(&base, count - inputs.len(), seed)
+    } else {
+        inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts)
+    };
+    for a in perturbed {
         inputs.push((a, "perturbed"));
     }
     let cases: Vec<Case> = inputs

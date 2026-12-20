@@ -1,6 +1,6 @@
 ---
 name: rattle-anything
-description: Port Python, TypeScript/JavaScript or Rust functions to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
+description: Port Python, TypeScript/JavaScript, Rust, Go or C functions and whole programs to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
 license: MIT OR Apache-2.0
 ---
 
@@ -43,15 +43,34 @@ rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear t
 rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything gate rattle/FN-rt              # done only when this passes
+rattle-anything status rattle/FN-rt            # at any point: where the port stands, and the next step
 ```
+
+To port a whole command-line program, `rattle-anything bridge FILE --program --args "-l"`:
+the original runs once per case with stdin and arguments, and stdout plus exit status are
+recorded. Port it as the function `fn NAME(input: &str, args: &[String]) -> (String, u8)`; the
+generated `shell/` binary does the reading and printing, and `diff` and the gate run it too.
+`record DIR --args "-c"` adds an argument list later. When `record` or `mutate` says the
+source names flags that no list uses, read what each does before adding it: recording runs the
+original, so leave out any that write, delete or reach the network.
+
+To port several functions into one crate (they share structs or call each other), bridge the
+first, then `rattle-anything bridge FILE FN --into rattle/FN-rt` for each of the others. Each is
+a unit with its own `pub fn`, recording and spec (`bridge FILE --all` bridges every function of
+a file that has an inferable signature at once, and lists the rest; give those one `--sig`
+each); `record`, `diff` and `mutate` take `--unit
+NAME` to work on one, and the gate checks every unit.
 
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
 language in [languages/](languages/): [python.md](languages/python.md),
-[typescript.md](languages/typescript.md), [rust.md](languages/rust.md). They list the semantic
+[typescript.md](languages/typescript.md), [rust.md](languages/rust.md), [go.md](languages/go.md),
+[c.md](languages/c.md). They list the semantic
 traps that make recorded cases differ (integer width, floor division, bytes vs code points).
 
 `rattle-anything explain <topic>` covers `ladder`, `loop`, `wire`, `clauses`, `runners`,
-`gate` and `rules`.
+`gate` and `rules`. When `bazel build //:port` leaves goals open, read
+[proofs.md](proofs.md) (`explain proofs`): invariants, teaching the default tactic, bit
+operations, casts, and specs that prove.
 
 ## Runners
 
@@ -60,6 +79,10 @@ traps that make recorded cases differ (integer width, floor division, bytes vs c
 - `rattle` builds through Bazel with Rattle's compiler, and the gate then runs
   `bazel build //:port` to check every proof. It needs `RATTLE_HOME` (a clone of
   github.com/anthropics/rattle with a bootstrapped compiler, 4-6 hours to build) and Bazel.
+- `unproved` builds with Rattle's compiler step by step and links with `--unproved`, without
+  Bazel: Rattle's dialect and semantics, no proofs. The stage-1 bootstrap compiler is enough
+  (`RATTLE_COMPILER=$RATTLE_HOME/rattle/build/stage1/bootstrap`). It never passes the gate
+  either.
 - `auto` (the default) picks `rattle` when the toolchain is there.
 
 If Rattle's toolchain isn't available, say so plainly: you can bridge, record, lint and get
@@ -84,7 +107,9 @@ a preview result as verified.
   `Option`/`Result`.
 - **A contract can be too weak and still prove.** Run `mutate --proofs` at L3. A mutant that
   STILL PROVES means the contract lets a wrong body through: strengthen it and ask the user to
-  relock. A mutant missed by cases means the recording is thin: record more inputs.
+  relock. A mutant missed by cases means the recording is thin: record more inputs. A mutant
+  marked `same` proves a contract of the form `ensures { result ≡ .. }` on a `#[total]`
+  function, so it computes the same function and needs nothing.
 - **Don't edit `harness/` or the BUILD files.** `bridge --refresh DIR` regenerates them.
 - **Keep the spec independent of the port.** Write what the original returns, as plainly as
   possible, not the port's algorithm. A spec that restates the code proves nothing useful.
@@ -93,15 +118,27 @@ a preview result as verified.
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
 `record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
-`explain`. If neither is available, ask the user to install it:
+`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install --git https://github.com/spenservalerga/Rattle-Anything`, then restart the agent.
 
-Languages without a built-in harness (Go, C, Java...) can still be ported: write a small
+Languages without a built-in harness (Java, Ruby...) can still be ported: a whole program
+needs only `--program-cmd "ruby tool.rb"`, and for a function, write a small
 program that speaks the wire format (`rattle-anything explain wire`) and pass it as
 `bridge --original-cmd "./harness" --sig "fn f(x: u32) -> u32"`.
 
 ## Limits
 
-The wire format covers integers, `bool`, `f64`, `String`/`&str`, `Vec<T>`/`&[T]`, `Option<T>`
-and `()`, for free functions. Methods, generics, `&mut` parameters, structs and IO need a
-wrapper function with such a signature. Comparisons are on return values only.
+The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`, `Vec<T>`/`&[T]`,
+`[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs (named fields of these types),
+enums (unit, tuple and struct variants, no generics), `&T` of any of them, and `()`. A `&mut`
+parameter is compared by its final value as well as the return value. Structs and enums are
+read from Rust, Python dataclasses, named tuples and `Enum` classes, and TypeScript
+interfaces, classes, `enum`s and string-literal unions; give others with
+`--types "struct P { x: i32 }"` or `--types "enum Dir { Up, Down }"`. When every input can be
+recorded (a few enums and bools), the recording holds them all and nothing is held out.
+Methods are bridged as `Type.method` (Python, TypeScript, Rust, Go): the port is a free function
+`type_method` whose first parameter is the receiver (`&mut` if the method changes it).
+Generics, trait objects and IO still need a wrapper function with such a signature, or a
+whole-program port. C and Go originals take a narrower set (scalars, strings, slices, the
+file's structs and pointers to them; Go errors and result lists): see languages/c.md and
+languages/go.md.

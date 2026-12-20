@@ -94,9 +94,13 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         out: Some(dir.clone()),
         rattle_home: None,
         original_cmd: None,
+        types: vec![],
         cases: 80,
         seed: 1,
         force: false,
+        program: false,
+        program_cmd: None,
+        program_args: vec![],
     })?;
     let mut project = Project::load(&dir)?;
     let rec = check::record(&project, 80, 1, None).context("recording the Python original")?;
@@ -188,17 +192,25 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         out: Some(rt.clone()),
         rattle_home: None,
         original_cmd: Some(vec!["true".into()]),
+        types: vec![],
         cases: 10,
         seed: 1,
         force: false,
+        program: false,
+        program_cmd: None,
+        program_args: vec![],
     })?;
     let lib = rt.join("src/lib.rt");
     std::fs::write(
         &lib,
         "#![targets(\"x86_64-linux\")]\n\n#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }\n{\n    if x < y { y } else { x }\n}\n",
     )?;
+    let specs = rt.join("specs/Lib.antt");
+    let mut spec = std::fs::read_to_string(&specs)?;
+    spec.push_str("\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = max x y\n");
+    std::fs::write(&specs, spec)?;
     let mut p = Project::load(&rt)?;
-    gate::lock(&mut p, None, vec![])?;
+    gate::lock(&mut p, None, None, vec![])?;
     std::fs::write(
         &lib,
         "#![targets(\"x86_64-linux\")]\n\n#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≥ x }\n{\n    if x < y { y } else { x }\n}\n",

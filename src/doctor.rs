@@ -98,17 +98,27 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         },
         needed_for: "Rattle builds",
     });
-    let compiler = home.as_ref().map(|h| h.join("rattle/build/rattle"));
+    // RATTLE_COMPILER names one directly, for `--runner unproved`.
+    let compiler = std::env::var_os("RATTLE_COMPILER")
+        .map(PathBuf::from)
+        .filter(|c| c.is_file())
+        .or_else(|| home.as_ref().map(|h| h.join("rattle/build/rattle")));
     let compiler_ok = compiler.as_ref().is_some_and(|c| c.is_file());
     items.push(Item {
         name: "rattle compiler",
         ok: compiler_ok,
         detail: match (&compiler, compiler_ok) {
             (Some(c), true) => c.display().to_string(),
+            (Some(c), false)
+                if c.parent()
+                    .is_some_and(|b| b.join("stage1/bootstrap").is_file()) =>
+            {
+                "bootstrapping: its stage-1 compiler is built, which is enough for `--runner unproved`; proofs wait for build/rattle".into()
+            }
             (Some(_), false) => "not bootstrapped: (cd $RATTLE_HOME/antt && rustup target add x86_64-unknown-linux-musl) && (cd $RATTLE_HOME/rattle && ./bootstrap.sh), 4-6 hours on 12 cores".into(),
             (None, _) => "needs RATTLE_HOME".into(),
         },
-        needed_for: "Rattle builds and proofs",
+        needed_for: "Rattle builds and proofs (`--runner rattle`), and `--runner unproved`",
     });
     let rustc = which("rustc");
     items.push(Item {
@@ -135,17 +145,38 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         let mut it = v.split('.');
         let major: u32 = it.next()?.parse().ok()?;
         let minor: u32 = it.next()?.parse().ok()?;
-        Some(major > 22 || (major == 22 && minor >= 6))
+        Some(major > 22 || (major == 22 && minor >= 7))
     });
     items.push(Item {
         name: "node",
         ok: node.is_some(),
         detail: match (&node_v, node_ts) {
-            (Some(v), Some(false)) => format!("{v}: TypeScript originals need 22.6 or later"),
+            (Some(v), Some(false)) => format!("{v}: TypeScript originals need 22.7 or later"),
             (Some(v), _) => v.clone(),
             (None, _) => "missing".into(),
         },
         needed_for: "JavaScript and TypeScript originals",
+    });
+    let cc = which("cc")
+        .or_else(|| which("gcc"))
+        .or_else(|| which("clang"));
+    items.push(Item {
+        name: "cc",
+        ok: cc.is_some(),
+        detail: cc
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "missing".into()),
+        needed_for: "C originals",
+    });
+    let go = which("go");
+    items.push(Item {
+        name: "go",
+        ok: go.is_some(),
+        detail: go
+            .as_ref()
+            .and_then(|_| version("go", "version"))
+            .unwrap_or_else(|| "missing".into()),
+        needed_for: "Go originals",
     });
     if let Some(p) = &project {
         let module = std::fs::read_to_string(p.dir.join("MODULE.bazel")).unwrap_or_default();

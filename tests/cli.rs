@@ -10,8 +10,14 @@ fn bin() -> Command {
 }
 
 fn has(program: &str) -> bool {
+    // Go takes `go version`; the rest take `--version`.
+    let flag = if program == "go" {
+        "version"
+    } else {
+        "--version"
+    };
     Command::new(program)
-        .arg("--version")
+        .arg(flag)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -66,26 +72,149 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
     }
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
+    let mut ports = vec!["examples/ports/larger-rt"];
+    // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
+    if has("go") {
+        ports.push("examples/ports/utf8-rt");
+    } else {
+        eprintln!("skipped utf8-rt: needs go");
+    }
+    for port in ports {
+        let o = run(&["--json", "gate", port, "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{port}: {}", text(&o));
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let steps = v["result"]["steps"].as_array().unwrap();
+        for s in steps {
+            let expect = if s["name"] == "proofs" {
+                "fail"
+            } else {
+                "pass"
+            };
+            assert_eq!(s["status"], expect, "{port}: {s}");
+        }
+    }
+}
+
+#[test]
+fn the_unproved_runner_never_passes_the_gate() {
+    if !has("rustc") || !cfg!(unix) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
+    let dir = tmp.path().join("examples/ports/larger-rt");
+    // Without a compiler, it says how to get one.
+    let o = bin()
+        .args(["diff", "examples/ports/larger-rt", "--runner", "unproved"])
+        .env_remove("RATTLE_HOME")
+        .env_remove("RATTLE_COMPILER")
+        .env("PATH", "/nonexistent")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(text(&o).contains("RATTLE_COMPILER"), "{}", text(&o));
+    // A stand-in for Rattle's compiler: every step "builds" the preview's harness, so the
+    // behavior checks pass and only the proofs are left. It logs the steps it is asked for.
     let o = run(
-        &[
+        &["diff", "examples/ports/larger-rt", "--runner", "preview"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let preview = dir.join(".rattle-anything/preview/harness");
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(home.join("rattle/library/core/src")).unwrap();
+    std::fs::write(home.join("rattle/library/core/src/lib.rt"), "").unwrap();
+    let fake = tmp.path().join("fake-rattle");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {}\nwhile [ \"$1\" != --output ]; do shift; done\ncp {} \"$2\"\n",
+            tmp.path().join("steps.log").display(),
+            preview.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = bin()
+        .args([
             "--json",
             "gate",
             "examples/ports/larger-rt",
             "--runner",
-            "preview",
-        ],
-        tmp.path(),
-    );
+            "unproved",
+        ])
+        .env("RATTLE_HOME", &home)
+        .env("RATTLE_COMPILER", &fake)
+        .env("RATTLE_ANYTHING_CACHE", tmp.path().join("cache"))
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    // The steps of Rattle's bootstrap: the standard library into the cache, then the port and
+    // the harness, then a link with no proofs.
+    let log = std::fs::read_to_string(tmp.path().join("steps.log")).unwrap();
+    assert!(
+        log.contains(
+            "interface --library-crates core,os,access,heap,global,alloc,std --crate-name core"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains("object --library-crates") && log.contains("--baseline"),
+        "{log}"
+    );
+    assert!(log.contains("--crate-name port"), "{log}");
+    assert!(log.contains("link --unproved"), "{log}");
+    assert!(tmp.path().join("cache/library").is_dir(), "{log}");
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let steps = v["result"]["steps"].as_array().unwrap();
-    for s in steps {
+    assert_eq!(v["result"]["passed"], false);
+    for s in v["result"]["steps"].as_array().unwrap() {
         let expect = if s["name"] == "proofs" {
             "fail"
         } else {
             "pass"
         };
         assert_eq!(s["status"], expect, "{s}");
+    }
+}
+
+#[test]
+fn status_says_where_a_port_stands() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
+    let o = run(&["status", "examples/ports/larger-rt"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("larger  120 cases"), "{}", text(&o));
+    assert!(text(&o).contains("locked, unchanged"), "{}", text(&o));
+    if has("python3") {
+        let orig = repo().join("examples/originals/geometry.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "g"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["--json", "status", "g"], tmp.path());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(
+            v["result"]["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("record the original"),
+            "{v}"
+        );
+        let o = run(&["record", "g", "--cases", "20"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["--json", "status", "g"], tmp.path());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(
+            v["result"]["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("write the port"),
+            "{v}"
+        );
     }
 }
 
@@ -276,7 +405,10 @@ fn mcp_lists_tools_without_a_lock_tool() {
 
 #[test]
 fn analyze_ranks_examples() {
-    let o = run(&["--json", "analyze", "examples/originals"], &repo());
+    let o = run(
+        &["--json", "analyze", "examples/originals", "--limit", "100"],
+        &repo(),
+    );
     assert!(o.status.success());
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     let names: Vec<&str> = v["result"]["candidates"]
@@ -287,5 +419,772 @@ fn analyze_ranks_examples() {
         .collect();
     for f in ["clamp", "hasAt", "larger", "total"] {
         assert!(names.contains(&f), "{f} in {names:?}");
+    }
+}
+
+/// Writes `body` in place of the `todo!` that `bridge` put in a port. A copy of the port as
+/// bridged is kept beside it, so a port can be filled again.
+fn fill_port(file: &Path, body: &str) {
+    let pristine = file.with_extension("bridged");
+    if !pristine.exists() {
+        std::fs::copy(file, &pristine).unwrap();
+    }
+    let s = std::fs::read_to_string(&pristine).unwrap();
+    let start = s.find("{\n    todo!(").expect("a todo! body");
+    let end = start + s[start..].find("\n}").unwrap() + 2;
+    std::fs::write(file, format!("{}{{\n{body}\n}}{}", &s[..start], &s[end..])).unwrap();
+}
+
+#[test]
+fn python_structs_and_mutation_round_trip() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/geometry.py");
+    let orig = orig.to_str().unwrap();
+    let o = run(&["bridge", orig, "midpoint", "--out", "mid"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("fn midpoint(a: &Point, b: &Point) -> Point"));
+    let o = run(&["record", "mid", "--cases", "60"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    // Truncating division differs from Python's floor division on negative sums.
+    fill_port(
+        &tmp.path().join("mid/src/lib.rs"),
+        "    Point { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }",
+    );
+    let o = run(&["diff", "mid", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("expected Point { x: "), "{}", text(&o));
+
+    let o = run(
+        &[
+            "bridge",
+            orig,
+            "push_sorted",
+            "--sig",
+            "fn push_sorted(xs: &mut Vec<i64>, x: i64)",
+            "--out",
+            "push",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["record", "push", "--cases", "40"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    fill_port(
+        &tmp.path().join("push/src/lib.rs"),
+        "    xs.push(x);\n    xs.sort();",
+    );
+    let o = run(&["diff", "push", "--runner", "preview"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("40/40 recorded cases match"),
+        "{}",
+        text(&o)
+    );
+    // Forgetting to sort is caught through the final value of the `&mut` parameter.
+    fill_port(&tmp.path().join("push/src/lib.rs"), "    xs.push(x);");
+    let o = run(&["diff", "push", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+}
+
+#[test]
+fn rust_results_arrays_and_chars_round_trip() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/inventory.rs");
+    for f in ["take", "rotate", "sum4"] {
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), f, "--out", f],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", f, "--cases", "50"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", f, "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{f}: {}", text(&o));
+    }
+    // An error message that differs is a mismatch: Err values are compared.
+    let lib = tmp.path().join("take/src/lib.rs");
+    let s = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, s.replace("only {} of {}", "only {} of {}!")).unwrap();
+    let o = run(&["diff", "take", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains("Err("), "{}", text(&o));
+}
+
+#[test]
+fn typescript_interfaces_and_inexact_numbers() {
+    if !has("node") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/shapes.ts");
+    let o = run(
+        &[
+            "--json",
+            "bridge",
+            orig.to_str().unwrap(),
+            "grow",
+            "--out",
+            "g",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["record", "g", "--cases", "60"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let cases = std::fs::read_to_string(tmp.path().join("g/.rattle-anything/cases.jsonl")).unwrap();
+    assert!(cases.contains("past 2^53"), "{cases}");
+    assert!(cases.contains("does not fit i32"), "{cases}");
+}
+
+/// Replaces the `todo!` body of `function` in `file` with `body`.
+fn fill_fn(file: &Path, function: &str, body: &str) {
+    let s = std::fs::read_to_string(file).unwrap();
+    let at = s.find(&format!("fn {function}(")).expect("the function");
+    let start = at + s[at..].find("{\n    todo!(").expect("a todo! body");
+    let end = start + s[start..].find("\n}").unwrap() + 2;
+    std::fs::write(file, format!("{}{{\n{body}\n}}{}", &s[..start], &s[end..])).unwrap();
+}
+
+#[test]
+fn several_units_from_two_languages() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let py = repo().join("examples/originals/clamp.py");
+    let rs = repo().join("examples/originals/inventory.rs");
+    let o = run(
+        &[
+            "bridge",
+            py.to_str().unwrap(),
+            "clamp",
+            "--level",
+            "correct",
+            "--out",
+            "m",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(
+        &["bridge", rs.to_str().unwrap(), "sum4", "--into", "m"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(
+        &["bridge", rs.to_str().unwrap(), "sum4", "--into", "m"],
+        tmp.path(),
+    );
+    assert!(!o.status.success(), "a unit can't be added twice");
+
+    // AnTT wants every `from` line above the first declaration.
+    let specs = std::fs::read_to_string(tmp.path().join("m/specs/Lib.antt")).unwrap();
+    let first_decl = specs.find("\n-- TODO").unwrap();
+    assert!(specs.rfind("\nfrom ").unwrap() < first_decl, "{specs}");
+    assert!(
+        specs.contains("abbrev pub sum4 : List ℤ → ℤ × Bool"),
+        "{specs}"
+    );
+
+    let o = run(&["record", "m", "--cases", "40"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("== clamp") && text(&o).contains("== sum4"));
+    assert!(
+        tmp.path()
+            .join("m/.rattle-anything/cases-sum4.jsonl")
+            .exists()
+    );
+
+    let lib = tmp.path().join("m/src/lib.rt");
+    fill_fn(
+        &lib,
+        "clamp",
+        "    if x < lo { lo } else if x > hi { hi } else { x }",
+    );
+    // A Rust original's body comes along; break it at 0.
+    let s = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, s.replace("(s, s < 0)", "(s, s <= 0)")).unwrap();
+    let o = run(
+        &["diff", "m", "--runner", "preview", "--unit", "clamp"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["diff", "m", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "sum4 differs at 0: {}", text(&o));
+    assert!(text(&o).contains("== sum4"), "{}", text(&o));
+
+    // No lock while a contract names a spec that nobody wrote.
+    let o = run(&["contract", "lock", "m"], tmp.path());
+    assert!(!o.status.success());
+    assert!(text(&o).contains("specs.clamp"), "{}", text(&o));
+    let s = specs
+        .replace("-- abbrev pub clamp", "abbrev pub clamp")
+        .replace(
+            "-- clamp x lo hi = ?",
+            "clamp x lo hi = cond (ltb_ℤ x lo) lo (cond (ltb_ℤ hi x) hi x)",
+        )
+        .replace("-- abbrev pub sum4", "abbrev pub sum4")
+        .replace("-- sum4 v = ?", "sum4 v = (pos 0, false)");
+    std::fs::write(tmp.path().join("m/specs/Lib.antt"), s).unwrap();
+    let o = run(&["contract", "lock", "m"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("`clamp`, `sum4`"), "{}", text(&o));
+
+    let o = run(&["gate", "m", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1));
+    let t = text(&o);
+    assert!(
+        t.contains("`clamp`: 30/30 match") || t.contains("`clamp`: "),
+        "{t}"
+    );
+    assert!(t.contains("`sum4`: ") && t.contains("--unit clamp"), "{t}");
+}
+
+const WC_PORT: &str = r#"pub fn wc(input: &str, args: &[String]) -> (String, u8) {
+    let (mut l, mut w, mut c) = (false, false, false);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-l" => l = true,
+            "-w" => w = true,
+            "-c" => c = true,
+            _ => return (String::new(), 2),
+        }
+        i += 1;
+    }
+    if !l && !w && !c {
+        l = true;
+        w = true;
+        c = true;
+    }
+    let b = input.as_bytes();
+    let (mut nl, mut nw, mut in_word) = (0, 0, false);
+    let mut j = 0;
+    while j < b.len() {
+        if b[j] == b'\n' {
+            nl += 1;
+        }
+        if matches!(b[j], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+            in_word = false;
+        } else if !in_word {
+            in_word = true;
+            nw += 1;
+        }
+        j += 1;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if l { parts.push(nl.to_string()); }
+    if w { parts.push(nw.to_string()); }
+    if c { parts.push(b.len().to_string()); }
+    (parts.join(" ") + "\n", 0)
+}
+"#;
+
+#[test]
+fn whole_program_round_trip() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/wc.py");
+    let o = run(
+        &[
+            "bridge",
+            orig.to_str().unwrap(),
+            "--program",
+            "--args",
+            "",
+            "--args",
+            "-w -c",
+            "--args",
+            "-x",
+            "--out",
+            "wc",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("fn wc(input: &str, args: &[String]) -> (String, u8)"));
+    assert!(tmp.path().join("wc/shell/src/wc.rs").exists());
+    let o = run(&["record", "wc", "--cases", "80"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("names `-l` that no recorded argument list uses"),
+        "{}",
+        text(&o)
+    );
+    let o = run(
+        &[
+            "record", "wc", "--cases", "160", "--args", "-l", "--args", "-x",
+        ],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        !text(&o).contains("no recorded argument list uses"),
+        "{}",
+        text(&o)
+    );
+    let manifest = std::fs::read_to_string(tmp.path().join("wc/rattle-anything.json")).unwrap();
+    let m: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        m["original"]["args"],
+        serde_json::json!([[], ["-w", "-c"], ["-x"], ["-l"]]),
+        "{manifest}"
+    );
+    let cases =
+        std::fs::read_to_string(tmp.path().join("wc/.rattle-anything/cases.jsonl")).unwrap();
+    assert!(cases.contains(r#"["-l"]"#), "{cases}");
+    assert!(
+        cases.contains(r#"{"ok":["",2]}"#),
+        "an unknown flag exits 2: {cases}"
+    );
+
+    let lib = tmp.path().join("wc/src/lib.rs");
+    // Python's bytes.split() also splits at vertical tab and form feed.
+    std::fs::write(&lib, WC_PORT.replace(" | 0x0b | 0x0c", "")).unwrap();
+    let o = run(&["diff", "wc", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(text(&o).contains(r#"wc("v\u{b}t"#), "{}", text(&o));
+
+    std::fs::write(&lib, WC_PORT).unwrap();
+    let o = run(&["diff", "wc", "--runner", "preview"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("through the built program"),
+        "{}",
+        text(&o)
+    );
+    let o = run(&["gate", "wc", "--runner", "preview"], tmp.path());
+    let t = text(&o);
+    assert!(t.contains("pass  program"), "{t}");
+    assert!(t.contains("pass  held-out"), "{t}");
+}
+
+#[test]
+fn c_and_go_originals_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("cc") && has("rustc") {
+        let orig = repo().join("examples/originals/stats.c");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "sort_bytes", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn sort_bytes(xs: &mut [u8])"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "s", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets to sort is caught through the slice's final contents.
+        fill_port(&tmp.path().join("s/src/lib.rs"), "    let _ = xs;");
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        fill_port(&tmp.path().join("s/src/lib.rs"), "    xs.sort();");
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+
+        // Structs: by value, nested, and through const and non-const pointers.
+        let orig = repo().join("examples/originals/rect.c");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "grow", "--out", "r"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn grow(b: &mut BoxT, k: i32) -> bool"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "r", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let good = "    if b.open {\n        return false;\n    }\n    b.lo.x = b.lo.x.wrapping_sub(k);\n    b.lo.y = b.lo.y.wrapping_sub(k);\n    b.hi.x = b.hi.x.wrapping_add(k);\n    b.hi.y = b.hi.y.wrapping_add(k);\n    true";
+        fill_port(&tmp.path().join("r/src/lib.rs"), good);
+        let o = run(&["diff", "r", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets one corner is caught through the box after the call.
+        fill_port(
+            &tmp.path().join("r/src/lib.rs"),
+            &good.replace("    b.hi.y = b.hi.y.wrapping_add(k);\n", ""),
+        );
+        let o = run(&["diff", "r", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    } else {
+        eprintln!("skipped the C half: needs cc and rustc");
+    }
+    if has("go") && has("rustc") {
+        let orig = repo().join("examples/originals/textutil.go");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "ParsePort", "--out", "p"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn parse_port(s: &str) -> Result<i64, String>"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "p", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("p/.rattle-anything/cases.jsonl")).unwrap();
+        assert!(cases.contains(r#"{"err":"not a number"}"#), "{cases}");
+        assert!(cases.contains(r#"{"ok":42}"#), "{cases}");
+        // The error text is compared too.
+        fill_port(
+            &tmp.path().join("p/src/lib.rs"),
+            "    match s.trim().parse::<i64>() {\n        Ok(n) if (1..=65535).contains(&n) => Ok(n),\n        Ok(_) => Err(\"out of range\".into()),\n        Err(_) => Err(\"bad\".into()),\n    }",
+        );
+        let o = run(&["diff", "p", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+
+        // A rune parameter is typed char, and bridge says what that leaves out.
+        let runes = tmp.path().join("runes.go");
+        std::fs::write(
+            &runes,
+            "package textutil\n\nfunc IsMark(r rune) bool { return r >= 0x300 && r < 0x370 }\n",
+        )
+        .unwrap();
+        let o = run(
+            &["bridge", runes.to_str().unwrap(), "IsMark", "--out", "m"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn is_mark(r: char) -> bool"),
+            "{}",
+            text(&o)
+        );
+        assert!(text(&o).contains("--sig and `i32`"), "{}", text(&o));
+        let o = run(&["record", "m", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // The source's 0x300 and 0x370 are tried, with their neighbours.
+        let cases =
+            std::fs::read_to_string(tmp.path().join("m/.rattle-anything/cases.jsonl")).unwrap();
+        let tried: Vec<u32> = cases
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter_map(|v| v["args"][0].as_str().and_then(|s| s.chars().next()))
+            .map(|c| c as u32)
+            .collect();
+        for c in [0x2ff, 0x300, 0x36f, 0x370] {
+            assert!(tried.contains(&c), "{c:#x} in {tried:x?}");
+        }
+
+        // A panic is a failure, like an exception.
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "FirstRune", "--out", "f"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "f", "--cases", "20"], tmp.path());
+        assert!(text(&o).contains("1 failed"), "{}", text(&o));
+
+        // Structs, a pointer parameter and methods, all from one file.
+        let orig = repo().join("examples/originals/tally.go");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "t"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        for s in [
+            "fn mid(a: &Point, b: &Point) -> Point",
+            "fn shift(p: &mut Point, dx: i64) -> Result<(), String>",
+            "fn tally_bump(tally: &mut Tally, times: i64) -> i64",
+            "fn tally_peek(tally: &Tally) -> i64",
+        ] {
+            assert!(text(&o).contains(s), "{}", text(&o));
+        }
+        let o = run(&["record", "t", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let lib = tmp.path().join("t/src/lib.rs");
+        let port = std::fs::read_to_string(&lib).unwrap();
+        let filled = port
+            .replace(
+                &format!("    todo!(\"port shift from {}\")", orig.display()),
+                "    if dx < 0 {\n        return Err(String::from(\"negative\"));\n    }\n    p.x = p.x.wrapping_add(dx);\n    Ok(())",
+            )
+            .replace(
+                &format!("    todo!(\"port tally_bump from {}\")", orig.display()),
+                "    tally.count = tally.count.wrapping_add(tally.step.wrapping_mul(times));\n    tally.count",
+            );
+        assert_ne!(filled, port, "{port}");
+        std::fs::write(&lib, &filled).unwrap();
+        for unit in ["shift", "tally_bump"] {
+            let o = run(
+                &["diff", "t", "--unit", unit, "--runner", "preview"],
+                tmp.path(),
+            );
+            assert!(o.status.success(), "{}", text(&o));
+        }
+        // A port that leaves the pointer's struct alone is caught after the call.
+        std::fs::write(&lib, filled.replace("p.x = p.x.wrapping_add(dx);", "")).unwrap();
+        let o = run(
+            &["diff", "t", "--unit", "shift", "--runner", "preview"],
+            tmp.path(),
+        );
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    } else {
+        eprintln!("skipped the Go half: needs go and rustc");
+    }
+}
+
+#[test]
+fn bridge_all_ports_every_function_it_can() {
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = repo().join("examples/originals/geometry.py");
+    let o = run(
+        &["bridge", orig.to_str().unwrap(), "--all", "--out", "g"],
+        tmp.path(),
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("Bridged 3 of 4 functions"), "{t}");
+    // The list it appends to is inferred `&mut`, so its final value is compared.
+    assert!(
+        t.contains("fn push_sorted(xs: &mut Vec<i64>, x: i64)"),
+        "{t}"
+    );
+    assert!(t.contains("skipped  first_upper"), "{t}");
+    let port = std::fs::read_to_string(tmp.path().join("g/src/lib.rs")).unwrap();
+    for name in ["fn midpoint", "fn parse_pair", "fn push_sorted"] {
+        assert!(port.contains(name), "{port}");
+    }
+    // Joining the same project again adds nothing new.
+    let o = run(
+        &["bridge", orig.to_str().unwrap(), "--all", "--into", "g"],
+        tmp.path(),
+    );
+    assert!(text(&o).contains("already a unit"), "{}", text(&o));
+    if has("python3") {
+        let o = run(&["record", "g", "--cases", "20"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(text(&o).contains("== push_sorted"), "{}", text(&o));
+    }
+
+    // An untyped file, with one signature given.
+    if has("python3") {
+        std::fs::write(
+            tmp.path().join("untyped.py"),
+            "def double(x):\n    return 2 * x\n\ndef halve(x):\n    return x // 2\n",
+        )
+        .unwrap();
+        let o = run(
+            &[
+                "bridge",
+                "untyped.py",
+                "--all",
+                "--out",
+                "u",
+                "--sig",
+                "fn double(x: i32) -> i64",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("ported   fn double(x: i32) -> i64"),
+            "{}",
+            text(&o)
+        );
+        assert!(text(&o).contains("skipped  halve"), "{}", text(&o));
+        let o = run(
+            &[
+                "bridge",
+                "untyped.py",
+                "--all",
+                "--out",
+                "v",
+                "--sig",
+                "fn tripple(x: i32) -> i64",
+            ],
+            tmp.path(),
+        );
+        assert!(!o.status.success());
+        assert!(text(&o).contains("double, halve"), "{}", text(&o));
+    }
+}
+
+#[test]
+fn methods_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("rustc") {
+        let orig = repo().join("examples/originals/stack.rs");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "Stack.push", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn stack_push(stack: &mut Stack, x: i32) -> bool"),
+            "{}",
+            text(&o)
+        );
+        // The method's body is the port's start, with `self` renamed; the struct's fields are
+        // private, which the original's harness reaches as a child module.
+        let port = std::fs::read_to_string(tmp.path().join("s/src/lib.rs")).unwrap();
+        assert!(port.contains("stack.items.push(x);"), "{port}");
+        let o = run(&["record", "s", "--cases", "40"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that forgets to push is caught through the receiver's value after the call.
+        let lib = tmp.path().join("s/src/lib.rs");
+        let broken = std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("stack.items.push(x);", "let _ = x;");
+        std::fs::write(&lib, broken).unwrap();
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        // An associated const the method uses comes along as a top-level one.
+        let o = run(
+            &[
+                "bridge",
+                orig.to_str().unwrap(),
+                "Stack.new_limit",
+                "--into",
+                "s",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let port = std::fs::read_to_string(&lib).unwrap();
+        assert!(port.contains("const STACK_MAX: usize = 8;"), "{port}");
+        assert!(port.contains("limit.min(STACK_MAX)"), "{port}");
+        let o = run(
+            &["record", "s", "--unit", "stack_new_limit", "--cases", "40"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(
+            &[
+                "diff",
+                "s",
+                "--unit",
+                "stack_new_limit",
+                "--runner",
+                "preview",
+            ],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+    }
+    if has("python3") {
+        let orig = repo().join("examples/originals/counter.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "c"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        assert!(
+            text(&o).contains("fn counter_bump(counter: &mut Counter, times: i64) -> i64"),
+            "{}",
+            text(&o)
+        );
+        let o = run(&["record", "c", "--cases", "200"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("c/.rattle-anything/cases.jsonl")).unwrap();
+        // The receiver's value after the call is recorded: bump returns the new count, and
+        // some call changes it.
+        let mut changed = false;
+        for line in cases.lines() {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if let Some(ok) = v["expect"].get("ok") {
+                assert_eq!(ok[0], ok[1]["count"], "{line}");
+                changed |= ok[1]["count"] != v["args"][0]["count"];
+            }
+        }
+        assert!(changed, "{cases}");
+    }
+    if has("node") {
+        let orig = repo().join("examples/originals/boxes.ts");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "Box.grow", "--out", "b"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "b", "--cases", "30"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+    }
+}
+
+#[test]
+fn enums_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    if has("rustc") {
+        let orig = repo().join("examples/originals/shape.rs");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "s"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let port = std::fs::read_to_string(tmp.path().join("s/src/lib.rs")).unwrap();
+        assert!(
+            port.contains(
+                "pub enum Shape {\n    Empty,\n    Circle(u32),\n    Rect { w: u32, h: u32 },\n}"
+            ),
+            "{port}"
+        );
+        let o = run(&["record", "s", "--cases", "60"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["diff", "s", "--runner", "preview"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // A port that mixes up two variants is caught.
+        let lib = tmp.path().join("s/src/lib.rs");
+        let broken = std::fs::read_to_string(&lib)
+            .unwrap()
+            .replace("Shape::Empty => 0,", "Shape::Empty => 1,");
+        std::fs::write(&lib, broken).unwrap();
+        let o = run(
+            &["diff", "s", "--runner", "preview", "--unit", "area"],
+            tmp.path(),
+        );
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    }
+    if has("python3") {
+        let orig = repo().join("examples/originals/light.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "next_light", "--out", "l"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "l"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        // Three lights and two flags: the recording holds every input there is.
+        let cases =
+            std::fs::read_to_string(tmp.path().join("l/.rattle-anything/cases.jsonl")).unwrap();
+        assert_eq!(cases.lines().count(), 6, "{cases}");
+        assert!(
+            cases.contains(r#""args":["RED",false],"expect":{"ok":"GREEN"}"#),
+            "{cases}"
+        );
+    }
+    if has("node") {
+        let orig = repo().join("examples/originals/route.ts");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "turn", "--out", "r"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["record", "r"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let cases =
+            std::fs::read_to_string(tmp.path().join("r/.rattle-anything/cases.jsonl")).unwrap();
+        assert!(
+            cases.contains(r#""args":["Down","Fast"],"expect":{"ok":["UpLeft",20]}"#),
+            "{cases}"
+        );
     }
 }

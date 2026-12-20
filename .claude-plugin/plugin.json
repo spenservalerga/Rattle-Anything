@@ -1,7 +1,7 @@
 {
   "name": "rattle-anything",
-  "version": "0.1.0",
-  "description": "Port Python, TypeScript/JavaScript and Rust functions to Rattle and prove them: analyze, bridge, record the original, diff, climb the verification ladder, lock the contract, mutate and gate on Rattle's checked proofs. Needs the rattle-anything CLI on PATH.",
+  "version": "0.2.0",
+  "description": "Port Python, TypeScript/JavaScript, Rust, Go and C functions and whole programs to Rattle and prove them: analyze, bridge, record the original, diff, climb the verification ladder, lock the contract, mutate and gate on Rattle's checked proofs. Needs the rattle-anything CLI on PATH.",
   "homepage": "https://github.com/spenservalerga/Rattle-Anything",
   "repository": "https://github.com/spenservalerga/Rattle-Anything",
   "license": "MIT OR Apache-2.0",

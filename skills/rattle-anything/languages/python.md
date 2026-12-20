@@ -7,7 +7,15 @@ the traps that make recorded cases differ.
 
 `bridge` infers the signature from type hints: `int` → `i64`, `bool`, `float` → `f64`,
 `str` → `&str` (or `String` when returned), `list[T]` → `&[T]` (or `Vec<T>`),
-`Optional[T]` / `T | None` → `Option<T>`. Unhinted parameters need `--sig`.
+`Optional[T]` / `T | None` → `Option<T>`, `tuple[A, B]` → `(A, B)` (borrowed as a
+parameter), a `@dataclass` or `NamedTuple` class → a struct with the same fields. Unhinted
+parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`.
+
+- **A struct parameter is built from the class** when the module defines one by that name
+  (`Point(x=.., y=..)`), else passed as a dict. A struct result is read by attribute or key.
+- **`Result<T, E>` results**: a returned value is `Ok`, and an exception is `Err(_)`, which
+  matches any `Err` the port returns. That is how a port that can't panic keeps the original's
+  failures: return `Err` where Python raised.
 
 - **Python ints never overflow; Rattle's do.** Pick the narrowest type that holds every real
   value, and pass it with `--sig`. A result that doesn't fit is recorded as `range`, and a
@@ -24,8 +32,19 @@ the traps that make recorded cases differ.
   from zero.
 - **Exceptions become failures.** At L0, a Python exception matches a Rattle panic. From L1
   up the port can't panic: return `Option`/`Result`, or exclude those inputs with a `requires`.
-- **Mutation of arguments** isn't recorded: the harness compares return values only. If the
-  original mutates a list in place, port a function that returns the new list.
+- **`Enum` classes** (`Enum`, `IntEnum`, `StrEnum`, `Flag`) become Rattle enums of unit
+  variants with the members' names (`Light::RED`); the harness passes and compares members,
+  not their values.
+- **Methods** are bridged as `Class.method` when the class is a dataclass or `NamedTuple` (or
+  its fields are given with `--types`): the harness builds the instance from the fields with
+  `Class(**fields)` and calls the method on it, and the port takes it as a first parameter.
+  `@staticmethod`s have no receiver; `@classmethod`s and `@property`s need a wrapper.
+- **Mutation of arguments** is recorded for `&mut` parameters: the list's value after the
+  call is compared as well as the return value. A list or dataclass parameter that the body
+  changes (`xs.append(..)`, `xs.sort()`, `xs[i] = ..`, `del xs[i]`, `p.x = ..`) is inferred
+  `&mut`: `&mut Vec<i64>` if it can grow or shrink, else `&mut [i64]`. If the change happens
+  out of sight (in a helper the list is passed to), give it:
+  `--sig "fn push_sorted(xs: &mut Vec<i64>, x: i64)"`.
 
 ## Constructs
 

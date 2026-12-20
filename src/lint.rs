@@ -135,6 +135,11 @@ pub const RULES: &[Rule] = &[
         severity: Severity::Warn,
         summary: "`dyn`, `Cell` and `RefCell` are hard to prove things about: use generics and `&mut`.",
     },
+    Rule {
+        id: "RA021",
+        severity: Severity::Error,
+        summary: "A clause names `specs.NAME`, but no file in specs/ defines `NAME` (is it still commented out?).",
+    },
 ];
 
 pub fn rule(id: &str) -> Option<&'static Rule> {
@@ -182,6 +187,7 @@ pub fn lint_project(project: &Project) -> Result<Vec<Finding>> {
             }
         }
     }
+    all.extend(undefined_specs(dir)?);
     if let Ok(text) = std::fs::read_to_string(dir.join("BUILD.bazel")) {
         let allowed = project
             .manifest
@@ -198,6 +204,107 @@ pub fn lint_project(project: &Project) -> Result<Vec<Finding>> {
             .then(a.line.cmp(&b.line))
     });
     Ok(all)
+}
+
+/// Every `specs.NAME` that a `.rt` file's clauses use, against the names that specs/ defines.
+/// `specs.M.x` counts as defined when specs/ has a module `M` (a file or a folder).
+pub fn undefined_specs(dir: &Path) -> Result<Vec<Finding>> {
+    let mut defined = std::collections::HashSet::new();
+    let mut modules = std::collections::HashSet::new();
+    for f in files_under(&dir.join("specs")) {
+        if f.extension().is_some_and(|e| e == "antt") {
+            if let Some(stem) = f.file_stem() {
+                modules.insert(stem.to_string_lossy().to_string());
+            }
+            for line in std::fs::read_to_string(&f)?.lines() {
+                if let Some(name) = defined_name(line) {
+                    defined.insert(name);
+                }
+            }
+        }
+    }
+    for d in std::fs::read_dir(dir.join("specs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if d.path().is_dir() {
+            modules.insert(d.file_name().to_string_lossy().to_string());
+        }
+    }
+    let mut out = Vec::new();
+    for f in files_under(&dir.join("src")) {
+        if f.extension().is_none_or(|e| e != "rt") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f)?;
+        let code = mask(&text);
+        let mut seen = std::collections::HashSet::new();
+        let mut from = 0;
+        while let Some(at) = find_word(&code, "specs", from) {
+            from = at + 5;
+            if code.as_bytes().get(at + 5) != Some(&b'.')
+                || (at > 0 && code.as_bytes()[at - 1] == b'.')
+            {
+                continue;
+            }
+            let name: String = code[at + 6..]
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !"(){}[],;.".contains(*c))
+                .collect();
+            if name.is_empty() || defined.contains(&name) || modules.contains(&name) {
+                continue;
+            }
+            if seen.insert(name.clone()) {
+                out.push(Finding {
+                    rule: "RA021",
+                    severity: Severity::Error,
+                    file: rel(&f, dir),
+                    line: line_of(&text, at),
+                    message: format!(
+                        "`specs.{name}` isn't defined in specs/: write `abbrev pub {name} : ..` there (or uncomment the scaffold's)"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The name a line of AnTT defines at the top of a file or module: `abbrev pub f : ..`,
+/// `pub f : ..`, `f : ..`, `pub data T`, `pub from M use x as f`.
+fn defined_name(line: &str) -> Option<String> {
+    if line.starts_with("--") || line.starts_with(' ') || line.starts_with('\t') {
+        return None;
+    }
+    let mut rest = line.trim_end();
+    for p in ["abbrev ", "pub ", "opaque ", "data ", "record ", "ruleset "] {
+        rest = rest.strip_prefix(p).unwrap_or(rest);
+        rest = rest.strip_prefix("pub ").unwrap_or(rest);
+    }
+    if let Some(alias) = rest.rsplit_once(" as ") {
+        if rest.starts_with("from ") {
+            return Some(alias.1.trim().to_string());
+        }
+    }
+    if rest.starts_with("from ") || rest.starts_with("use ") || rest.starts_with("mod ") {
+        return None;
+    }
+    let name: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && *c != ':' && *c != '{')
+        .collect();
+    let after = rest[name.len()..].trim_start();
+    if name.is_empty()
+        || !(after.starts_with(':')
+            || after.starts_with('{')
+            || after.is_empty()
+            || after.starts_with("where")
+            || after.starts_with('='))
+    {
+        return None;
+    }
+    Some(name)
 }
 
 fn rel(p: &Path, base: &Path) -> String {
@@ -764,6 +871,31 @@ mod tests {
 
     fn ids(f: &[Finding]) -> Vec<&'static str> {
         f.iter().map(|x| x.rule).collect()
+    }
+
+    #[test]
+    fn spec_definitions_are_found() {
+        assert_eq!(
+            defined_name("abbrev pub larger : ℕ → ℕ → ℕ").as_deref(),
+            Some("larger")
+        );
+        assert_eq!(
+            defined_name("pub count_in {E : Type 0} : ℕ").as_deref(),
+            Some("count_in")
+        );
+        assert_eq!(
+            defined_name("pub data Tree : Type 0 where").as_deref(),
+            Some("Tree")
+        );
+        assert_eq!(defined_name("-- abbrev pub larger : ℕ").as_deref(), None);
+        assert_eq!(
+            defined_name("larger x y = cond (ltb x y) y x").as_deref(),
+            None
+        );
+        assert_eq!(
+            defined_name("from Prim.Native.Nat use suc, zero").as_deref(),
+            None
+        );
     }
 
     #[test]

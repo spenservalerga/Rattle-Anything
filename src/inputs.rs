@@ -40,13 +40,16 @@ impl Rng {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// NaN is a valid input only in the Rust dialect. Plain Rattle's `f64` operators owe a proof
     /// that no NaN appears, so ports at level 1 and up are not fed one.
     pub allow_nan: bool,
     /// The longest list or string drawn at random.
     pub max_len: usize,
+    /// Integers the original's source names (see `source_ints`): with their neighbours, they
+    /// join every integer's edges, so a boundary like `0xD800` is tried from both sides.
+    pub consts: Vec<i128>,
 }
 
 impl Default for Options {
@@ -54,8 +57,134 @@ impl Default for Options {
         Options {
             allow_nan: false,
             max_len: 8,
+            consts: Vec::new(),
         }
     }
+}
+
+/// How many of the source's integers join the edges, in the order they appear.
+const MAX_CONSTS: usize = 40;
+
+/// The integer literals in a source file, in the order they first appear: decimal, `0x`, `0o`
+/// and `0b` ones, `a << b` of two literals, and char literals that are one escape
+/// (`'\U0010FFFF'`, `'\u{D800}'`, `'\x80'`). Those up to 2 and those inside names (`t1`) and
+/// floats are left out. It scans text, not syntax, so a number in a comment counts too.
+pub fn source_ints(source: &str) -> Vec<i128> {
+    let b = source.as_bytes();
+    let mut out: Vec<i128> = Vec::new();
+    let add = |n: i128, out: &mut Vec<i128>| {
+        if n.abs() > 2 && n.abs() <= u64::MAX as i128 && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    let mut i = 0;
+    while i < b.len() && out.len() < MAX_CONSTS {
+        let c = b[i];
+        if c == b'\'' && i + 2 < b.len() && b[i + 1] == b'\\' {
+            if let Some((n, end)) = char_escape(b, i + 2) {
+                if end < b.len() && b[end] == b'\'' {
+                    add(n, &mut out);
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() && (i == 0 || !crate::source::is_ident_byte(b[i - 1])) {
+            let Some((n, end)) = int_literal(b, i) else {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'.')
+                {
+                    i += 1;
+                }
+                continue;
+            };
+            add(n, &mut out);
+            // `a << b`: the value, since `1 << 7` names 128 as plainly as `0x80` does.
+            let mut j = end;
+            while j < b.len() && b[j] == b' ' {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b'<' && b[j + 1] == b'<' {
+                j += 2;
+                while j < b.len() && b[j] == b' ' {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    if let Some((sh, _)) = int_literal(b, j) {
+                        if sh < 64 {
+                            add(n << sh, &mut out);
+                        }
+                    }
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// A literal starting at `i` and the index after it, or None for a float.
+fn int_literal(b: &[u8], i: usize) -> Option<(i128, usize)> {
+    let (radix, start) = if b[i] == b'0' && i + 1 < b.len() {
+        match b[i + 1] {
+            b'x' | b'X' => (16, i + 2),
+            b'o' | b'O' => (8, i + 2),
+            b'b' | b'B' if i + 2 < b.len() && matches!(b[i + 2], b'0' | b'1' | b'_') => (2, i + 2),
+            _ => (10, i),
+        }
+    } else {
+        (10, i)
+    };
+    let mut j = start;
+    let mut n: i128 = 0;
+    let mut digits = 0;
+    while j < b.len() {
+        let d = match (b[j] as char).to_digit(radix) {
+            Some(d) => d,
+            None if b[j] == b'_' => {
+                j += 1;
+                continue;
+            }
+            None => break,
+        };
+        n = n.checked_mul(radix as i128)?.checked_add(d as i128)?;
+        digits += 1;
+        j += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
+    if radix == 10 && j < b.len() && (b[j] == b'.' || b[j] == b'e' || b[j] == b'E') {
+        let next = b.get(j + 1).copied().unwrap_or(b' ');
+        if next.is_ascii_digit() || next == b'-' || next == b'+' {
+            return None;
+        }
+    }
+    // A type suffix such as `u32`, `L` or `ULL` belongs to the literal.
+    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+        j += 1;
+    }
+    Some((n, j))
+}
+
+/// The value of `\u{..}`, `\uXXXX`, `\UXXXXXXXX` or `\xHH` at `i` (after the backslash).
+fn char_escape(b: &[u8], i: usize) -> Option<(i128, usize)> {
+    let (from, len) = match *b.get(i)? {
+        b'u' if b.get(i + 1) == Some(&b'{') => {
+            let close = (i + 2..b.len()).find(|&k| b[k] == b'}')?;
+            let n = i128::from_str_radix(std::str::from_utf8(&b[i + 2..close]).ok()?, 16).ok()?;
+            return Some((n, close + 1));
+        }
+        b'u' => (i + 1, 4),
+        b'U' => (i + 1, 8),
+        b'x' => (i + 1, 2),
+        _ => return None,
+    };
+    let text = std::str::from_utf8(b.get(from..from + len)?).ok()?;
+    Some((i128::from_str_radix(text, 16).ok()?, from + len))
 }
 
 fn int_value(n: i128) -> Value {
@@ -93,6 +222,10 @@ const STRINGS: &[&str] = &[
     "crab 🦀",
     "0123456789",
     "a,b,,c",
+    "1,2",
+    "-7,40",
+    "3.5",
+    "42",
 ];
 
 const F64S: &[f64] = &[
@@ -114,7 +247,17 @@ const F64S: &[f64] = &[
 
 fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
     match ty {
-        Ty::Int(k) => int_edges(*k).into_iter().map(int_value).collect(),
+        Ty::Int(k) => {
+            let mut v = int_edges(*k);
+            for c in &opts.consts {
+                for n in [*c, c - 1, c + 1] {
+                    if n >= k.min() && n <= k.max() && !v.contains(&n) {
+                        v.push(n);
+                    }
+                }
+            }
+            v.into_iter().map(int_value).collect()
+        }
         Ty::Bool => vec![Value::Bool(false), Value::Bool(true)],
         Ty::F64 => {
             let mut v: Vec<Value> = F64S.iter().map(|f| wire::f64_value(*f)).collect();
@@ -145,6 +288,143 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             v
         }
         Ty::Unit => vec![Value::Null],
+        Ty::Char => {
+            let mut v: Vec<char> = CHARS.to_vec();
+            // A number the source names may be a code point it compares with.
+            for c in &opts.consts {
+                for n in [*c, c - 1, c + 1] {
+                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32) {
+                        if !v.contains(&ch) {
+                            v.push(ch);
+                        }
+                    }
+                }
+            }
+            v.into_iter()
+                .map(|c| Value::String(c.to_string()))
+                .collect()
+        }
+        Ty::Ref(t) => edge_values(t, opts),
+        Ty::Array { elem, len } => {
+            let e = edge_values(elem, opts);
+            let mut v = Vec::new();
+            for x in e.iter().take(4) {
+                v.push(Value::Array(vec![x.clone(); *len]));
+            }
+            if *len > 1 && e.len() > 1 {
+                v.push(Value::Array(
+                    (0..*len).map(|i| e[i % e.len()].clone()).collect(),
+                ));
+                v.push(Value::Array(
+                    (0..*len)
+                        .map(|i| e[(len - 1 - i) % e.len()].clone())
+                        .collect(),
+                ));
+            }
+            dedupe(v)
+        }
+        Ty::Tuple(ts) => {
+            let parts: Vec<Vec<Value>> = ts.iter().map(|t| edge_values(t, opts)).collect();
+            combos(&parts, Value::Array)
+        }
+        Ty::Struct { fields, .. } => {
+            let parts: Vec<Vec<Value>> = fields.iter().map(|(_, t)| edge_values(t, opts)).collect();
+            combos(&parts, |items| {
+                Value::Object(
+                    fields
+                        .iter()
+                        .zip(items)
+                        .map(|((f, _), x)| (f.clone(), x))
+                        .collect(),
+                )
+            })
+        }
+        Ty::Enum { variants, .. } => {
+            // Every variant, each with its fields' first edges and a few more.
+            let mut v = Vec::new();
+            for var in variants {
+                if var.fields.is_empty() {
+                    v.push(wire::enum_value(var, vec![]));
+                    continue;
+                }
+                let parts: Vec<Vec<Value>> = var
+                    .fields
+                    .iter()
+                    .map(|(_, t)| edge_values(t, opts))
+                    .collect();
+                v.extend(
+                    combos(&parts, |items| wire::enum_value(var, items))
+                        .into_iter()
+                        .take(4),
+                );
+            }
+            v
+        }
+        Ty::Result(ok, err) => {
+            let mut v: Vec<Value> = edge_values(ok, opts)
+                .into_iter()
+                .take(4)
+                .map(|x| serde_json::json!({"ok": x}))
+                .collect();
+            v.extend(
+                edge_values(err, opts)
+                    .into_iter()
+                    .take(3)
+                    .map(|x| serde_json::json!({"err": x})),
+            );
+            v
+        }
+    }
+}
+
+const CHARS: &[char] = &[
+    'a',
+    'Z',
+    '0',
+    ' ',
+    '\n',
+    '@',
+    '\0',
+    'é',
+    'ß',
+    '日',
+    '🦀',
+    '\u{7f}',
+    '\u{d7ff}',
+    '\u{e000}',
+    '\u{10ffff}',
+];
+
+/// Each part's first edge, then each part across its edges with the others at their first.
+fn combos(parts: &[Vec<Value>], make: impl Fn(Vec<Value>) -> Value) -> Vec<Value> {
+    let first: Vec<Value> = parts.iter().map(|p| p[0].clone()).collect();
+    let mut v = vec![make(first.clone())];
+    for (i, p) in parts.iter().enumerate() {
+        for x in p.iter().skip(1).take(6) {
+            let mut items = first.clone();
+            items[i] = x.clone();
+            v.push(make(items));
+        }
+    }
+    dedupe(v)
+}
+
+fn dedupe(v: Vec<Value>) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    v.into_iter()
+        .filter(|x| seen.insert(x.to_string()))
+        .collect()
+}
+
+fn random_char(rng: &mut Rng) -> char {
+    match rng.below(4) {
+        0 | 1 => (b' ' + rng.below(95) as u8) as char,
+        2 => CHARS[rng.below(CHARS.len() as u64) as usize],
+        _ => loop {
+            if let Some(c) = char::from_u32(rng.below(0x11_0000) as u32) {
+                break c;
+            }
+        },
     }
 }
 
@@ -199,6 +479,34 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
             }
         }
         Ty::Unit => Value::Null,
+        Ty::Char => Value::String(random_char(rng).to_string()),
+        Ty::Ref(t) => random_value(t, rng, opts),
+        Ty::Array { elem, len } => {
+            Value::Array((0..*len).map(|_| random_value(elem, rng, opts)).collect())
+        }
+        Ty::Tuple(ts) => Value::Array(ts.iter().map(|t| random_value(t, rng, opts)).collect()),
+        Ty::Struct { fields, .. } => Value::Object(
+            fields
+                .iter()
+                .map(|(f, t)| (f.clone(), random_value(t, rng, opts)))
+                .collect(),
+        ),
+        Ty::Enum { variants, .. } => {
+            let var = &variants[rng.below(variants.len() as u64) as usize];
+            let fields = var
+                .fields
+                .iter()
+                .map(|(_, t)| random_value(t, rng, opts))
+                .collect();
+            wire::enum_value(var, fields)
+        }
+        Ty::Result(ok, err) => {
+            if rng.chance(70) {
+                serde_json::json!({"ok": random_value(ok, rng, opts)})
+            } else {
+                serde_json::json!({"err": random_value(err, rng, opts)})
+            }
+        }
     }
 }
 
@@ -338,13 +646,237 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
         (Ty::Option(inner), Value::Null) => random_value(inner, rng, opts),
         (Ty::Option(_), _) if rng.chance(30) => Value::Null,
         (Ty::Option(inner), other) => nudge(inner, other, rng, opts),
+        (Ty::Ref(t), v) => nudge(t, v, rng, opts),
+        (Ty::Char, Value::String(c)) => {
+            let n = c.chars().next().map(|c| c as u32).unwrap_or(97);
+            let d = [1i64, -1, 32, -32][rng.below(4) as usize];
+            let m = (n as i64 + d).clamp(0, 0x10_ffff) as u32;
+            Value::String(char::from_u32(m).unwrap_or('a').to_string())
+        }
+        (Ty::Array { elem, .. }, Value::Array(items)) if !items.is_empty() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            items[i] = nudge(elem, &items[i], rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Tuple(ts), Value::Array(items)) if items.len() == ts.len() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            items[i] = nudge(&ts[i], &items[i], rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Struct { fields, .. }, Value::Object(map)) => {
+            let mut map = map.clone();
+            let (f, t) = &fields[rng.below(fields.len() as u64) as usize];
+            let old = map.get(f).cloned().unwrap_or(Value::Null);
+            map.insert(f.clone(), nudge(t, &old, rng, opts));
+            Value::Object(map)
+        }
+        (Ty::Result(ok, _), Value::Object(map)) if map.contains_key("ok") && rng.chance(70) => {
+            serde_json::json!({"ok": nudge(ok, &map["ok"], rng, opts)})
+        }
         _ => random_value(ty, rng, opts),
     }
+}
+
+/// Texts that programs trip on: empty input, a lone newline, no final newline, blank lines,
+/// tabs, Unicode, numbers, CSV and a long line.
+const PROGRAM_EDGES: &[&str] = &[
+    "",
+    "\n",
+    "a",
+    "a\n",
+    "hello world\n",
+    "hello world",
+    "one\ntwo\nthree\n",
+    "one\n\nthree\n",
+    "\n\n\n",
+    "  leading and trailing  \n",
+    "tab\tseparated\tvalues\n",
+    "1\n2\n3\n",
+    "-5\n0\n42\n",
+    "3.5\n",
+    "name,qty\nwidget,3\ngadget,0\n",
+    "héllo wörld\n",
+    "日本語のテキスト\n",
+    "emoji 🦀\n",
+    "UPPER lower MiXeD\n",
+    "the the the\n",
+    "x\r\ny\r\n",
+    "a\rb\n",
+    "v\u{b}t f\u{c}f\n",
+    "no\u{a0}break\n",
+    "a,b;c|d\n",
+];
+
+const WORDS: &[&str] = &[
+    "a", "the", "rattle", "proof", "zero", "one", "two", "10", "-3", "x", "hello", "world", "é",
+    "日本", "foo,bar", "  ", "\t", "end", "42", "0", "\r", "-", "--x", "a=b",
+];
+
+/// A random text of a few lines of words.
+pub fn random_text(rng: &mut Rng) -> String {
+    let lines = rng.below(6) as usize;
+    let mut s = String::new();
+    for _ in 0..lines {
+        let words = rng.below(5) as usize;
+        for w in 0..words {
+            if w > 0 {
+                s.push(' ');
+            }
+            s.push_str(WORDS[rng.below(WORDS.len() as u64) as usize]);
+        }
+        s.push('\n');
+    }
+    if !s.is_empty() && rng.chance(20) {
+        s.pop();
+    }
+    s
+}
+
+fn program_case(text: &str, args: &[String]) -> Vec<Value> {
+    vec![
+        Value::String(text.to_string()),
+        Value::Array(args.iter().map(|a| Value::String(a.clone())).collect()),
+    ]
+}
+
+/// Inputs for a whole program: each edge text with each argument list, then random texts.
+pub fn program_inputs(arg_sets: &[Vec<String>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+    let no_args = [Vec::new()];
+    let sets: &[Vec<String>] = if arg_sets.is_empty() {
+        &no_args
+    } else {
+        arg_sets
+    };
+    let mut rng = Rng::new(seed);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut push = |case: Vec<Value>, out: &mut Vec<Vec<Value>>| {
+        if out.len() < count && seen.insert(serde_json::to_string(&case).unwrap_or_default()) {
+            out.push(case);
+        }
+    };
+    // Edges outermost, so that even a short recording tries every argument list.
+    for t in PROGRAM_EDGES {
+        for set in sets {
+            push(program_case(t, set), &mut out);
+        }
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let set = &sets[rng.below(sets.len() as u64) as usize];
+        push(program_case(&random_text(&mut rng), set), &mut out);
+    }
+    out
+}
+
+/// Small changes to recorded program inputs: a line dropped, doubled, swapped or edited, the
+/// final newline toggled, or a character changed.
+pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+    let mut rng = Rng::new(seed.wrapping_mul(31).wrapping_add(7));
+    let mut seen: HashSet<String> = base
+        .iter()
+        .map(|a| serde_json::to_string(a).unwrap_or_default())
+        .collect();
+    let mut out = Vec::new();
+    if base.is_empty() {
+        return out;
+    }
+    let mut attempts = 0;
+    while out.len() < count && attempts < count * 20 {
+        attempts += 1;
+        let case = &base[rng.below(base.len() as u64) as usize];
+        let text = case.first().and_then(|v| v.as_str()).unwrap_or("");
+        let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+        match rng.below(7) {
+            0 if !lines.is_empty() => {
+                lines.remove(rng.below(lines.len() as u64) as usize);
+            }
+            1 if !lines.is_empty() => {
+                let i = rng.below(lines.len() as u64) as usize;
+                let l = lines[i].clone();
+                let l = if l.ends_with('\n') {
+                    l
+                } else {
+                    format!("{l}\n")
+                };
+                lines.insert(i, l);
+            }
+            2 if lines.len() > 1 => {
+                let i = rng.below(lines.len() as u64 - 1) as usize;
+                let (a, b) = (lines[i].clone(), lines[i + 1].clone());
+                let a_nl = a.ends_with('\n');
+                lines[i] = if b.ends_with('\n') {
+                    b
+                } else {
+                    format!("{b}\n")
+                };
+                lines[i + 1] = if a_nl {
+                    a
+                } else {
+                    a.trim_end_matches('\n').to_string()
+                };
+            }
+            3 => {
+                let joined: String = lines.concat();
+                lines = vec![match joined.strip_suffix('\n') {
+                    Some(s) => s.to_string(),
+                    None => format!("{joined}\n"),
+                }];
+            }
+            4 => {
+                let w = WORDS[rng.below(WORDS.len() as u64) as usize];
+                lines.push(format!("{w}\n"));
+            }
+            _ => {
+                let mut chars: Vec<char> = lines.concat().chars().collect();
+                if !chars.is_empty() {
+                    let i = rng.below(chars.len() as u64) as usize;
+                    chars[i] = ['x', '0', ' ', '\n', 'é', '9'][rng.below(6) as usize];
+                }
+                lines = vec![chars.into_iter().collect()];
+            }
+        }
+        let mut new = case.clone();
+        new[0] = Value::String(lines.concat());
+        if seen.insert(serde_json::to_string(&new).unwrap_or_default()) {
+            out.push(new);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_integers_join_the_edges() {
+        let src = r#"const (
+	MaxRune   = '\U0010FFFF' // Maximum valid Unicode code point.
+	surrogateMin = 0xD800
+	t2 = 0b11000000
+	rune1Max = 1<<7 - 1
+)
+x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
+"#;
+        assert_eq!(
+            source_ints(src),
+            [0x10FFFF, 0xD800, 0b1100_0000, 128, 7, 0o17, 1000, 0xDFFF]
+        );
+        let opts = Options {
+            consts: source_ints(src),
+            ..Options::default()
+        };
+        let e = edge_values(&Ty::Int(IntKind::I32), &opts);
+        for n in [0xD7FF, 0xD800, 0xD801, 0x10FFFF, 0x110000, 127, 129] {
+            assert!(e.contains(&int_value(n)), "{n:#x} in {e:?}");
+        }
+        let e = edge_values(&Ty::Int(IntKind::U8), &opts);
+        assert!(!e.contains(&int_value(0xD800)));
+    }
 
     #[test]
     fn deterministic_and_in_range() {
@@ -373,6 +905,29 @@ mod tests {
         assert!(!p.is_empty());
         for x in &p {
             assert!(!base.contains(x));
+        }
+    }
+
+    #[test]
+    fn new_types_generate_valid_values() {
+        let env = crate::sig::parse_structs("struct P { x: u8, tag: Option<char> }");
+        let sig = Signature::parse_with(
+            "fn f(a: (u8, char), b: [i8; 3], c: Result<u8, String>, p: &P, v: &mut Vec<u8>) -> u8",
+            &env,
+        )
+        .unwrap();
+        let cases = generate(&sig, 200, 4, &Options::default());
+        assert_eq!(cases.len(), 200);
+        for args in &cases {
+            for (p, a) in sig.params.iter().zip(args) {
+                let w = wire::encode(&p.ty, a).unwrap();
+                assert!(wire::same(&p.ty, a, &wire::decode(&p.ty, &w).unwrap()));
+            }
+        }
+        for args in perturb(&sig, &cases, 50, 5, &Options::default()) {
+            for (p, a) in sig.params.iter().zip(&args) {
+                wire::encode(&p.ty, a).unwrap();
+            }
         }
     }
 
