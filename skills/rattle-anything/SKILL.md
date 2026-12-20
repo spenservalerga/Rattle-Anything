@@ -105,7 +105,9 @@ a preview result as verified.
   `Option`/`Result`.
 - **A contract can be too weak and still prove.** Run `mutate --proofs` at L3. A mutant that
   STILL PROVES means the contract lets a wrong body through: strengthen it and ask the user to
-  relock. A mutant missed by cases means the recording is thin: record more inputs.
+  relock. A mutant missed by cases means the recording is thin: record more inputs. A mutant
+  marked `same` proves a contract of the form `ensures { result ≡ .. }` on a `#[total]`
+  function, so it computes the same function and needs nothing.
 - **Don't edit `harness/` or the BUILD files.** `bridge --refresh DIR` regenerates them.
 - **Keep the spec independent of the port.** Write what the original returns, as plainly as
   possible, not the port's algorithm. A spec that restates the code proves nothing useful.

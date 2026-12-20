@@ -167,7 +167,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
-| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. |
+| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
@@ -273,7 +273,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (75), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (76), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

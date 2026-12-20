@@ -48,6 +48,10 @@
   `utf8.ValidRune` without them never reached a surrogate in 200 cases.
 - Bridging a Go function with a `rune` parameter says that `char` leaves out negative values,
   surrogates and values past `0x10FFFF`, and how to keep them (`--sig` with `i32`).
+- `mutate --proofs` marks a mutant `same`, not a survivor, when it still proves a contract
+  that fixes the result (`ensures { result ≡ .. }` on a `#[total]` function with no `&mut`
+  parameter): it computes the same function. Go's `AppendRune` has one, a guard that an
+  earlier branch makes redundant.
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.

@@ -174,6 +174,23 @@ struct Outcome {
     proof: Option<bool>,
 }
 
+/// Whether the unit's contract decides its result: it is `#[total]`, has no `&mut` parameter,
+/// and an `ensures` says `result ≡ ..` of something that doesn't name `result`.
+fn result_fixed(src: &str, unit: &str, sig: &crate::sig::Signature) -> bool {
+    let Some(f) = source::find_fn(src, unit) else {
+        return false;
+    };
+    f.has_attr("total")
+        && sig.mutables().is_empty()
+        && f.clauses.iter().any(|c| {
+            c.keyword == "ensures"
+                && c.body
+                    .trim()
+                    .strip_prefix("result ≡")
+                    .is_some_and(|rest| source::find_word(rest, "result", 0).is_none())
+        })
+}
+
 pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
@@ -184,6 +201,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     let recs = check::load_cases(project)?;
     let level = project.manifest.level;
     let check_proofs = proofs && runners::rattle_available(project);
+    let fixed = result_fixed(&original, &project.manifest.unit, &sig);
     std::fs::write(project.state().join("mutate-backup"), &original)?;
     let _restore = Restore {
         path: root.clone(),
@@ -240,6 +258,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         runner.label()
     );
     let mut survivors = 0;
+    let mut equivalent = 0;
     for r in &results {
         let c = match r.cases {
             Some(true) => "caught by cases",
@@ -256,16 +275,33 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             (_, _, Some(caught)) => !caught,
             _ => false,
         };
-        if survived {
+        // A total function whose contract fixes its result, and that changes nothing else,
+        // computes the same function after any change that still proves.
+        let same = survived && fixed && r.proof == Some(false);
+        if same {
+            equivalent += 1;
+        } else if survived {
             survivors += 1;
         }
         let _ = writeln!(
             text,
             "{} line {}: `{}` → `{}`: {c}{p}",
-            if survived { "SURVIVED" } else { "killed  " },
+            if same {
+                "same    "
+            } else if survived {
+                "SURVIVED"
+            } else {
+                "killed  "
+            },
             r.mutant.line,
             r.mutant.from.trim(),
             r.mutant.to.trim()
+        );
+    }
+    if equivalent > 0 {
+        let _ = writeln!(
+            text,
+            "\n{equivalent} marked `same` still prove the contract, whose `ensures {{ result ≡ .. }}` fixes what a total function returns: they compute the same function on every input its `requires` allows, so no case or spec can tell them apart."
         );
     }
     if survivors > 0 {
@@ -283,7 +319,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     }
     Ok(Report {
         ok: survivors == 0,
-        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "results": results}),
+        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "results": results}),
         text,
     })
 }
@@ -291,6 +327,24 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_contract_that_fixes_the_result() {
+        let src = "#[total]\npub fn f(x: i32) -> bool\n    ensures { result ≡ specs.f x }\n{\n    x > 0\n}\n\n#[total]\npub fn g(x: i32) -> bool\n    ensures { leb_ℤ (pos 0) x → result ≡ true }\n{\n    x >= 0\n}\n\n#[never_panics]\npub fn h(x: i32) -> bool\n    ensures { result ≡ specs.h x }\n{\n    x > 0\n}\n";
+        let sig =
+            |n: &str| crate::sig::Signature::parse(&format!("fn {n}(x: i32) -> bool")).unwrap();
+        assert!(result_fixed(src, "f", &sig("f")));
+        assert!(
+            !result_fixed(src, "g", &sig("g")),
+            "an implication leaves it open"
+        );
+        assert!(!result_fixed(src, "h", &sig("h")), "not total");
+        let m = crate::sig::Signature::parse("fn f(x: &mut i32) -> bool").unwrap();
+        assert!(
+            !result_fixed(src, "f", &m),
+            "a &mut parameter can change unseen"
+        );
+    }
 
     #[test]
     fn finds_sites_outside_ghost_code() {
