@@ -43,6 +43,7 @@ rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear t
 rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything gate rattle/FN-rt              # done only when this passes
+rattle-anything status rattle/FN-rt            # at any point: where the port stands, and the next step
 ```
 
 To port a whole command-line program, `rattle-anything bridge FILE --program --args "-l"`:

@@ -156,7 +156,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | Command | What it does |
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
-| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function. `--into DIR` adds the function to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
+| `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
 | `record [DIR] [--inputs FILE] [--unit U]` | Runs the original on generated inputs, plus real ones from a JSONL file. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
@@ -164,6 +164,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. |
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
+| `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
@@ -259,7 +260,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (69), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (70), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

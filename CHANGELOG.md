@@ -59,6 +59,8 @@
   compiler through `rattle build --unproved`, without Bazel, compiling the standard library
   from `RATTLE_HOME`. It runs Rattle's dialect and semantics but checks no proof, so the gate
   never passes on it.
+- `status [DIR]` (and the MCP `status` tool): each unit's recording and port, the last diff
+  and gate, the contract lock, and the next step.
 - Rust type aliases without parameters are spelled out in signatures and in the port's copy
   of the body.
 - Found by bridging real code (Go's `unicode/utf8` and the `strsim` crate): the analyzer

@@ -19,6 +19,7 @@ mod scaffold;
 mod selftest;
 mod sig;
 mod source;
+mod status;
 mod strip;
 mod wire;
 
@@ -54,7 +55,7 @@ enum Cmd {
         #[arg(long, default_value_t = 25)]
         limit: usize,
     },
-    /// Create the Rattle crate for one function: port stub, harness, specs, proofs and TASK.md.
+    /// Create the Rattle crate for a function, a method, a whole file or a program: port stub, harness, specs, proofs and TASK.md.
     Bridge {
         /// The original's source file (Python, TypeScript/JavaScript or Rust).
         original: Option<PathBuf>,
@@ -187,9 +188,15 @@ enum Cmd {
     },
     /// Change the level that a unit aims for.
     Level { dir: PathBuf, level: String },
+    /// Where a port stands: each unit's recording and port, the last diff and gate, the lock,
+    /// and the next step.
+    Status {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
     /// Check the tools for recording, previews and Rattle builds.
     Doctor { dir: Option<PathBuf> },
-    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust.
+    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust, c, go.
     Explain { topic: Option<String> },
     /// Check that the checks catch planted wrong ports (needs Python and rustc).
     Selftest {
@@ -426,6 +433,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let mut p = Project::load(&dir)?;
             gate::set_level(&mut p, Level::parse(&level)?)?
         }
+        Cmd::Status { dir } => status::status(&Project::load(&dir)?)?,
         Cmd::Doctor { dir } => doctor::doctor(dir.as_deref()),
         Cmd::Explain { topic } => {
             let text = match topic {

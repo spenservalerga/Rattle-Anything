@@ -48,9 +48,11 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "level": {"type": "string"}}, "required": ["dir", "level"]}},
+        {"name": "status", "description": "Where a port stands: each unit's recording and port, the last diff and gate, the contract lock, and the next step.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "doctor", "description": "Check the tools this machine has for recording, previews and Rattle builds.",
          "inputSchema": {"type": "object", "properties": {"dir": {"type": "string"}}}},
-        {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust.",
+        {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, python, typescript, rust, c, go.",
          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}}
     ])
 }
@@ -183,6 +185,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             }
             gate::set_level(&mut p, to)
         }
+        "status" => crate::status::status(&project(args)?),
         "doctor" => Ok(doctor::doctor(s(args, "dir").map(Path::new))),
         "explain" => {
             let text = match s(args, "topic") {

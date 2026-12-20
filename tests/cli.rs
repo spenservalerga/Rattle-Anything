@@ -163,6 +163,44 @@ fn the_unproved_runner_never_passes_the_gate() {
 }
 
 #[test]
+fn status_says_where_a_port_stands() {
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
+    let o = run(&["status", "examples/ports/larger-rt"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("larger  120 cases"), "{}", text(&o));
+    assert!(text(&o).contains("locked, unchanged"), "{}", text(&o));
+    if has("python3") {
+        let orig = repo().join("examples/originals/geometry.py");
+        let o = run(
+            &["bridge", orig.to_str().unwrap(), "--all", "--out", "g"],
+            tmp.path(),
+        );
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["--json", "status", "g"], tmp.path());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(
+            v["result"]["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("record the original"),
+            "{v}"
+        );
+        let o = run(&["record", "g", "--cases", "20"], tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        let o = run(&["--json", "status", "g"], tmp.path());
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(
+            v["result"]["next"]
+                .as_str()
+                .unwrap()
+                .starts_with("write the port"),
+            "{v}"
+        );
+    }
+}
+
+#[test]
 fn weakening_the_locked_spec_fails_the_gate() {
     if !has("rustc") {
         return;
