@@ -52,6 +52,9 @@
   that fixes the result (`ensures { result ≡ .. }` on a `#[total]` function with no `&mut`
   parameter): it computes the same function. Go's `AppendRune` has one, a guard that an
   earlier branch makes redundant.
+- **A second shipped example, `examples/ports/utf8-rt`:** four functions of Go's
+  `unicode/utf8` at L3, whose gate passes with Rattle's toolchain. The original is Go
+  1.24.7's `utf8.go`, under Go's BSD license (`examples/originals/LICENSE-go`).
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.
@@ -61,6 +64,8 @@
 ### Changed
 
 - A crate's Bazel module is named after its first unit, so adding a unit doesn't rename it.
+- A port's generated `.gitignore` leaves out `.bazelrc` and `MODULE.bazel.lock`, which hold
+  this machine's paths; `bridge --refresh` writes them.
 
 - `contract lock` refuses while a clause names a spec that nobody wrote.
 - Generated specs put every `from` line above the first declaration, as AnTT requires, and

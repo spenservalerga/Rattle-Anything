@@ -620,7 +620,9 @@ fn write_crate(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     write_generated(project, sig)?;
     write_new(
         &dir.join(".gitignore"),
-        "bazel-*\n.rattle-anything/*\n!.rattle-anything/cases*.jsonl\n",
+        // `.bazelrc` names this machine's Rattle and cache, and the lock follows from it:
+        // `bridge --refresh` writes them for whoever builds next.
+        "bazel-*\n.bazelrc\nMODULE.bazel.lock\n.rattle-anything/*\n!.rattle-anything/cases*.jsonl\n",
     )?;
     write_new(
         &dir.join(level.file()),

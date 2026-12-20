@@ -1,0 +1,5 @@
+bazel-*
+.bazelrc
+MODULE.bazel.lock
+.rattle-anything/*
+!.rattle-anything/cases*.jsonl

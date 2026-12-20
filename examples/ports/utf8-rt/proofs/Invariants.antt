@@ -1,0 +1,43 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Every loop needs an invariant here, and a `while` or `loop` in total code a measure too.
+-- A loop is named after its `for` variable, or the first variable of its condition. Label
+-- loops ('scan: while) to choose the name. The record shares the function's name, so the
+-- spec comes in under another. For example:
+--
+-- from Rattle.port.crate.given use valid_rune-given
+-- from Rattle.port.specs use valid_rune as valid_rune-spec
+--
+-- abbrev pub valid_rune {𝓁} : valid_rune-given {𝓁, _}
+-- valid_rune = record {
+--   -- `for x in xs`: what is done, with the spec of what is left, gives the whole. A
+--   -- counter's bound lets the tactic see that its `+ 1` doesn't overflow.
+--   loop-x = λ now. (now.n + valid_rune-spec now.x-iterator ≡ valid_rune-spec now.xs.now)
+--     × (now.n + length now.x-iterator ≤ length now.xs.now);
+--   -- `while i < xs.len()`: a bound, and a measure that falls.
+--   loop-i = λ now. now.i ≤ length now.xs.now;
+--   loop-i-measure = λ now. length now.xs - now.i;
+-- }
+
+from Rattle.port.crate.given use append_rune-given
+
+abbrev pub append_rune {𝓁} : append_rune-given {𝓁, _}
+append_rune = record {
+  -- What is copied, then what is left, is the whole slice.
+  loop-b = λ now. now.out ++ now.b-iterator ≡ now.p.now;
+}

@@ -72,26 +72,26 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
     }
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
-    let o = run(
-        &[
-            "--json",
-            "gate",
-            "examples/ports/larger-rt",
-            "--runner",
-            "preview",
-        ],
-        tmp.path(),
-    );
-    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let steps = v["result"]["steps"].as_array().unwrap();
-    for s in steps {
-        let expect = if s["name"] == "proofs" {
-            "fail"
-        } else {
-            "pass"
-        };
-        assert_eq!(s["status"], expect, "{s}");
+    let mut ports = vec!["examples/ports/larger-rt"];
+    // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
+    if has("go") {
+        ports.push("examples/ports/utf8-rt");
+    } else {
+        eprintln!("skipped utf8-rt: needs go");
+    }
+    for port in ports {
+        let o = run(&["--json", "gate", port, "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{port}: {}", text(&o));
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let steps = v["result"]["steps"].as_array().unwrap();
+        for s in steps {
+            let expect = if s["name"] == "proofs" {
+                "fail"
+            } else {
+                "pass"
+            };
+            assert_eq!(s["status"], expect, "{port}: {s}");
+        }
     }
 }
 

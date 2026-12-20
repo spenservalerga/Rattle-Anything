@@ -108,6 +108,29 @@ Not passed: every behavior check passes, but no proof was checked. Run the gate 
 The gate never passes on a preview. With Rattle's toolchain, the `proofs` step runs
 `bazel build //:port`, which checks every proof and prints any axioms the build assumed.
 
+### A proved example from Go's standard library
+
+[`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
+`unicode/utf8` as one crate: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`. With
+Rattle's toolchain its gate passes, proofs included. Its specs say what UTF-8 is, not how Go
+computes it. `AppendRune` builds the encoding with shifts and masks; its spec says the same
+with `/` and `%`:
+
+```text
+encode_valid n =
+    cond (ltb n 128) (n ∷ [])
+    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])
+    ...
+append_rune p r = p ++ encode r
+```
+
+The proof connects them with four two-line lemmas in `proofs/Lib.antt`, such as `bit_or 192 y
+≡ 192 + y` for `y < 32`, which the default tactic then uses. To try it, set `RATTLE_HOME`, run
+`rattle-anything bridge --refresh examples/ports/utf8-rt` (it writes this machine's paths
+into `MODULE.bazel` and `.bazelrc`), then `rattle-anything gate examples/ports/utf8-rt --runner
+rattle`. The original, [`examples/originals/utf8.go`](examples/originals/utf8.go), is Go 1.24.7's,
+under [Go's BSD license](examples/originals/LICENSE-go), and so is the port derived from it.
+
 ## Why a lock, lint and mutants
 
 A proof is only as good as the claim it proves. Rattle's own skill for agents warns: "Never get
@@ -274,7 +297,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 Version 0.2. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (76), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped example's gate
+  1.97, Python 3.13 and Node 22. CI runs them, the selftest and the shipped examples' gates
   on every push.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
   runner, Go 1.22 included.
@@ -283,7 +306,7 @@ Version 0.2. What has been run:
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
 - **Rattle's own toolchain, proofs included.** With a compiler from Rattle's bootstrap (its
   second stage: the whole compiler and prover, not yet optimized) and Bazel 9.3.1,
-  `gate --runner rattle` passes on the shipped example: the harness built through Bazel
+  `gate --runner rattle` passes on the shipped `larger` example: the harness built through Bazel
   matches all 120 recorded cases and 100 held-out inputs, and `bazel build //:port` checks the
   proof with no axioms. A wrong port planted in its place fails the proof, with a
   counterexample. Four generated L3 projects pass the same gate, with specs and an invariant
@@ -296,7 +319,7 @@ Version 0.2. What has been run:
   recorded runs, and at L1 (it can't panic): there the prover found that its counters could
   overflow as `i32`, and they pass as `usize` with a loop invariant that bounds them by the
   input's length. Four functions of Go's `unicode/utf8`, ported as written, pass at L3 as
-  one crate: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against specs written from
+  one crate, shipped as `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against specs written from
   Unicode's rules rather than from the code. `AppendRune` copies a slice and encodes a code
   point with shifts and masks; its spec says the same with `/` and `%`. It proved with four
   two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added to the default tactic,
@@ -327,5 +350,8 @@ trait objects and IO need a wrapper. The preview can't compile code that only Ra
 
 ## License
 
-MIT or Apache-2.0, at your option. Rattle is Copyright Anthropic PBC under Apache-2.0; this
-project is independent and not affiliated with Anthropic.
+MIT or Apache-2.0, at your option, except `examples/originals/utf8.go` and the port derived
+from it in `examples/ports/utf8-rt`, which are Copyright 2009 The Go Authors under Go's
+BSD-3-Clause license ([`examples/originals/LICENSE-go`](examples/originals/LICENSE-go)).
+Rattle is Copyright Anthropic PBC under Apache-2.0; this project is independent and not
+affiliated with Anthropic.
