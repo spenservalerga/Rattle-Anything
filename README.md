@@ -25,7 +25,7 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 ## Try it
 
 You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
-22.6+ handles TypeScript originals, `cc` C originals and `go` Go originals.
+22.7+ handles TypeScript originals, `cc` C originals and `go` Go originals.
 
 ```sh
 cargo install --git https://github.com/spenservalerga/Rattle-Anything
