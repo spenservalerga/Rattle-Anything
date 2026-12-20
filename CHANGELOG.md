@@ -36,6 +36,13 @@
 - **C structs:** a C original's structs (`struct NAME {..}` and typedefs, nested ones
   included) pass by value as `&P`, through a `const` pointer as `&P`, and through any other
   pointer as `&mut P`, compared after the call. A struct can be returned by value.
+- **A second shipped example, `examples/ports/utf8-rt`:** four functions of Go's
+  `unicode/utf8` at L3, whose gate passes with Rattle's toolchain. The original is Go
+  1.24.7's `utf8.go`, under Go's BSD license (`examples/originals/LICENSE-go`).
+- **Guides:** `docs/verify-with-rattle.md` sets up Rattle's toolchain and runs the shipped
+  examples through it; `explain proofs` (`skills/rattle-anything/proofs.md`) collects the
+  patterns that answered their goals: invariants, rule sets for the default tactic, bit laws,
+  lemma chains through `omega`, and checked casts.
 - Python and TypeScript list and struct parameters that the body changes (`append`, `push`,
   `sort`, element and field assignment, `del`) are inferred `&mut`, so the value after the
   call is recorded and compared.
@@ -52,13 +59,6 @@
   that fixes the result (`ensures { result ≡ .. }` on a `#[total]` function with no `&mut`
   parameter): it computes the same function. Go's `AppendRune` has one, a guard that an
   earlier branch makes redundant.
-- **A second shipped example, `examples/ports/utf8-rt`:** four functions of Go's
-  `unicode/utf8` at L3, whose gate passes with Rattle's toolchain. The original is Go
-  1.24.7's `utf8.go`, under Go's BSD license (`examples/originals/LICENSE-go`).
-- **Guides:** `docs/verify-with-rattle.md` sets up Rattle's toolchain and runs the shipped
-  examples through it; `explain proofs` (`skills/rattle-anything/proofs.md`) collects the
-  patterns that answered their goals: invariants, rule sets for the default tactic, bit laws,
-  lemma chains through `omega`, and checked casts.
 - Lint rule RA021: a clause names `specs.NAME`, but nothing in `specs/` defines it.
 - The MCP `bridge` tool takes `types`, `into`, `all`, `program`, `program_cmd` and `args`;
   `record`, `diff` and `mutate` take `unit`.
