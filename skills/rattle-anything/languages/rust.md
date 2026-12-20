@@ -30,6 +30,8 @@ speaks the wire format (`--original-cmd`).
 - **Arithmetic and indexing are proof goals.** `a + b` must be shown not to overflow; nothing
   checks it at run time. Use `wrapping_add`, `checked_add` or `saturating_add` where the
   original relies on a panic or wraps in release builds.
+- **`as` must fit.** Rust's `x as u8` keeps the low bits; Rattle's is a proof goal that `x`
+  fits. Mask first, `(x & 0xFF) as u8`, where the original relies on truncation.
 - **Types are linear unless they implement `Drop`.** Write `#[derive(Drop)]` on structs and
   enums, `T: Drop` on type parameters, `Box<dyn S + Drop>`, `impl Fn(u8) + Drop`.
 - **Iterator chains, closures that capture `&mut`, `dyn`, `Cell` and match guards** are hard to

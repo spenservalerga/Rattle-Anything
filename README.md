@@ -295,12 +295,15 @@ Version 0.2. What has been run:
   non-ASCII. The `wc` program passes at L0, its shell built through Bazel and replaying all 80
   recorded runs, and at L1 (it can't panic): there the prover found that its counters could
   overflow as `i32`, and they pass as `usize` with a loop invariant that bounds them by the
-  input's length. Three functions of Go's `unicode/utf8`, ported as written, pass at L3 as
-  one crate: `ValidRune`, `RuneLen` and `RuneStart`, against specs written from Unicode's
-  rules rather than from the code. `RuneStart`'s `b & 0xC0 != 0x80` needed a 14-line proof
-  that the mask leaves `b / 64`; the other two proved with the default tactic. `mutate
-  --runner rattle --proofs` plants 25 mutants, and the cases and the proofs each refuse every
-  one. Bazel loads and analyzes the generated modules of a program with its
+  input's length. Four functions of Go's `unicode/utf8`, ported as written, pass at L3 as
+  one crate: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against specs written from
+  Unicode's rules rather than from the code. `AppendRune` copies a slice and encodes a code
+  point with shifts and masks; its spec says the same with `/` and `%`. It proved with four
+  two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added to the default tactic,
+  and `RuneStart`'s `b & 0xC0 != 0x80` with a 14-line lemma that the mask leaves `b / 64`.
+  Rattle's `as` must fit, unlike Go's conversions, so the port masks before each cast. `mutate
+  --runner rattle --proofs` plants 43 mutants, and the cases and the proofs refuse all but
+  one, which is equivalent: a guard that Go's own code makes redundant. Bazel loads and analyzes the generated modules of a program with its
   shell, an enum port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
@@ -311,9 +314,9 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Ten small functions have been proved end to end at L3, three of them
-  from Go's standard library and one over strings, and a whole program at L1. No library has
-  been proved whole, nor a function that builds a list or a string, nor a program at L3.
+- **Larger proofs.** Eleven functions have been proved end to end at L3, four of them from
+  Go's standard library (one builds a byte list) and one over strings, and a whole program at
+  L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

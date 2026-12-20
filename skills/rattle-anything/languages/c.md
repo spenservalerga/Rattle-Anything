@@ -41,6 +41,8 @@ callbacks) need a wrapper function in C with one of these signatures, or `--orig
   `requires` that keeps inputs in range, which the user accepts).
 - **Unsigned arithmetic wraps** in C. In Rattle `a - b` on unsigned values panics (L0) or is a
   proof goal; use `wrapping_sub` where the original wraps.
+- **Casts truncate** in C (`(uint8_t)x`). Rattle's `as` must fit, a proof goal like any other:
+  mask first, `(x & 0xFF) as u8`.
 - **`/` and `%` truncate toward zero**, as in Rust. Division by zero is undefined in C and a
   panic or proof goal in Rattle.
 - **Integer promotion:** `uint8_t + uint8_t` is an `int` in C. Widen before adding, as C does.

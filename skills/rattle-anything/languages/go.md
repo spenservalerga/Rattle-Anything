@@ -41,6 +41,9 @@ function with one of these shapes, or `--original-cmd`.
 
 - **Integer overflow wraps silently** in Go. In Rattle it panics (L0) or is a proof goal; use
   `wrapping_*` where the original relies on wrapping.
+- **Conversions truncate** in Go (`byte(x)`, `uint32(r)` of a negative rune). Rattle's `as`
+  must fit, a proof goal like any other: mask first, `(x & 0x3F) as u8`, and spell out the
+  negative case, `if r < 0 { 0xFFFF_FFFF } else { r as u32 }`.
 - **`/` and `%` truncate toward zero**, as in Rust; division by zero panics in both.
 - **`len(s)` counts bytes**, as `s.len()` does. Ranging over a string yields runes and
   replaces invalid UTF-8 with U+FFFD; `s.chars()` in Rust never sees invalid UTF-8.
