@@ -286,7 +286,8 @@ Version 0.2. What has been run:
   written as their task files say: `clamp` from Python (with a `requires` for the inputs where
   the original raises, accepted at the lock), a Rust counting loop, a two-unit crate with a
   struct changed through `&mut`, and a TypeScript function over two enums. `mutate --runner
-  rattle` kills every mutant of the last three. Bazel loads and analyzes the generated modules of a program with its
+  rattle` kills every mutant of the last three. The `wc` program passes it at L0, its shell
+  built through Bazel and replaying all 80 recorded runs. Bazel loads and analyzes the generated modules of a program with its
   shell, an enum port and a multi-unit port.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
@@ -297,8 +298,8 @@ Version 0.2. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Six small functions have been proved end to end. Whole programs and
-  strings haven't been through the prover yet.
+- **Larger proofs.** Six small functions have been proved end to end at L3, and a whole
+  program at L0. Strings and whole programs above L0 haven't been through the prover yet.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
