@@ -1,15 +1,24 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 builds the CLI for each platform and attaches the binaries to a
-# GitHub release of that tag. Rattle itself builds only on x86-64 Linux, but recording,
-# previews and the rest of the CLI work on macOS too.
+# Pushing a tag such as v0.2.0, or publishing a release on GitHub (which can create its tag),
+# builds the CLI for each platform and attaches the binaries to the release of that tag. Rattle
+# itself builds only on x86-64 Linux, but recording, previews and the rest of the CLI work on
+# macOS too.
 
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
+
+# A release published with a new tag can fire both events: one run at a time per tag, and the
+# second finds the release and replaces its files with the same ones.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -54,9 +63,18 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Create the release
+      - name: Create the release, or add the binaries to it
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           notes=$(awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2)
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            # A release published on the site with no notes gets the CHANGELOG's.
+            if [ -z "$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)" ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes "$notes"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag
+          fi
