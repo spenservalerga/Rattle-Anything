@@ -28,12 +28,25 @@ You need Rust (for previews and Rust originals). Python is used by the selftest;
 22.7+ handles TypeScript originals, `cc` C originals and `go` Go originals.
 
 ```sh
-cargo install --git https://github.com/spenservalerga/Rattle-Anything
+cargo install rattle-anything-cli
 rattle-anything doctor
 rattle-anything selftest
 ```
 
-Tagged releases also carry prebuilt binaries for x86-64 Linux and macOS.
+The crate is `rattle-anything-cli`; the command it installs is `rattle-anything`. (The crate
+named `rattle-anything` on crates.io is another project.) To install from this repository's
+main branch, use `cargo install --git https://github.com/spenservalerga/Rattle-Anything`.
+
+On x86-64 Linux or macOS, the install script fetches a prebuilt binary from the latest
+release, checks its SHA-256, and puts it in `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
+```
+
+`RATTLE_ANYTHING_VERSION=v0.2.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+Rust is still needed for previews, and proofs need Rattle itself: see
+[Verify with Rattle](docs/verify-with-rattle.md).
 
 `selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
 plants wrong Rattle ports to check that each check refuses its port:
@@ -298,7 +311,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (76), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (77), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples with the preview runner, where every step but proofs must pass.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

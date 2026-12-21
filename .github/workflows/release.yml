@@ -1,7 +1,9 @@
 name: Release
 
 # Pushing a tag such as v0.2.0, or publishing a release on GitHub (which can create its tag),
-# builds the CLI for each platform and attaches the binaries to the release of that tag. Rattle
+# builds the CLI for each platform and attaches the binaries to the release of that tag, then
+# publishes the crate (rattle-anything-cli) to crates.io if the repository has a
+# CARGO_REGISTRY_TOKEN secret. Rattle
 # itself builds only on x86-64 Linux, but recording, previews and the rest of the CLI work on
 # macOS too.
 
@@ -78,3 +80,33 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag
           fi
+
+  crates:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::notice::No CARGO_REGISTRY_TOKEN secret, so nothing was published to crates.io."
+            exit 0
+          fi
+          meta=$(cargo metadata --no-deps --format-version 1)
+          name=$(echo "$meta" | jq -r '.packages[0].name')
+          version=$(echo "$meta" | jq -r '.packages[0].version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME doesn't match Cargo.toml's version $version."
+            exit 1
+          fi
+          # A tag push and a publish can both run this: the second finds the version there.
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release workflow" \
+            "https://crates.io/api/v1/crates/$name/$version")
+          if [ "$code" = 200 ]; then
+            echo "::notice::$name $version is already on crates.io."
+            exit 0
+          fi
+          cargo publish --locked
