@@ -1188,3 +1188,79 @@ fn enums_round_trip() {
         );
     }
 }
+
+#[test]
+fn install_script_installs_a_checked_release() {
+    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        _ => {
+            eprintln!("skipped: no release binary for this platform");
+            return;
+        }
+    };
+    if !Path::new("/bin/sh").exists() || !has("curl") || !has("tar") {
+        eprintln!("skipped: needs sh, curl and tar");
+        return;
+    }
+    // A releases folder laid out like GitHub's, served to curl as file:// URLs.
+    let tmp = tempfile::tempdir().unwrap();
+    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let name = format!("rattle-anything-{version}-{target}");
+    let download = tmp.path().join("releases/download").join(&version);
+    std::fs::create_dir_all(download.join(&name)).unwrap();
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_rattle-anything"),
+        download.join(&name).join("rattle-anything"),
+    )
+    .unwrap();
+    let tarball = format!("{name}.tar.gz");
+    let tar = Command::new("tar")
+        .args(["czf", &tarball, &name])
+        .current_dir(&download)
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    std::fs::remove_dir_all(download.join(&name)).unwrap();
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(std::fs::read(download.join(&tarball)).unwrap());
+    let mut hex = String::new();
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let sum_file = download.join(format!("{tarball}.sha256"));
+    std::fs::write(&sum_file, format!("{hex}  {tarball}\n")).unwrap();
+
+    let install = |dir: &Path| {
+        Command::new("sh")
+            .arg(repo().join("install.sh"))
+            .env(
+                "RATTLE_ANYTHING_RELEASES",
+                format!("file://{}", tmp.path().join("releases").display()),
+            )
+            .env("RATTLE_ANYTHING_VERSION", &version)
+            .env("RATTLE_ANYTHING_INSTALL_DIR", dir)
+            .output()
+            .unwrap()
+    };
+    let dir = tmp.path().join("bin");
+    let out = install(&dir);
+    assert!(out.status.success(), "{}", text(&out));
+    let v = Command::new(dir.join("rattle-anything"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&v.stdout).trim(),
+        format!("rattle-anything {}", env!("CARGO_PKG_VERSION"))
+    );
+
+    // A download that doesn't match its checksum installs nothing.
+    std::fs::write(&sum_file, format!("{}  {tarball}\n", "0".repeat(64))).unwrap();
+    let other = tmp.path().join("other");
+    let out = install(&other);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("checksum mismatch"), "{}", text(&out));
+    assert!(!other.join("rattle-anything").exists());
+}

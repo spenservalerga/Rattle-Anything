@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Installs as `rattle-anything-cli`** from crates.io: `cargo install rattle-anything-cli`.
+  The command is still `rattle-anything`. A crate named `rattle-anything` on crates.io is
+  another project.
+
+### Added
+
+- **An install script** for the prebuilt binaries, for x86-64 Linux and macOS without Rust:
+  `curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh`.
+  It checks each download's SHA-256.
+- **Publishing to crates.io** from the release workflow, once the repository has a
+  `CARGO_REGISTRY_TOKEN` secret. Without one it skips that step.
+
 ## 0.2.0 (2026-12-20)
 
 ### Added

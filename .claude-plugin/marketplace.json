@@ -8,7 +8,7 @@
     {
       "name": "rattle-anything",
       "source": "./",
-      "description": "Port code to Rattle, checked against the original's recorded behavior and gated on Rattle's proofs. Needs the rattle-anything CLI on PATH (cargo install --git https://github.com/spenservalerga/Rattle-Anything)."
+      "description": "Port code to Rattle, checked against the original's recorded behavior and gated on Rattle's proofs. Needs the rattle-anything CLI on PATH (cargo install rattle-anything-cli, or the install script in its README)."
     }
   ]
 }

@@ -1,5 +1,5 @@
 [package]
-name = "rattle-anything"
+name = "rattle-anything-cli"
 version = "0.2.0"
 edition = "2024"
 description = "Port code to Rattle and prove it: record the original, replay it against the Rattle port, and gate on matching behavior, checked proofs and a locked contract."
