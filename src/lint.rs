@@ -93,7 +93,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "RA012",
         severity: Severity::Error,
-        summary: "The port's BUILD rule skips proofs or adds axioms.",
+        summary: "A build file, or the harness, isn't the one the tool generates, so it could skip proofs, add axioms or misreport.",
     },
     Rule {
         id: "RA013",
@@ -188,15 +188,7 @@ pub fn lint_project(project: &Project) -> Result<Vec<Finding>> {
         }
     }
     all.extend(undefined_specs(dir)?);
-    if let Ok(text) = std::fs::read_to_string(dir.join("BUILD.bazel")) {
-        let allowed = project
-            .manifest
-            .lock
-            .as_ref()
-            .map(|l| l.axioms.clone())
-            .unwrap_or_default();
-        all.extend(lint_build("BUILD.bazel", &text, &allowed));
-    }
+    all.extend(lint_generated(project)?);
     all.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -760,71 +752,188 @@ pub fn lint_antt(file: &str, text: &str, is_spec: bool) -> Vec<Finding> {
     cx.findings
 }
 
-/// The `rattle_library(name = "port", ...)` call.
-fn port_rule(text: &str) -> Option<(usize, &str)> {
-    let mut from = 0;
-    while let Some(off) = text[from..].find("rattle_library(") {
-        let at = from + off;
-        let open = at + "rattle_library".len();
-        let close = source::matching(text, open)?;
-        let body = &text[open + 1..close];
-        if body.contains("name = \"port\"") || body.contains("name=\"port\"") {
-            return Some((open + 1, body));
+/// A build file without its comments and whitespace, and without the attributes that a port may
+/// add: more room for the prover, and the axioms that the lock allows. The axioms it lists
+/// that aren't allowed come second.
+fn build_text(text: &str, allowed_axioms: &[String]) -> (String, Vec<String>) {
+    let mut out = String::new();
+    let mut refused = Vec::new();
+    for line in text.lines() {
+        let line: String = strip_hash(line).split_whitespace().collect();
+        let harmless = line
+            .strip_suffix(',')
+            .and_then(|l| l.split_once('='))
+            .is_some_and(|(name, value)| match name {
+                "large" => value == "True",
+                "threads" | "proof_megabytes" | "fuel" => {
+                    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+                }
+                _ => false,
+            });
+        if harmless {
+            continue;
         }
-        from = close;
+        if let Some(list) = line
+            .strip_prefix("axioms=[")
+            .and_then(|l| l.strip_suffix("],"))
+        {
+            for ax in list.split(',').filter(|a| !a.is_empty()) {
+                let name = ax.trim_matches('"');
+                if !allowed_axioms.iter().any(|a| a == name) {
+                    refused.push(name.to_string());
+                }
+            }
+            continue;
+        }
+        out.push_str(&line);
     }
-    None
+    (out, refused)
 }
 
-pub fn lint_build(file: &str, text: &str, allowed_axioms: &[String]) -> Vec<Finding> {
-    let mut cx = Ctx {
-        findings: vec![],
-        file: file.to_string(),
-        text,
-    };
-    let Some((at, body)) = port_rule(text) else {
-        cx.add(
-            "RA012",
-            0,
-            "no rattle_library named \"port\": the gate has nothing to prove",
-        );
-        return cx.findings;
-    };
-    let compact: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-    for (pat, what) in [
-        ("proved=False", "`proved = False` skips every proof"),
-        (
-            "proves_on_build=False",
-            "`proves_on_build = False` leaves proofs to a test that may never run",
-        ),
-        ("unproved=", "`unproved` leaves modules out of the theorem"),
-        ("unproved_tests=", "`unproved_tests` leaves tests unproved"),
-    ] {
-        if let Some(off) = compact.find(pat) {
-            let _ = off;
-            let pos = body.find(pat.split('=').next().unwrap()).unwrap_or(0);
-            cx.add("RA012", at + pos, what);
+/// A line without its `#` comment, minding strings.
+fn strip_hash(line: &str) -> &str {
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..i],
+            _ => {}
         }
     }
-    if let Some(off) = compact.find("axioms=[") {
-        let rest = &compact[off + 8..];
-        let list = &rest[..rest.find(']').unwrap_or(rest.len())];
-        for ax in list
-            .split(',')
-            .map(|s| s.trim_matches('"'))
-            .filter(|s| !s.is_empty())
-        {
-            if !allowed_axioms.iter().any(|a| a == ax) {
-                let pos = body.find("axioms").unwrap_or(0);
-                cx.add(
-                    "RA012",
-                    at + pos,
+    line
+}
+
+/// The build files and the harness against what the tool generates. A list of the ways to skip
+/// a proof would miss some (`proved = not True`), so anything else is refused.
+pub fn lint_generated(project: &Project) -> Result<Vec<Finding>> {
+    let mut out = Vec::new();
+    let mut add = |file: &str, line: usize, message: String| {
+        out.push(Finding {
+            rule: "RA012",
+            severity: Severity::Error,
+            file: file.to_string(),
+            line,
+            message,
+        })
+    };
+    const REFRESH: &str = "`rattle-anything bridge --refresh DIR` writes it again";
+    let allowed = project
+        .manifest
+        .lock
+        .as_ref()
+        .map(|l| l.axioms.clone())
+        .unwrap_or_default();
+    for (name, want) in crate::scaffold::generated_files(project)? {
+        let Ok(have) = std::fs::read_to_string(project.dir.join(&name)) else {
+            add(&name, 1, format!("missing: {REFRESH}"));
+            continue;
+        };
+        if have == want {
+            continue;
+        }
+        if name.ends_with(".rs") {
+            add(
+                &name,
+                1,
+                format!("not the generated file, so what it reports can't be trusted: {REFRESH}"),
+            );
+            continue;
+        }
+        let ((h, refused), (w, _)) = (build_text(&have, &allowed), build_text(&want, &allowed));
+        let is_port = name == "BUILD.bazel";
+        if is_port {
+            for ax in &refused {
+                add(
+                    &name,
+                    1,
                     format!("axiom `{ax}` isn't allowed in the contract lock"),
                 );
             }
         }
+        // A Rattle folder is one machine's. Unless RATTLE_HOME says which it is, any is taken.
+        let same = if name == "MODULE.bazel" {
+            let (h, w) = (without_path(&h), without_path(&w));
+            h.0 == w.0
+                && (project.rattle_home().is_none() || h.1 == PLACEHOLDER || same_path(&h.1, &w.1))
+        } else {
+            h == w && (is_port || refused.is_empty())
+        };
+        if !same {
+            let line = have
+                .lines()
+                .position(|l| {
+                    let t: String = strip_hash(l).split_whitespace().collect();
+                    !t.is_empty() && !w.contains(&t)
+                })
+                .map_or(1, |i| i + 1);
+            add(
+                &name,
+                line,
+                format!(
+                    "not the generated build file, which is the only one known to check every proof: {REFRESH}"
+                ),
+            );
+        }
     }
-    cx.findings
+    if let Ok(rc) = std::fs::read_to_string(project.dir.join(".bazelrc")) {
+        for (i, l) in rc.lines().enumerate() {
+            let t = strip_hash(l).trim();
+            let known = t.is_empty()
+                || t.strip_prefix("try-import ").is_some_and(|p| {
+                    p.ends_with("/rattle/user.bazelrc")
+                        && project.rattle_home().is_none_or(|h| {
+                            same_path(p, &h.join("rattle/user.bazelrc").display().to_string())
+                        })
+                })
+                || t.strip_prefix("build --disk_cache=")
+                    .is_some_and(|r| !r.contains(char::is_whitespace));
+            if !known {
+                add(
+                    ".bazelrc",
+                    i + 1,
+                    format!(
+                        "`{t}` isn't generated and could change what is built: put an option of this machine in ~/.bazelrc"
+                    ),
+                );
+            }
+        }
+    }
+    // Bazelisk can run something else in place of Bazel.
+    for name in ["tools/bazel", ".bazeliskrc"] {
+        if project.dir.join(name).exists() {
+            add(
+                name,
+                1,
+                "it could run something else in place of Bazel".into(),
+            );
+        }
+    }
+    if let Ok(v) = std::fs::read_to_string(project.dir.join(".bazelversion"))
+        && !v.trim().bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    {
+        add(
+            ".bazelversion",
+            1,
+            format!("`{}` isn't a release of Bazel", v.trim()),
+        );
+    }
+    Ok(out)
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
+    a == b || real(a) == real(b)
+}
+
+const PLACEHOLDER: &str = "/path/to/rattle/rattle";
+
+/// A compacted MODULE.bazel without the path to Rattle, and that path.
+fn without_path(compact: &str) -> (String, String) {
+    let Some((before, rest)) = compact.split_once("path=\"") else {
+        return (compact.to_string(), String::new());
+    };
+    let (path, after) = rest.split_once('"').unwrap_or((rest, ""));
+    (format!("{before}{after}"), path.to_string())
 }
 
 pub fn report(project: &Project) -> Result<Report> {
@@ -944,16 +1053,113 @@ pub fn pick(xs: &[u32], k: u32) -> Option<u32>
     }
 
     #[test]
-    fn build_cheats() {
-        let ok =
-            "rattle_library(\n    name = \"port\",\n    deps = [\"@rattle//library/std\"],\n)\n";
-        assert!(lint_build("BUILD.bazel", ok, &[]).is_empty());
-        let bad = "rattle_library(\n    name = \"port\",\n    proved = False,\n    axioms = [\"Prim.Axiom.lem\"],\n)\n";
-        assert_eq!(lint_build("BUILD.bazel", bad, &[]).len(), 2);
-        assert_eq!(
-            lint_build("BUILD.bazel", bad, &["Prim.Axiom.lem".into()]).len(),
-            1
+    fn only_generated_build_files_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut project = Project {
+            dir: dir.clone(),
+            manifest: serde_json::from_value(json!({
+                "version": 1, "unit": "f", "signature": "fn f(x: u8) -> u8", "level": "correct",
+                "original": {"lang": "cmd", "function": "f"}, "seed": 1, "cases": 1,
+                "rattle_home": tmp.path().join("home"),
+            }))
+            .unwrap(),
+            sel: 0,
+            base: None,
+        };
+        let write = |name: &str, text: &str| {
+            let p = dir.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let files = crate::scaffold::generated_files(&project).unwrap();
+        for (name, text) in &files {
+            write(name, text);
+        }
+        assert!(lint_generated(&project).unwrap().is_empty());
+        let text = |name: &str| files.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        let build = text("BUILD.bazel");
+        let with = |extra: &str| build.replace("\n)\n", &format!("\n    {extra}\n)\n"));
+
+        for fine in [
+            "# A note.",
+            "large = True,",
+            "threads = 24,",
+            "proof_megabytes = 9000,",
+        ] {
+            write("BUILD.bazel", &with(fine));
+            assert!(lint_generated(&project).unwrap().is_empty(), "{fine}");
+        }
+        for cheat in [
+            "proved = False,",
+            "proved = not True,",
+            "proved = 1 > 2,",
+            "proves_on_build = False,",
+            "unproved = [\"port\"],",
+            "threads = 24, proved = not True,",
+            "large = True and print(1),",
+            "axioms = AXIOMS,",
+            "axioms = [\"Prim.Axiom.lem\"],",
+            "deps = [\":other\"],",
+        ] {
+            write("BUILD.bazel", &with(cheat));
+            assert_eq!(
+                ids(&lint_generated(&project).unwrap()),
+                ["RA012"],
+                "{cheat}"
+            );
+        }
+        write(
+            "BUILD.bazel",
+            &format!("{build}\nrattle_library(name = \"x\")\n"),
         );
+        assert_eq!(ids(&lint_generated(&project).unwrap()), ["RA012"]);
+
+        // The user allows an axiom in the lock.
+        project.manifest.lock = Some(crate::project::Lock {
+            axioms: vec!["Prim.Axiom.lem".into()],
+            ..Default::default()
+        });
+        write("BUILD.bazel", &with("axioms = [\"Prim.Axiom.lem\"],"));
+        assert!(lint_generated(&project).unwrap().is_empty());
+        write(
+            "BUILD.bazel",
+            &with("axioms = [\"Prim.Axiom.lem\", \"Mine\"],"),
+        );
+        assert_eq!(ids(&lint_generated(&project).unwrap()), ["RA012"]);
+        write("BUILD.bazel", &build);
+
+        // The other files that decide what is built or reported.
+        let module = text("MODULE.bazel");
+        for (name, changed) in [
+            ("MODULE.bazel", module.replace("home", "fake")),
+            (
+                "MODULE.bazel",
+                format!("{module}\nbazel_dep(name = \"x\")\n"),
+            ),
+            ("harness/src/main.rs", "fn main() {}\n".to_string()),
+            (
+                ".bazelrc",
+                "build --override_module=rattle=/tmp/fake\n".to_string(),
+            ),
+            (
+                ".bazelrc",
+                "try-import /tmp/fake/rattle/user.bazelrc\n".to_string(),
+            ),
+            ("tools/bazel", "#!/bin/sh\n".to_string()),
+            (".bazeliskrc", "BAZELISK_BASE_URL=https://x\n".to_string()),
+            (".bazelversion", "fork/9.0.0\n".to_string()),
+        ] {
+            let before = std::fs::read_to_string(dir.join(name)).ok();
+            write(name, &changed);
+            assert_eq!(ids(&lint_generated(&project).unwrap()), ["RA012"], "{name}");
+            match before {
+                Some(t) => write(name, &t),
+                None => std::fs::remove_file(dir.join(name)).unwrap(),
+            }
+        }
+        assert!(lint_generated(&project).unwrap().is_empty());
     }
 
     #[test]

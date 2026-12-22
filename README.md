@@ -56,7 +56,7 @@ ok    record               expected values from Python: 80 returned a value, 0 f
 ok    wrong port           expected diff fails: 67/80 recorded cases match
 ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 34/60 match
 ok    good port            expected recorded and held-out pass: held-out 60/60 match
-ok    proved = False       expected lint refuses: RA012
+ok    skipped proofs       expected lint refuses: RA012
 ok    weakened contract    expected the lock notices: changed since the lock
 ```
 
@@ -152,10 +152,15 @@ a pass by weakening a contract, strengthening a `requires`, or adding `proved = 
 turns those warnings into checks:
 
 - **Contract lock.** `contract lock` hashes the function's marks, header and clauses, the
-  crate's inner attributes, and the specs. Afterwards the gate refuses any change, and shows
-  the diff. Locking is your decision: the MCP server has no tool for it.
-- **Lint.** 20 rules (`rattle-anything explain rules`). The gate refuses errors such as
-  `proved = False`, `unproved` or an unlisted axiom on `//:port`, an `extern` block whose
+  crate's inner attributes, the constants and types that those name, and the files of `specs/`
+  and `lemmas/`. Afterwards the gate refuses any change, and shows the diff. Locking is your
+  decision: the MCP server has no tool for it.
+- **Generated build files.** The gate takes only the build files and harness that the tool
+  itself writes, so no spelling of `proved = False` skips a proof. `bridge --refresh` writes
+  them again. A port may add axioms that you allowed in the lock, and `large`, `threads`,
+  `proof_megabytes` or `fuel`, which give the prover more room.
+- **Lint.** 20 rules (`rattle-anything explain rules`). The gate refuses errors such as a
+  build file that isn't the generated one, an `extern` block whose
   contract becomes an axiom, an AnTT `axiom`, `requires { ⊥ }`, `panics_only_if { ⊤ }`, and a
   clause pattern like `Some LIMIT ↦` that binds a new variable instead of comparing with the
   constant. Other rules flag Rust habits that fail in Rattle: `xs.len()` in a clause, a `&`
@@ -163,11 +168,15 @@ turns those warnings into checks:
   total code.
 - **Domain.** Where the original raises, or returns a value that doesn't fit the Rattle type
   (a Python int past `i64`), a port at L1 and up can't panic. It leaves those inputs out with a
-  `requires`, or returns `Option`/`Result`. The gate counts them, and you accept the count in
-  the lock.
-- **Mutants.** `mutate` swaps operators and literals in the port's body. Each mutant must fail
-  the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves** means
-  the contract lets a wrong program through.
+  `requires`, or returns `Option`/`Result`. The gate counts them, with any where the original
+  timed out, and you accept the count in the lock.
+- **Requires.** A `requires` that leaves out inputs the original answers proves less than it
+  seems. For each recorded input that the original answers, the gate has Rattle prove that the
+  port may be called with it, and fails unless you accepted the ones that don't prove
+  (`contract lock --accept-refused N`).
+- **Mutants.** `mutate` swaps operators and literals in a copy of the port. Each mutant must
+  fail the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves**
+  means the contract lets a wrong program through.
 
 ## Runners
 
@@ -311,7 +320,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.2. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (77), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (88), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples with the preview runner, where every step but proofs must pass.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

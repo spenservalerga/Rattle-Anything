@@ -96,9 +96,13 @@ a preview result as verified.
   `proves_on_build = False`, an `extern` contract, an AnTT `axiom`, or
   `panics_only_if { ⊤ }`. Lint and the gate refuse these. If a goal can't be proved, say which
   goal is open and why.
+- **A `requires` must let in every input the original answers.** The gate's `requires` step has
+  Rattle prove it for each recorded one. If it names inputs, weaken the `requires`. If the port
+  can't take them, tell the user which and why: only they accept them (`--accept-refused N`).
 - **The contract lock is the user's decision.** `rattle-anything contract lock` records the
-  contract and specs as reviewed, how many recorded inputs the port may leave out of its
-  domain (`--accept-excluded N`), and any allowed axioms. Show the user `contract show`, ask
+  contract, `specs/`, `lemmas/` and the constants and types they name as reviewed, how many
+  recorded inputs the port may leave out of its domain (`--accept-excluded N` where the
+  original fails or times out, `--accept-refused N` where it answers), and any allowed axioms. Show the user `contract show`, ask
   them to review it, and let them run the lock. There is no MCP tool for it, on purpose.
   After the lock, don't edit the contract or specs; the gate compares them with the lock.
 - **Where the original fails, decide with the user.** An exception, an abort, or a value that
@@ -110,7 +114,9 @@ a preview result as verified.
   relock. A mutant missed by cases means the recording is thin: record more inputs. A mutant
   marked `same` proves a contract of the form `ensures { result ≡ .. }` on a `#[total]`
   function, so it computes the same function and needs nothing.
-- **Don't edit `harness/` or the BUILD files.** `bridge --refresh DIR` regenerates them.
+- **Don't edit `harness/` or the BUILD files.** The gate takes only the generated ones, and
+  `bridge --refresh DIR` writes them again. The port's `BUILD.bazel` may add `large = True`,
+  `threads`, `proof_megabytes` or `fuel`, each on its own line, when a proof needs more room.
 - **Keep the spec independent of the port.** Write what the original returns, as plainly as
   possible, not the port's algorithm. A spec that restates the code proves nothing useful.
 

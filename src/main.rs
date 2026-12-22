@@ -3,6 +3,7 @@
 mod analyze;
 mod check;
 mod doctor;
+mod domain;
 mod explain;
 mod gate;
 mod harness;
@@ -224,10 +225,15 @@ enum ContractCmd {
     Lock {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Recorded inputs that the port may leave out of its domain (the original fails there).
+        /// Recorded inputs that the port may leave out of its domain (the original fails, times
+        /// out or overflows there).
         #[arg(long)]
         accept_excluded: Option<usize>,
-        /// The unit that --accept-excluded is for, in a project with several (default: the first).
+        /// Recorded inputs that the original answers but the port's `requires` may refuse.
+        #[arg(long)]
+        accept_refused: Option<usize>,
+        /// The unit that --accept-excluded and --accept-refused are for, in a project with
+        /// several (default: the first).
         #[arg(long)]
         unit: Option<String>,
         /// An axiom that //:port may list in BUILD.bazel. Repeat for several.
@@ -414,11 +420,20 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             ContractCmd::Lock {
                 dir,
                 accept_excluded,
+                accept_refused,
                 unit,
                 allow_axiom,
             } => {
                 let mut p = Project::load(&dir)?;
-                gate::lock(&mut p, accept_excluded, unit.as_deref(), allow_axiom)?
+                gate::lock(
+                    &mut p,
+                    gate::Accept {
+                        excluded: accept_excluded,
+                        refused: accept_refused,
+                    },
+                    unit.as_deref(),
+                    allow_axiom,
+                )?
             }
             ContractCmd::Check { dir } => gate::show(&Project::load(&dir)?)?,
         },

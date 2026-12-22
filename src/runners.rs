@@ -344,6 +344,43 @@ pub fn compiler_path(project: &Project) -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// The Bazel workspace that holds `dir`, and `dir` as a package in it. A project is its own
+/// workspace; the copy that `mutate` works in is a package inside the project's.
+fn workspace(dir: &Path) -> (PathBuf, String) {
+    for a in dir.ancestors() {
+        if a.join("MODULE.bazel").is_file() {
+            let package = dir.strip_prefix(a).unwrap_or(Path::new(""));
+            let root = if a.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                a
+            };
+            return (root.to_path_buf(), package.display().to_string());
+        }
+    }
+    (dir.to_path_buf(), String::new())
+}
+
+/// The label of the port that `dir` holds.
+pub fn port_label(dir: &Path) -> String {
+    format!("//{}:port", workspace(dir).1)
+}
+
+/// Runs `bazel build` on a label of `dir`'s workspace: whether it succeeded, and its log.
+pub fn bazel_build(dir: &Path, label: &str) -> Result<(bool, String)> {
+    let out = Command::new("bazel")
+        .args(["build", label])
+        .current_dir(workspace(dir).0)
+        .output()
+        .context("running bazel")?;
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok((out.status.success(), log))
+}
+
 pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
     let mut h = port_harness(project, runner)?;
     h.prelude = project.unit_line();
@@ -364,18 +401,17 @@ fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
                     "bazel isn't installed: Rattle builds through Bazel (Bazelisk as `bazel`). Use --runner preview for a behavior-only check"
                 );
             }
-            let out = Command::new("bazel")
-                .args(["build", "//harness"])
-                .current_dir(&project.dir)
-                .output()
-                .context("running bazel")?;
-            if !out.status.success() {
+            let (root, package) = workspace(&project.dir);
+            let package = Path::new(&package).join("harness");
+            let label = format!("//{}:harness", package.display());
+            let (ok, log) = bazel_build(&project.dir, &label)?;
+            if !ok {
                 bail!(
-                    "`bazel build //harness` failed:\n{}",
-                    crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+                    "`bazel build {label}` failed:\n{}",
+                    crate::runner::tail(&log, 60)
                 );
             }
-            let bin = project.dir.join("bazel-bin/harness/harness");
+            let bin = root.join("bazel-bin").join(package).join("harness");
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
         PortRunner::Preview => {

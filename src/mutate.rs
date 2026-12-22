@@ -5,16 +5,15 @@
 //! means the contract lets a wrong program through.
 
 use crate::check::{self, Report, Verdict};
+use crate::lint;
 use crate::project::{Level, Project};
-use crate::runner::{self, Case};
+use crate::runner;
 use crate::runners::{self, PortRunner};
 use crate::source::{self, is_ident_byte, mask};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::fmt::Write;
-use std::path::PathBuf;
-use std::process::Command;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Mutant {
@@ -52,7 +51,7 @@ const SWAPS: &[(&str, &str)] = &[
 
 /// Mutation sites in the body of `unit`, outside strings, comments, `prove!` and `ghost` blocks.
 pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
-    let Some(f) = source::find_fn(src, unit) else {
+    let Some(f) = source::find_unit(src, unit).ok() else {
         return vec![];
     };
     let code = mask(src);
@@ -154,15 +153,42 @@ pub fn sample(all: Vec<Mutant>, max: usize) -> Vec<Mutant> {
         .collect()
 }
 
-/// Puts the original port back however the run ends.
-struct Restore {
-    path: PathBuf,
-    text: String,
+/// A copy of the project's crate and harness to plant mutants in, so that a run that is killed
+/// never leaves a bug in the port. It is a Bazel package of the same workspace, which builds
+/// as the port does without a second copy of what Bazel keeps.
+struct Copy {
+    project: Project,
 }
 
-impl Drop for Restore {
+impl Copy {
+    fn new(project: &Project) -> Result<Copy> {
+        let dir = project.state().join("mutate");
+        if dir.exists() {
+            // Left by a run that was killed.
+            std::fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
+        }
+        for sub in ["src", "specs", "lemmas", "proofs", "harness"] {
+            for from in lint::files_under(&project.dir.join(sub)) {
+                let to = dir.join(from.strip_prefix(&project.dir)?);
+                std::fs::create_dir_all(to.parent().context("a file's folder")?)?;
+                std::fs::copy(&from, &to).with_context(|| format!("copying {}", from.display()))?;
+            }
+        }
+        for name in ["BUILD.bazel", "harness/BUILD.bazel"] {
+            if let Ok(text) = std::fs::read_to_string(project.dir.join(name)) {
+                let label = format!("\"{}\"", runners::port_label(&dir));
+                std::fs::write(dir.join(name), text.replace("\"//:port\"", &label))?;
+            }
+        }
+        let mut copy = project.clone();
+        copy.dir = dir;
+        Ok(Copy { project: copy })
+    }
+}
+
+impl Drop for Copy {
     fn drop(&mut self) {
-        let _ = std::fs::write(&self.path, &self.text);
+        let _ = std::fs::remove_dir_all(&self.project.dir);
     }
 }
 
@@ -177,7 +203,7 @@ struct Outcome {
 /// Whether the unit's contract decides its result: it is `#[total]`, has no `&mut` parameter,
 /// and an `ensures` says `result ≡ ..` of something that doesn't name `result`.
 fn result_fixed(src: &str, unit: &str, sig: &crate::sig::Signature) -> bool {
-    let Some(f) = source::find_fn(src, unit) else {
+    let Some(f) = source::find_unit(src, unit).ok() else {
         return false;
     };
     f.has_attr("total")
@@ -202,24 +228,14 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     let level = project.manifest.level;
     let check_proofs = proofs && runners::rattle_available(project);
     let fixed = result_fixed(&original, &project.manifest.unit, &sig);
-    std::fs::write(project.state().join("mutate-backup"), &original)?;
-    let _restore = Restore {
-        path: root.clone(),
-        text: original.clone(),
-    };
+    let copy = Copy::new(project)?;
+    let root = copy.project.port_root()?;
     let mut results = Vec::new();
     for m in &picked {
         std::fs::write(&root, apply(&original, m))?;
-        let cases = match runners::port(project, runner) {
+        let cases = match runners::port(&copy.project, runner) {
             Ok(h) => {
-                let cs: Vec<Case> = recs
-                    .iter()
-                    .map(|r| Case {
-                        id: r.id,
-                        args: &r.args,
-                    })
-                    .collect();
-                let got = runner::run(&h, &sig, &cs)?;
+                let got = check::run_port(&copy.project, &h, &sig, &recs)?;
                 Some(recs.iter().any(|r| {
                     let g = got
                         .get(&r.id)
@@ -230,13 +246,10 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             }
             Err(_) => None,
         };
-        let proof = if check_proofs {
-            let st = Command::new("bazel")
-                .args(["build", "//:port"])
-                .current_dir(&project.dir)
-                .output()
-                .context("running bazel")?;
-            Some(!st.status.success())
+        // One that doesn't compile can't prove either, which says nothing about the contract.
+        let proof = if check_proofs && cases.is_some() {
+            let dir = &copy.project.dir;
+            Some(!runners::bazel_build(dir, &runners::port_label(dir))?.0)
         } else {
             None
         };
@@ -246,7 +259,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             proof,
         });
     }
-    drop(_restore);
+    drop(copy);
 
     let mut text = String::new();
     let _ = writeln!(
@@ -259,6 +272,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     );
     let mut survivors = 0;
     let mut equivalent = 0;
+    let invalid = results.iter().filter(|r| r.cases.is_none()).count();
     for r in &results {
         let c = match r.cases {
             Some(true) => "caught by cases",
@@ -290,6 +304,8 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
                 "same    "
             } else if survived {
                 "SURVIVED"
+            } else if r.cases.is_none() {
+                "invalid "
             } else {
                 "killed  "
             },
@@ -297,6 +313,16 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             r.mutant.from.trim(),
             r.mutant.to.trim()
         );
+    }
+    if invalid > 0 {
+        let _ = writeln!(
+            text,
+            "\n{invalid} marked `invalid` don't compile, so they test nothing."
+        );
+    }
+    let tested = picked.is_empty() || invalid < results.len();
+    if !tested {
+        text.push_str("No mutant was tested. If the port itself builds (`rattle-anything diff`), plant more with --max.\n");
     }
     if equivalent > 0 {
         let _ = writeln!(
@@ -318,8 +344,8 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         text.push_str("\nProofs weren't checked: Rattle's toolchain isn't available here.\n");
     }
     Ok(Report {
-        ok: survivors == 0,
-        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "results": results}),
+        ok: survivors == 0 && tested,
+        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "invalid": invalid, "results": results}),
         text,
     })
 }

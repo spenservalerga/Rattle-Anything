@@ -15,10 +15,11 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
-use std::process::Command;
 
-/// The text that a contract's meaning depends on: the function's marks, header and clauses, the
-/// crate's inner attributes, and the specs (comments and blank lines left out).
+/// The text that a contract's meaning depends on, without comments and blank lines: the crate's
+/// inner attributes, each unit's marks, header and clauses, the types, constants and imports
+/// that those or the specs name, and the files of `specs/` and `lemmas/` (which specs can
+/// import, so Rattle's threat model has them reviewed too).
 pub fn contract_snapshot(project: &Project) -> Result<String> {
     let root = project.port_root()?;
     let src = std::fs::read_to_string(&root)?;
@@ -27,33 +28,67 @@ pub fn contract_snapshot(project: &Project) -> Result<String> {
         let _ = writeln!(s, "{a}");
     }
     for (i, u) in project.all_units().iter().enumerate() {
-        let unit = &u.unit;
-        let f = source::find_fn(&src, unit)
-            .with_context(|| format!("no `fn {unit}` in {}", root.display()))?;
+        let f = source::find_unit(&src, &u.unit).with_context(|| root.display().to_string())?;
         if i > 0 {
             s.push('\n');
         }
         s.push_str(&source::contract_text(&src, &f));
     }
-    let specs = project.dir.join("specs");
-    for file in lint::files_under(&specs) {
-        if file.extension().is_none_or(|e| e != "antt") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&file)?;
-        let _ = writeln!(
-            s,
-            "\n-- {}",
-            file.strip_prefix(&project.dir).unwrap_or(&file).display()
-        );
-        for line in text.lines() {
-            let t = line.trim_end();
-            if t.trim().is_empty() || t.trim_start().starts_with("--") {
+    let mut antt = String::new();
+    for sub in ["specs", "lemmas"] {
+        for file in lint::files_under(&project.dir.join(sub)) {
+            if file.extension().is_none_or(|e| e != "antt") {
                 continue;
             }
-            let _ = writeln!(s, "{t}");
+            let text = std::fs::read_to_string(&file)?;
+            let _ = writeln!(
+                antt,
+                "\n-- {}",
+                file.strip_prefix(&project.dir).unwrap_or(&file).display()
+            );
+            for line in text.lines() {
+                let t = line.trim_end();
+                if t.trim().is_empty() || t.trim_start().starts_with("--") {
+                    continue;
+                }
+                let _ = writeln!(antt, "{t}");
+            }
         }
     }
+    // What the clauses and specs name in the port's own code: `types.LIMIT` is only as good as
+    // `LIMIT`. A second pass takes what one file's items name in another.
+    let mut known = source::words(&s);
+    known.extend(source::words(&antt));
+    let files: Vec<(String, String)> = lint::files_under(&project.dir.join("src"))
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "rt" || e == "rs"))
+        .map(|p| {
+            let name = p.strip_prefix(&project.dir).unwrap_or(&p).display();
+            Ok((name.to_string(), std::fs::read_to_string(&p)?))
+        })
+        .collect::<Result<_>>()?;
+    loop {
+        let before = known.len();
+        for (_, text) in &files {
+            source::contract_items(text, &mut known);
+        }
+        if known.len() == before {
+            break;
+        }
+    }
+    for (name, text) in &files {
+        let items = source::contract_items(text, &mut known);
+        if !items.is_empty() {
+            let _ = writeln!(
+                s,
+                "\n-- {name}: types, constants and imports the contract depends on"
+            );
+            for item in items {
+                let _ = writeln!(s, "{item}");
+            }
+        }
+    }
+    s.push_str(&antt);
     Ok(s)
 }
 
@@ -158,10 +193,19 @@ fn excluded_text(project: &Project, lock: &Lock) -> String {
     parts.join(", ")
 }
 
-/// Locks the contract. `accept_excluded` is for `unit`, or the first unit when none is named.
+/// The recorded inputs of one unit that the user lets the port not answer.
+#[derive(Default)]
+pub struct Accept {
+    /// Where the original gives no value of the type.
+    pub excluded: Option<usize>,
+    /// Where it does, and the port's `requires` refuses it.
+    pub refused: Option<usize>,
+}
+
+/// Locks the contract. `accept` is for `unit`, or the first unit when none is named.
 pub fn lock(
     project: &mut Project,
-    accept_excluded: Option<usize>,
+    accept: Accept,
     unit: Option<&str>,
     axioms: Vec<String>,
 ) -> Result<Report> {
@@ -185,12 +229,25 @@ pub fn lock(
         .map(|l| l.accepted_units.clone())
         .unwrap_or_default();
     let mut accepted_first = previous.as_ref().map(|l| l.accepted_excluded).unwrap_or(0);
-    if let Some(n) = accept_excluded {
+    if let Some(n) = accept.excluded {
         if target == first {
             accepted_first = n;
         } else {
             accepted_units.insert(target.clone(), n);
         }
+    }
+    let mut accepted_refused = previous
+        .as_ref()
+        .map(|l| l.accepted_refused.clone())
+        .unwrap_or_default();
+    match accept.refused {
+        Some(0) => {
+            accepted_refused.remove(&target);
+        }
+        Some(n) => {
+            accepted_refused.insert(target.clone(), n);
+        }
+        None => {}
     }
     let lock = Lock {
         hash: hash(&snap),
@@ -202,10 +259,16 @@ pub fn lock(
             axioms
         },
         accepted_units,
+        accepted_refused,
     };
+    let refused: Vec<String> = lock
+        .accepted_refused
+        .iter()
+        .map(|(u, n)| format!("{n} (`{u}`)"))
+        .collect();
     let text = format!(
         "Locked the contract of {}. The gate now refuses any change to it or to the specs.\n\
-         Inputs that the port may leave out: {}. Axioms allowed: {}.\n\n{}\n\
+         Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\n\
          Locking is the user's decision: read the contract above and the specs it names, and ask\n\
          what a lazy or wrong program could return and still meet it.\n",
         project
@@ -215,6 +278,11 @@ pub fn lock(
             .collect::<Vec<_>>()
             .join(", "),
         excluded_text(project, &lock),
+        if refused.is_empty() {
+            "none".to_string()
+        } else {
+            refused.join(", ")
+        },
         if lock.axioms.is_empty() {
             "none".to_string()
         } else {
@@ -274,8 +342,7 @@ fn unit_level(project: &Project, unit: &str) -> Result<(Level, String)> {
     if is_rs || inner.iter().any(|a| a.contains("dialect(Rust)")) {
         return Ok((Level::Safe, "the port is in the Rust dialect".into()));
     }
-    let f = source::find_fn(&src, unit)
-        .with_context(|| format!("no `fn {unit}` in {}", root.display()))?;
+    let f = source::find_unit(&src, unit).with_context(|| root.display().to_string())?;
     let crate_total = inner.iter().any(|a| a == "#![total]");
     let total = (f.has_attr("total") || crate_total) && !f.has_attr("partial");
     let never =
@@ -310,6 +377,9 @@ struct Step {
     status: &'static str,
     detail: String,
 }
+
+/// The steps that only Rattle's own build can pass.
+pub const NEEDS_RATTLE: [&str; 2] = ["proofs", "requires"];
 
 pub struct GateArgs {
     pub runner: PortRunner,
@@ -379,6 +449,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let mut dom = (true, Vec::new());
     let mut held = (true, Vec::new());
     let mut shell = (true, Vec::new());
+    let narrowed = crate::domain::narrowed_units(project)?;
     for v in &views {
         let name = |t: String| {
             if multi {
@@ -390,20 +461,13 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         let sig = v.sig()?;
         let recs = check::load_cases(v)?;
         let port = runners::port(v, &args.runner)?;
-        let cases: Vec<_> = recs
-            .iter()
-            .map(|r| crate::runner::Case {
-                id: r.id,
-                args: &r.args,
-            })
-            .collect();
-        let got = crate::runner::run(&port, &sig, &cases)?;
+        let got = check::run_port(v, &port, &sig, &recs)?;
         let c = check::compare_all(&sig, level, &recs, &got, "recorded");
         rec.0 &= c.passed();
         rec.1.push(name(format!(
             "{}/{} match{}",
             c.matched,
-            c.matched + c.mismatched,
+            c.compared(),
             if c.details.is_empty() {
                 String::new()
             } else {
@@ -417,13 +481,25 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         } else {
             v.accepted_excluded()
         };
-        dom.0 &= c.excluded == accepted;
-        dom.1.push(name(if c.excluded == 0 {
-            "every recorded input is in the port's domain".into()
-        } else if c.excluded == accepted {
-            format!(
-                "{accepted} recorded inputs where the original fails or overflows are left out of the port's domain, as the user accepted"
-            )
+        // An input where the original timed out is as unchecked as one where it failed.
+        let left_out = c.excluded + c.skipped;
+        let causes = match (c.excluded, c.skipped) {
+            (e, 0) => format!("{e} recorded inputs where the original fails or overflows"),
+            (0, t) => format!("{t} recorded inputs where the original timed out"),
+            (e, t) => format!(
+                "{left_out} recorded inputs where the original fails or overflows ({e}) or timed out ({t})"
+            ),
+        };
+        dom.0 &= left_out == accepted;
+        dom.1.push(name(if left_out == 0 && accepted == 0 {
+            if narrowed.contains(&v.sel) {
+                "the original answers every recorded input; `requires` says which the port takes"
+                    .into()
+            } else {
+                "every recorded input is in the port's domain".into()
+            }
+        } else if left_out == accepted {
+            format!("{causes} are left out of the port's domain, as the user accepted")
         } else {
             let unit_flag = if multi {
                 format!(" --unit {}", v.manifest.unit)
@@ -431,8 +507,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
                 String::new()
             };
             format!(
-                "{} recorded inputs where the original fails or overflows are left out of the port's domain; the user accepted {accepted}. Review them, then `contract lock --accept-excluded {}{unit_flag}`",
-                c.excluded, c.excluded
+                "{causes} are left out of the port's domain; the user accepted {accepted}. Review them, then `contract lock --accept-excluded {left_out}{unit_flag}`"
             )
         }));
 
@@ -473,11 +548,10 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
             )));
             continue;
         }
-        held.0 &= h.mismatched == 0 && n > 0;
+        held.0 &= h.enough();
         held.1.push(name(format!(
-            "{}/{} fresh and perturbed inputs match{}",
-            h.matched,
-            h.matched + h.mismatched,
+            "{}{}",
+            h.line("fresh and perturbed inputs "),
             if h.details.is_empty() {
                 String::new()
             } else {
@@ -493,63 +567,66 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     push("held-out", held.0, held.1.join("\n"));
 
     // 7. Proofs
-    let proofs = match &args.runner {
-        PortRunner::Rattle => {
-            let out = Command::new("bazel")
-                .args(["build", "//:port"])
-                .current_dir(&project.dir)
-                .output()
-                .context("running bazel")?;
-            let log = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let axioms: Vec<&str> = log
-                .lines()
-                .filter(|l| l.to_lowercase().contains("axiom"))
-                .collect();
-            let ok = out.status.success();
-            let detail = if ok {
-                if axioms.is_empty() {
-                    "`bazel build //:port` checked every proof, with no axioms".to_string()
-                } else {
-                    format!(
-                        "`bazel build //:port` passed, assuming:\n{}",
-                        axioms.join("\n")
-                    )
-                }
+    let mut proved = false;
+    if args.runner == PortRunner::Rattle {
+        let (ok, log) = runners::bazel_build(&project.dir, &runners::port_label(&project.dir))?;
+        proved = ok;
+        let axioms: Vec<&str> = log
+            .lines()
+            .filter(|l| l.to_lowercase().contains("axiom"))
+            .collect();
+        let detail = if ok {
+            if axioms.is_empty() {
+                "`bazel build //:port` checked every proof, with no axioms".to_string()
             } else {
-                let goals: Vec<&str> = log
-                    .lines()
-                    .filter(|l| l.starts_with("error") || l.trim_start().starts_with("goal"))
-                    .take(20)
-                    .collect();
                 format!(
-                    "`bazel build //:port` failed:\n{}",
-                    if goals.is_empty() {
-                        crate::runner::tail(&log, 30)
-                    } else {
-                        goals.join("\n")
-                    }
+                    "`bazel build //:port` passed, assuming:\n{}",
+                    axioms.join("\n")
                 )
-            };
-            Some((ok, detail))
-        }
-        other => {
-            push(
-                "proofs",
+            }
+        } else {
+            let goals: Vec<&str> = log
+                .lines()
+                .filter(|l| l.starts_with("error") || l.trim_start().starts_with("goal"))
+                .take(20)
+                .collect();
+            format!(
+                "`bazel build //:port` failed:\n{}",
+                if goals.is_empty() {
+                    crate::runner::tail(&log, 30)
+                } else {
+                    goals.join("\n")
+                }
+            )
+        };
+        push("proofs", ok, detail);
+    } else {
+        push(
+            "proofs",
+            false,
+            format!(
+                "not checked: the runner is {}. Only Rattle's own build (`--runner rattle`) checks proofs",
+                args.runner.label()
+            ),
+        );
+    }
+
+    // 8. What `requires` leaves out, which the proofs take as given.
+    if !narrowed.is_empty() {
+        let (ok, detail) = if proved {
+            requires_step(project, &narrowed)?
+        } else if args.runner == PortRunner::Rattle {
+            (false, "not checked, since the port doesn't prove".into())
+        } else {
+            (
                 false,
                 format!(
-                    "not checked: the runner is {}. Only Rattle's own build (`--runner rattle`) checks proofs",
-                    other.label()
+                    "not checked: the runner is {}. Only Rattle can tell which inputs the port's `requires` allows",
+                    args.runner.label()
                 ),
-            );
-            None
-        }
-    };
-    if let Some((ok, detail)) = proofs {
-        push("proofs", ok, detail);
+            )
+        };
+        push("requires", ok, detail);
     }
 
     let passed = steps.iter().all(|s| s.status == "pass");
@@ -575,7 +652,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     }
     let behavior_ok = steps
         .iter()
-        .filter(|s| s.name != "proofs")
+        .filter(|s| !NEEDS_RATTLE.contains(&s.name))
         .all(|s| s.status == "pass");
     if passed {
         let _ = writeln!(
@@ -602,6 +679,54 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         ok: passed,
         json,
     })
+}
+
+/// Whether each unit's `requires` allows the recorded inputs that the original answers, but for
+/// as many as the user accepted.
+fn requires_step(project: &Project, narrowed: &[usize]) -> Result<(bool, String)> {
+    let (domains, why) = crate::domain::check(project, narrowed)?;
+    let mut ok = true;
+    let mut lines = Vec::new();
+    for d in &domains {
+        let view = project.view(d.unit);
+        let unit = &view.manifest.unit;
+        let accepted = view.accepted_refused();
+        let n = d.refused.len();
+        ok &= n == accepted;
+        if n == 0 && accepted == 0 {
+            lines.push(format!(
+                "`{unit}`: Rattle proved that `requires` allows each of the {} recorded inputs that the original answers",
+                d.answered
+            ));
+            continue;
+        }
+        let mut line = format!(
+            "`{unit}`: the original answers {} recorded inputs, and Rattle can't show that `requires` allows {n} of them; the user accepted {accepted}",
+            d.answered
+        );
+        for r in d.refused.iter().take(5) {
+            let _ = write!(line, "\n- {r}");
+        }
+        if n > 5 {
+            let _ = write!(line, "\n... and {} more", n - 5);
+        }
+        if n != accepted {
+            let flag = if project.is_multi() {
+                format!(" --unit {unit}")
+            } else {
+                String::new()
+            };
+            let _ = write!(
+                line,
+                "\nWeaken the `requires`, or have the user review what it leaves out, then `contract lock --accept-refused {n}{flag}`"
+            );
+        }
+        lines.push(line);
+    }
+    if let Some(log) = why {
+        lines.push(format!("The build of the calls failed:\n{log}"));
+    }
+    Ok((ok, lines.join("\n")))
 }
 
 /// Climb one rung: change the claimed level and say what the port now owes.

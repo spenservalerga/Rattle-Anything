@@ -188,6 +188,13 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
             tally.range
         );
     }
+    if tally.timeout > 0 {
+        let _ = writeln!(
+            text,
+            "\nThe original gave no answer in time on {} inputs, so nothing can check the port there. The gate asks the user to accept them; recording smaller inputs with --inputs is better.",
+            tally.timeout
+        );
+    }
     if tally.failed > 0 && project.manifest.level >= Level::PanicFree {
         let _ = writeln!(
             text,
@@ -267,7 +274,8 @@ pub enum Verdict {
     /// The original fails or overflows here, so a port that can't panic leaves the input out of
     /// its domain. The user accepts these, by count, in the contract lock.
     Excluded,
-    /// The original timed out: nothing to compare.
+    /// The original timed out, so there's nothing to compare. The user accepts these with the
+    /// excluded ones, since nothing says what the port does there.
     Skipped,
 }
 
@@ -302,6 +310,36 @@ pub struct Comparison {
 impl Comparison {
     pub fn passed(&self) -> bool {
         self.mismatched == 0 && self.matched > 0
+    }
+
+    /// "3/4 match", and how many cases had nothing to compare with.
+    pub fn line(&self, what: &str) -> String {
+        let mut s = format!("{}/{} {what}match", self.matched, self.compared());
+        if self.excluded > 0 {
+            let _ = write!(
+                s,
+                ", {} left out of the port's domain (the original fails there)",
+                self.excluded
+            );
+        }
+        if self.skipped > 0 {
+            let _ = write!(
+                s,
+                ", {} NOT COMPARED (the original timed out)",
+                self.skipped
+            );
+        }
+        s
+    }
+
+    /// Whether held-out inputs passed. Ones where the original timed out are no evidence, so
+    /// they can't be most of what was tried.
+    pub fn enough(&self) -> bool {
+        self.passed() && self.skipped <= self.compared()
+    }
+
+    pub fn compared(&self) -> usize {
+        self.matched + self.mismatched
     }
 }
 
@@ -365,6 +403,29 @@ fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
         .collect()
 }
 
+/// Runs the port on `recs`. When its function has a `requires`, inputs where the original gives
+/// no answer aren't sent: they are what the `requires` is for, and a proved port has no check
+/// left there, so a call could do anything, even to the cases after it. They count as left out.
+pub fn run_port(
+    project: &Project,
+    port: &Harness,
+    sig: &Signature,
+    recs: &[CaseRec],
+) -> Result<HashMap<u64, Outcome>> {
+    let narrowed = crate::domain::narrowed_units(project)
+        .unwrap_or_default()
+        .contains(&project.sel);
+    let cases: Vec<Case> = recs
+        .iter()
+        .filter(|r| !narrowed || matches!(r.expect, Outcome::Ok(_)))
+        .map(|r| Case {
+            id: r.id,
+            args: &r.args,
+        })
+        .collect();
+    runner::run(port, sig, &cases)
+}
+
 /// For a program unit, the recorded cases replayed through its built shell, end to end: stdin
 /// and arguments in, stdout and status out. None for a function, or a `cmd:` runner.
 pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comparison>> {
@@ -391,24 +452,11 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     let sig = project.sig()?;
     let recs = load_cases(project)?;
     let harness = runners::port(project, runner)?;
-    let got = runner::run(&harness, &sig, &as_cases(&recs))?;
+    let got = run_port(project, &harness, &sig, &recs)?;
     let c = compare_all(&sig, project.manifest.level, &recs, &got, "recorded");
     let mut text = String::new();
     let _ = writeln!(text, "runner: {}", runner.label());
-    let _ = writeln!(
-        text,
-        "{}/{} recorded cases match{}",
-        c.matched,
-        c.matched + c.mismatched,
-        if c.excluded > 0 {
-            format!(
-                ", {} left out of the port's domain (the original fails there)",
-                c.excluded
-            )
-        } else {
-            String::new()
-        }
-    );
+    let _ = writeln!(text, "{}", c.line("recorded cases "));
     for d in &c.details {
         let _ = writeln!(text, "{d}");
     }
@@ -423,7 +471,7 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
                 "through the built program (shell/src/{}.rs): {}/{} match",
                 project.manifest.unit,
                 s.matched,
-                s.matched + s.mismatched
+                s.compared()
             );
             for d in &s.details {
                 let _ = writeln!(text, "{d}");
@@ -452,13 +500,12 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
         }))?,
     )?;
     Ok(Report {
-        json: json!({"runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched, "excluded": c.excluded, "details": c.details}),
+        json: json!({"runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched, "excluded": c.excluded, "skipped": c.skipped, "details": c.details}),
         ok,
         text,
     })
 }
 
-/// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
 /// How many distinct argument lists the recording holds.
 pub fn recorded_inputs(project: &Project) -> Result<usize> {
     let recs = load_cases(project)?;
@@ -469,6 +516,7 @@ pub fn recorded_inputs(project: &Project) -> Result<usize> {
     Ok(set.len())
 }
 
+/// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
 pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
     let sig = project.sig()?;
     let opts = gen_options(project);
@@ -508,7 +556,6 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
         .collect();
     let original = runners::original(project)?;
     let expected = runner::run(&original, &sig, &cases)?;
-    let got = runner::run(port, &sig, &cases)?;
     let held: Vec<CaseRec> = inputs
         .iter()
         .enumerate()
@@ -522,6 +569,7 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
             source: src.to_string(),
         })
         .collect();
+    let got = run_port(project, port, &sig, &held)?;
     let n = held.len();
     Ok((
         compare_all(&sig, project.manifest.level, &held, &got, "held-out"),
@@ -533,6 +581,32 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
 mod tests {
     use super::*;
     use crate::sig::Signature;
+
+    #[test]
+    fn timeouts_are_no_evidence() {
+        let sig = Signature::parse("fn f(a: u8) -> u8").unwrap();
+        let recs: Vec<CaseRec> = (1..=5)
+            .map(|id| CaseRec {
+                id,
+                args: vec![json!(id)],
+                expect: if id == 1 {
+                    Outcome::Ok(json!(0))
+                } else {
+                    Outcome::Timeout("slow".into())
+                },
+                source: "given".into(),
+            })
+            .collect();
+        let got = (1..=5).map(|id| (id, Outcome::Ok(json!(0)))).collect();
+        let c = compare_all(&sig, Level::Correct, &recs, &got, "held-out");
+        assert_eq!((c.matched, c.skipped), (1, 4));
+        assert!(!c.enough(), "one answer in five");
+        assert!(c.line("").contains("4 NOT COMPARED"));
+        let c = compare_all(&sig, Level::Correct, &recs[1..], &got, "held-out");
+        assert!(!c.enough() && !c.passed(), "nothing compared");
+        let c = compare_all(&sig, Level::Correct, &recs[..2], &got, "held-out");
+        assert!(c.enough());
+    }
 
     #[test]
     fn verdicts_by_level() {
