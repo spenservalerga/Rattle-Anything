@@ -32,6 +32,8 @@ count_zeros = record {
 
 - Over a slice, `for x in xs` gives `now.x-iterator`, the list of what is left. State the
   invariant on it: what is done, with the spec of what is left, gives the whole.
+- A `while` or `loop` in total code needs a measure too, a number that falls: `scan-measure =
+  λ now. length now.needle - now.i`. In a measure a reference is its value, with no `.now`.
 - A counter needs a bound (the second half above), or its `+ 1` is an overflow goal.
 - A copy loop: `loop-b = λ now. now.out ++ now.b-iterator ≡ now.p.now`.
 - An invariant keeps only what it says: lengths and bounds you need later go in it too.

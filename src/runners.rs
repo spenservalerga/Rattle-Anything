@@ -42,6 +42,12 @@ fn types_json(sig: &Signature) -> (String, String) {
 }
 
 pub fn original(project: &Project) -> Result<Harness> {
+    let mut h = original_harness(project)?;
+    h.impatient = true;
+    Ok(h)
+}
+
+fn original_harness(project: &Project) -> Result<Harness> {
     let sig = project.sig()?;
     let o = &project.manifest.original;
     let dir = project.state().join("harness");
@@ -264,10 +270,34 @@ fn build_rust_original(
     }
     std::fs::write(dir.join("original.rs"), module)?;
     std::fs::write(dir.join("main.rs"), main)?;
-    rustc(dir, &["--edition", "2021", "-O", "-A", "warnings", "-C", "overflow-checks=on", "main.rs", "-o", "original-bin"])
-        .context("compiling the Rust original with its harness. If it needs crates, record it with --original-cmd instead")?;
-    std::fs::write(dir.join("stamp"), stamp)?;
-    Ok(bin)
+    let alone = rustc(
+        dir,
+        &[
+            "--edition",
+            "2021",
+            "-O",
+            "-A",
+            "warnings",
+            "-C",
+            "overflow-checks=on",
+            "main.rs",
+            "-o",
+            "original-bin",
+        ],
+    );
+    let Err(alone) = alone else {
+        std::fs::write(dir.join("stamp"), stamp)?;
+        return Ok(bin);
+    };
+    // It needs its crate: other modules, features or dependencies.
+    match crate::package::build_rust_in_crate(path, &harness, dir)
+        .context("compiling the Rust original in a copy of its crate")?
+    {
+        Some(bin) => Ok(bin),
+        None => Err(alone).context(
+            "compiling the Rust original with its harness. No Cargo.toml covers it, so it must build alone with std: add one, or record it with --original-cmd",
+        ),
+    }
 }
 
 fn rustc(dir: &Path, args: &[&str]) -> Result<()> {

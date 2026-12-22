@@ -12,6 +12,7 @@ mod lint;
 mod mcp;
 mod mutate;
 mod native;
+mod package;
 mod program;
 mod project;
 mod runner;

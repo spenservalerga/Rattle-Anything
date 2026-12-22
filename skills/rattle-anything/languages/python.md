@@ -3,12 +3,19 @@
 Read this before porting a Python function. It lists how Python's constructs map to Rattle and
 the traps that make recorded cases differ.
 
+## Recording a Python original
+
+A file of a package is imported as part of it, so its relative imports work; any other file is
+loaded alone. Either way `python3` needs what the original imports: activate its virtual
+environment first. Importing runs the package's `__init__.py`.
+
 ## Types
 
 `bridge` infers the signature from type hints: `int` → `i64`, `bool`, `float` → `f64`,
 `str` → `&str` (or `String` when returned), `list[T]` → `&[T]` (or `Vec<T>`),
-`Optional[T]` / `T | None` → `Option<T>`, `tuple[A, B]` → `(A, B)` (borrowed as a
-parameter), a `@dataclass` or `NamedTuple` class → a struct with the same fields. Unhinted
+`bytes` → `&[u8]` (or `Vec<u8>`), `Optional[T]` / `T | None` → `Option<T>`, `tuple[A, B]` → `(A, B)` (borrowed as a
+parameter), a `@dataclass` or `NamedTuple` class → a struct with the same fields. The
+file's aliases (`Name: TypeAlias = ..`, `NewType`, `type Name = ..`) are followed. Unhinted
 parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`.
 
 - **A struct parameter is built from the class** when the module defines one by that name

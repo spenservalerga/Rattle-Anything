@@ -162,7 +162,7 @@ fn find_call(code: &str, name: &str, from: usize) -> Option<usize> {
     None
 }
 
-fn run_compiler(cmd: &mut Command, what: &str) -> Result<()> {
+pub fn run_compiler(cmd: &mut Command, what: &str) -> Result<()> {
     let out = cmd.output().with_context(|| format!("running {what}"))?;
     if !out.status.success() {
         bail!(
@@ -449,6 +449,99 @@ fn c_scalar(base: &str) -> Result<String> {
             "`{other}` has no built-in mapping: wrap the function in one with plain integers, double, bool, const char * or (pointer, length) pairs, or pass --sig"
         ),
     })
+}
+
+/// The C source to read `name`'s prototype from: the file, or, when that has typedefs or macros
+/// that its headers define, what the preprocessor makes of it, with scalar typedefs spelled out
+/// in the function's header.
+pub fn c_text(path: &Path, source: &str, name: &str) -> String {
+    if infer_c(source, name).is_ok() {
+        return source.to_string();
+    }
+    let expanded = || -> Option<String> {
+        let out = Command::new(c_compiler())
+            .args(["-E", "-P"])
+            .arg(path)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        let typedefs: std::collections::HashMap<&str, String> = text
+            .split(';')
+            .filter_map(|item| {
+                let words: Vec<&str> = item
+                    .trim()
+                    .strip_prefix("typedef ")?
+                    .split_whitespace()
+                    .collect();
+                let (alias, of) = words.split_last()?;
+                let plain =
+                    !of.is_empty() && words.iter().all(|w| is_ident(w)) && of[0] != "struct";
+                plain.then(|| (*alias, of.join(" ")))
+            })
+            .collect();
+        let mut from = 0;
+        while let Some(start) = find_call(&text, name, from) {
+            from = start + name.len();
+            let open = from + text[from..].find('(')?;
+            let Some(close) = matching_paren(&text, open) else {
+                continue;
+            };
+            if !text[close + 1..].trim_start().starts_with('{') {
+                continue;
+            }
+            let begin = text[..start]
+                .rfind([';', '}', '{', ')'])
+                .map_or(0, |i| i + 1);
+            let mut header = text[begin..=close].to_string();
+            // A typedef may name another.
+            for _ in 0..8 {
+                let next = spell_out(&header, &typedefs);
+                if next == header {
+                    break;
+                }
+                header = next;
+            }
+            return Some(format!("{}{header}{}", &text[..begin], &text[close + 1..]));
+        }
+        None
+    };
+    match expanded() {
+        // An error about the file as written says more than one about its expansion.
+        Some(text) if infer_c(&text, name).is_ok() || c_proto(source, name).is_err() => text,
+        _ => source.to_string(),
+    }
+}
+
+/// `text` with each word that `typedefs` names replaced, but for names that C itself has.
+fn spell_out(text: &str, typedefs: &std::collections::HashMap<&str, String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let end = rest
+            .find(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
+            .unwrap_or(rest.len());
+        if end == 0 {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let word = &rest[..end];
+        match typedefs.get(word) {
+            Some(of) if c_int(word).is_none() => out.push_str(of),
+            _ => out.push_str(word),
+        }
+        rest = &rest[end..];
+    }
+    out
+}
+
+fn c_compiler() -> &'static str {
+    if crate::runners::which("cc").is_some() {
+        "cc"
+    } else {
+        "gcc"
+    }
 }
 
 /// The Rattle signature of a C function. `const T *p, size_t n` becomes `p: &[T]`, `T *p,
@@ -766,7 +859,7 @@ pub fn c_harness(
 pub fn build_c(sig: &Signature, function: &str, path: &Path, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let source = std::fs::read_to_string(path)?;
-    let proto = c_proto(&source, function)?;
+    let proto = c_proto(&c_text(path, &source, function), function)?;
     let main = c_harness(sig, function, &proto, path)?;
     let stamp = crate::gate::hash(&format!("{main}\n{source}"));
     let bin = dir.join("harness");
@@ -774,19 +867,37 @@ pub fn build_c(sig: &Signature, function: &str, path: &Path, dir: &Path) -> Resu
         return Ok(bin);
     }
     std::fs::write(dir.join("harness.c"), &main)?;
-    let cc = if crate::runners::which("cc").is_some() {
-        "cc"
-    } else {
-        "gcc"
+    let cc = c_compiler();
+    let build = |more: &[&str]| {
+        run_compiler(
+            Command::new(cc)
+                .args(["-O1", "-w"])
+                .args(more)
+                .arg("-o")
+                .arg(&bin)
+                .arg(dir.join("harness.c"))
+                .arg("-lm"),
+            cc,
+        )
     };
-    run_compiler(
-        Command::new(cc)
-            .args(["-O1", "-w", "-o"])
-            .arg(&bin)
-            .arg(dir.join("harness.c"))
-            .arg("-lm"),
-        cc,
-    )?;
+    if let Err(e) = build(&[]) {
+        // Other functions of the file may call into the rest of its library. Without them, this
+        // one may link.
+        let unused: &[&str] = if cfg!(target_os = "macos") {
+            &["-Wl,-dead_strip"]
+        } else {
+            &[
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+            ]
+        };
+        if build(unused).is_err() {
+            return Err(e).context(
+                "the C original must build from its one file and headers. If it calls functions of other files, record it with --original-cmd",
+            );
+        }
+    }
     std::fs::write(dir.join("stamp"), stamp)?;
     Ok(bin)
 }
@@ -865,6 +976,42 @@ pub fn go_structs(source: &str) -> Vec<GoStruct> {
     out
 }
 
+/// The names and types in a Go parameter or result list. In `a, b int, s string` a name without a
+/// type takes the next one; a list without names, `int, error`, gets `a0`, `a1`.
+fn go_params(items: &[String]) -> Result<Vec<(String, String)>> {
+    let items: Vec<&str> = items
+        .iter()
+        .map(|i| i.trim())
+        .filter(|i| !i.is_empty())
+        .collect();
+    if items.iter().all(|i| !i.contains(char::is_whitespace)) {
+        return Ok(items
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (format!("a{i}"), t.to_string()))
+            .collect());
+    }
+    let mut out = Vec::new();
+    let mut pending: Vec<&str> = Vec::new();
+    for item in items {
+        match item.split_once(char::is_whitespace) {
+            Some((n, t)) => {
+                pending.push(n);
+                out.extend(
+                    pending
+                        .drain(..)
+                        .map(|p| (p.to_string(), t.trim().to_string())),
+                );
+            }
+            None => pending.push(item),
+        }
+    }
+    if !pending.is_empty() {
+        bail!("`{}` has no type", pending.join(", "));
+    }
+    Ok(out)
+}
+
 /// Finds `func NAME(`, or the method `func (r T) NAME(` for `T.NAME`, in Go source.
 pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     let code = without_comments(source);
@@ -924,31 +1071,8 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     if code[open + 1..close].contains('[') && code[start..open].contains('[') {
         bail!("generic functions aren't supported: wrap one in a function with concrete types");
     }
-    // Parameters: `a, b int, s string`. A name without a type takes the next type.
-    let items = split_top(&code[open + 1..close]);
-    let all_bare = items.iter().all(|i| !i.trim().contains(' '));
-    let mut params = Vec::new();
-    let mut pending: Vec<String> = Vec::new();
-    for (i, item) in items.iter().enumerate() {
-        let item = item.trim();
-        if all_bare {
-            params.push((format!("a{i}"), item.to_string()));
-            continue;
-        }
-        match item.split_once(char::is_whitespace) {
-            Some((n, t)) => {
-                let t = t.trim().to_string();
-                for p in pending.drain(..) {
-                    params.push((p, t.clone()));
-                }
-                params.push((n.to_string(), t));
-            }
-            None => pending.push(item.to_string()),
-        }
-    }
-    if !pending.is_empty() {
-        bail!("couldn't read the parameters of `{name}`");
-    }
+    let mut params = go_params(&split_top(&code[open + 1..close]))
+        .with_context(|| format!("couldn't read the parameters of `{name}`"))?;
     let is_method = receiver.is_some();
     if let Some(r) = receiver {
         params.insert(0, r);
@@ -957,12 +1081,10 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
         vec![]
     } else if results_text.starts_with('(') {
         let inner = &results_text[1..results_text.len() - 1];
-        split_top(inner)
+        go_params(&split_top(inner))
+            .with_context(|| format!("couldn't read the results of `{name}`"))?
             .into_iter()
-            .map(|r| match r.trim().split_once(char::is_whitespace) {
-                Some((_, t)) => t.trim().to_string(),
-                None => r.trim().to_string(),
-            })
+            .map(|(_, t)| t)
             .collect()
     } else {
         vec![results_text.to_string()]
@@ -1445,53 +1567,73 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto) -> Result<St
     Ok(s)
 }
 
-/// Copies the Go original into a module of its own as package main, beside the harness, and
-/// builds it. A `func main` of the original's is renamed out of the way.
+/// Builds the harness for a Go original: in its own package when a `go.mod` covers it, else, or
+/// if that fails, in a throwaway module with a copy of the package's files as package main.
 pub fn build_go(sig: &Signature, function: &str, path: &Path, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let source = std::fs::read_to_string(path)?;
-    let proto = go_proto(&source, function)?;
+    let siblings = crate::package::go_siblings(path, &source);
+    let proto = go_proto(&go_package_source(path, &source), function)?;
     let main = go_harness(sig, function, &proto)?;
-    let mut original = String::new();
-    let mut renamed_package = false;
-    for line in source.lines() {
-        if !renamed_package && line.trim_start().starts_with("package ") {
-            original.push_str("package main\n");
-            renamed_package = true;
-            continue;
-        }
-        if line.starts_with("func main()") {
-            original.push_str(&line.replacen(
-                "func main()",
-                "func rattleAnythingOriginalMain()",
-                1,
-            ));
-        } else {
-            original.push_str(line);
-        }
-        original.push('\n');
+    let in_module = match crate::package::build_go_in_module(path, &main, dir) {
+        Ok(Some(bin)) => return Ok(bin),
+        Ok(None) => None,
+        Err(e) => Some(e),
+    };
+    let mut files = vec![(
+        "original.go".to_string(),
+        crate::package::go_file(&source, true),
+    )];
+    for (p, text) in &siblings {
+        // The name may end in a platform, `_linux.go`, which Go goes by.
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        files.push((
+            format!("original_{name}"),
+            crate::package::go_file(text, true),
+        ));
     }
-    let stamp = crate::gate::hash(&format!("{main}\n{original}"));
+    let all: String = files.iter().map(|(n, t)| format!("{n}\n{t}")).collect();
+    let stamp = crate::gate::hash(&format!("{main}\n{all}"));
     let bin = dir.join("harness");
     if bin.exists() && std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {
         return Ok(bin);
     }
+    let copy = dir.join("copy");
+    if copy.exists() {
+        std::fs::remove_dir_all(&copy)?;
+    }
+    std::fs::create_dir_all(&copy)?;
     std::fs::write(
-        dir.join("go.mod"),
+        copy.join("go.mod"),
         "module rattleanything/harness\n\ngo 1.21\n",
     )?;
-    std::fs::write(dir.join("original.go"), &original)?;
-    std::fs::write(dir.join("harness_main.go"), &main)?;
-    run_compiler(
+    for (name, text) in &files {
+        std::fs::write(copy.join(name), text)?;
+    }
+    std::fs::write(copy.join("harness_main.go"), &main)?;
+    let built = run_compiler(
         Command::new("go")
-            .args(["build", "-o", "harness", "."])
-            .current_dir(dir)
+            .args(["build", "-o", "../harness", "."])
+            .current_dir(&copy)
             .env("GOFLAGS", "-mod=mod")
             .env("GOTOOLCHAIN", "local"),
         "go build",
-    )?;
+    );
+    if let Err(e) = built {
+        return Err(in_module.unwrap_or(e));
+    }
     std::fs::write(dir.join("stamp"), stamp)?;
     Ok(bin)
+}
+
+/// A Go file followed by the rest of its package, which may declare the structs it uses.
+pub fn go_package_source(path: &Path, source: &str) -> String {
+    let mut all = source.to_string();
+    for (_, text) in crate::package::go_siblings(path, source) {
+        all.push('\n');
+        all.push_str(&text);
+    }
+    all
 }
 
 #[cfg(test)]

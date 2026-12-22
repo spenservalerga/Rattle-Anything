@@ -142,7 +142,8 @@ append_rune p r = p ++ encode r
 ```
 
 The proof connects them with four two-line lemmas in `proofs/Lib.antt`, such as `bit_or 192 y
-≡ 192 + y` for `y < 32`, which the default tactic then uses. To try it, set `RATTLE_HOME`, run
+≡ 192 + y` for `y < 32`, which the default tactic then uses. To try it, run
+`rattle-anything toolchain install`, then
 `rattle-anything bridge --refresh examples/ports/utf8-rt` (it writes this machine's paths
 into `MODULE.bazel` and `.bazelrc`), then `rattle-anything gate examples/ports/utf8-rt --runner
 rattle`. The original, [`examples/originals/utf8.go`](examples/originals/utf8.go), is Go 1.24.7's,
@@ -162,6 +163,7 @@ turns those warnings into checks:
   level that proves something (L1 and up) needs a lock. Locking is your decision: the MCP
   server has no tool for it. The lock isn't a signature, though: anyone who can write
   `rattle-anything.json` can run `contract lock`, so review changes to it like code.
+  Of an original's files it covers the one you named, not the others of its package.
 - **Recording.** The gate asks the original for every recorded answer again, so an edited or
   outdated recording fails.
 - **Generated build files.** The gate takes only the build files and harness that the tool
@@ -353,15 +355,18 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.3. What has been run:
+Version 0.4. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (101), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (112), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
   Codex 0.179 and Claude Code 2.1 list it. Cursor hasn't been tried.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
   runner, Go 1.22 included.
+- Recording from libraries as they are published: every function that `bridge --all` ported from 18
+  files of 11 packages in Python, Rust, Go and C, such as werkzeug, memchr, go-humanize, zlib and
+  Go's `math/bits`.
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.

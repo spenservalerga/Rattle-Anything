@@ -181,10 +181,17 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
                 .unwrap_or_default()
         );
     }
+    if let Some((n, answer)) = one_answer(&recs, &sig) {
+        let _ = writeln!(
+            text,
+            "\nThe original gives the same answer, {answer}, on {n} of the {} inputs it answers, so the recording says little about the rest of what it does. Add inputs that reach it: --inputs FILE, one JSON list of arguments per line.",
+            tally.ok
+        );
+    }
     if tally.range > 0 {
         let _ = writeln!(
             text,
-            "\n{} results don't fit their Rattle type, such as a Python int past i64. A total port can't return them: give it a `requires` that leaves those inputs out, or widen the type with --sig.",
+            "\n{} results don't fit their Rattle type, such as a Python int past i64 or a JS number that is NaN or has a fraction. A total port can't return them: give it a `requires` that leaves those inputs out, or widen the type with --sig.",
             tally.range
         );
     }
@@ -207,6 +214,27 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
         json: json!({"cases": recs.len(), "tally": tally.json(), "path": project.cases_path()}),
         text,
     })
+}
+
+/// The answer that nearly every case has, and how many: generated inputs that all miss what the
+/// original looks for, as text that isn't in the format it parses. A `bool` may well lean one way,
+/// so it counts only if it's always the same.
+fn one_answer(recs: &[CaseRec], sig: &Signature) -> Option<(usize, String)> {
+    let mut counts: std::collections::HashMap<String, usize> = Default::default();
+    for r in recs {
+        if let Outcome::Ok(_) = r.expect {
+            *counts.entry(r.expect.describe(sig)).or_default() += 1;
+        }
+    }
+    let total: usize = counts.values().sum();
+    let (answer, n) = counts.into_iter().max_by_key(|(_, n)| *n)?;
+    let most = if sig.out_ty() == crate::sig::Ty::Bool {
+        total
+    } else {
+        total * 95 / 100
+    };
+    (total >= 20 && n >= most && sig.out_ty() != crate::sig::Ty::Unit && !sig.params.is_empty())
+        .then_some((n, answer))
 }
 
 pub fn save_cases(path: &Path, recs: &[CaseRec]) -> Result<()> {
@@ -560,7 +588,10 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
     let fresh = if project.is_program() {
         inputs::program_inputs(&project.manifest.original.args, count * 2, seed)
     } else {
-        inputs::generate(&sig, count * 2, seed, &opts)
+        // The random draws come last, and the recording has the edges already.
+        let mut fresh = inputs::generate(&sig, count * 2, seed, &opts);
+        fresh.reverse();
+        fresh
     };
     let mut inputs: Vec<(Vec<Value>, &str)> = fresh
         .into_iter()

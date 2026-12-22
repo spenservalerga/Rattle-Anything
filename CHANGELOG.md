@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+From porting functions of published libraries, as a newcomer would. Of 20 files with
+something to port, 7 could be recorded whole before, and 18 can now.
+
+- **An original can be one file of a package.** A Python file with relative imports, a Go file that
+  uses its package's other files, and a Rust file that uses its crate's modules or dependencies
+  couldn't be recorded. Each now runs as part of its package, whose own files stay as they were.
+- **A parameter could keep one value in every recorded case.** Constants from a file with a table,
+  such as a CRC's, used up the inputs before the later parameters had their turn, so `diff` passed a
+  port that ignored one. Each parameter now gets its share. Record again to get such inputs.
+- **Python's keyword-only parameters** were passed by position, so every call failed.
+- **JavaScript and TypeScript functions that aren't exported** can be recorded.
+- **More signatures are read**: Go results that share a type (`(q, r uint64)`), Python `bytes` and
+  type aliases, TypeScript aliases and number unions, and C types behind typedefs and macros.
+- **A `pub(crate)` or `pub(super)` Rust function** was copied to the port as `pub(crate) pub fn`,
+  which doesn't compile.
+- **Rattle under `/tmp`**: a proof could fail because Bazel hides `/tmp` from its steps. Run `bridge
+  --refresh` on a port made before.
+- **`analyze` took a Python function whose signature spans lines for a one-line function**, and
+  recommended it first. It also skips minified files.
+- **`TASK.md` named a skill of Rattle's by a path that doesn't exist.**
+
+### Changed
+
+- `record` says when an original doesn't return on some input, and waits less for later ones.
+  zlib's `x2nmodp` loops forever on a negative length.
+- `record` warns when nearly every answer is the same: the inputs don't reach what the original does.
+- A Python original whose imports are missing gives a message in place of a traceback.
+
 ## 0.4.0 (2026-12-22)
 
 ### Added

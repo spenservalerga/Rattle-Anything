@@ -54,7 +54,13 @@ pub struct Harness {
     /// A line sent before the cases each time the harness starts: `#unit NAME` for a
     /// harness that serves several units.
     pub prelude: Option<String>,
+    /// An original may loop forever on many inputs. After a few of those it gets less time for
+    /// each, though always several times what its slowest answer took.
+    pub impatient: bool,
 }
+
+/// How many timeouts an impatient harness waits out in full.
+const PATIENCE: usize = 3;
 
 impl Harness {
     pub fn new(program: impl Into<String>, args: Vec<String>) -> Harness {
@@ -64,6 +70,18 @@ impl Harness {
             cwd: None,
             case_timeout: Duration::from_secs(10),
             prelude: None,
+            impatient: false,
+        }
+    }
+
+    /// How long the next case may take, after so many timeouts and with answers that took up to
+    /// `slowest`.
+    fn limit(&self, timeouts: usize, slowest: Duration) -> Duration {
+        if self.impatient && timeouts >= PATIENCE {
+            self.case_timeout
+                .min((slowest * 5).max(Duration::from_secs(1)))
+        } else {
+            self.case_timeout
         }
     }
 
@@ -101,11 +119,23 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
     }
     let mut next = 0;
     let mut restarts = 0usize;
+    let mut timeouts = 0usize;
+    let mut slowest = Duration::ZERO;
     while next < cases.len() {
         let batch = &cases[next..];
         let input: String = h.prelude.clone().unwrap_or_default() + &lines[next..].concat();
-        let run = spawn_once(h, input)?;
+        let limit = h.limit(timeouts, slowest);
+        let run = spawn_once(h, input, limit)?;
+        slowest = slowest.max(run.slowest);
         if !run.ready {
+            // The harness's own words, when it knows what's wrong.
+            if let Some(why) = run
+                .stderr
+                .lines()
+                .find_map(|l| l.strip_prefix("rattle-anything: "))
+            {
+                bail!("{why}");
+            }
             bail!(
                 "the harness didn't start (`{}`), exit {}.\n{}",
                 h.display(),
@@ -137,7 +167,16 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
             Some(pos) => {
                 let id = batch[pos].id;
                 let why = if run.timed_out {
-                    Outcome::Timeout(format!("no answer in {}s", h.case_timeout.as_secs()))
+                    timeouts += 1;
+                    if h.impatient && timeouts == 1 {
+                        eprintln!(
+                            "`{}` gave no answer in {}s on ({}). Going on with the other inputs.",
+                            sig.name,
+                            limit.as_secs(),
+                            crate::check::render_args(sig, batch[pos].args)
+                        );
+                    }
+                    Outcome::Timeout(format!("no answer in {}s", limit.as_secs()))
                 } else {
                     Outcome::Abort(describe_exit(&run))
                 };
@@ -161,9 +200,11 @@ struct RunOnce {
     code: Option<i32>,
     ready: bool,
     timed_out: bool,
+    /// The longest wait for an answer that came.
+    slowest: Duration,
 }
 
-fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
+fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnce> {
     let mut cmd = Command::new(&h.program);
     cmd.args(&h.args)
         .stdin(Stdio::piped())
@@ -184,17 +225,21 @@ fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let ready = Arc::new(Mutex::new(false));
     let progress = Arc::new(Mutex::new(Instant::now()));
+    let slowest = Arc::new(Mutex::new(Duration::ZERO));
     let stdout = child.stdout.take().unwrap();
     let reader = {
+        let slowest = slowest.clone();
         let (lines, ready, progress) = (lines.clone(), ready.clone(), progress.clone());
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                *progress.lock().unwrap() = Instant::now();
+                let waited = std::mem::replace(&mut *progress.lock().unwrap(), Instant::now());
                 if line == "ready" || line.starts_with("ready\t") {
                     *ready.lock().unwrap() = true;
                     continue;
                 }
+                let mut slowest = slowest.lock().unwrap();
+                *slowest = slowest.max(waited.elapsed());
                 lines.lock().unwrap().push(line);
             }
         })
@@ -222,7 +267,7 @@ fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
         }
         let quiet = progress.lock().unwrap().elapsed();
         let limit = if *ready.lock().unwrap() {
-            h.case_timeout
+            case_limit
         } else {
             start_limit
         };
@@ -238,6 +283,7 @@ fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
     let stderr = err_reader.join().unwrap_or_default();
     let lines = std::mem::take(&mut *lines.lock().unwrap());
     let ready = *ready.lock().unwrap();
+    let slowest = *slowest.lock().unwrap();
     #[cfg(unix)]
     let signal = {
         use std::os::unix::process::ExitStatusExt;
@@ -253,6 +299,7 @@ fn spawn_once(h: &Harness, input: String) -> Result<RunOnce> {
         code: status.code(),
         ready,
         timed_out,
+        slowest,
     })
 }
 
@@ -290,4 +337,24 @@ pub fn tail(s: &str, n: usize) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let start = lines.len().saturating_sub(n);
     lines[start..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_timeouts_get_less_time_but_slow_answers_enough() {
+        let s = Duration::from_secs;
+        let mut h = Harness::new("x", vec![]);
+        assert_eq!(h.limit(50, s(0)), s(10));
+        h.impatient = true;
+        assert_eq!(h.limit(PATIENCE - 1, s(0)), s(10));
+        assert_eq!(h.limit(PATIENCE, Duration::from_millis(3)), s(1));
+        assert_eq!(
+            h.limit(PATIENCE, Duration::from_millis(900)).as_millis(),
+            4500
+        );
+        assert_eq!(h.limit(PATIENCE, s(7)), s(10));
+    }
 }

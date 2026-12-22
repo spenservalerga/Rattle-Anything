@@ -7,7 +7,9 @@ index and out-of-bounds pointer becomes either a panic (L0) or a proof goal (L1 
 
 `bridge FILE.c FN` reads the function's definition and builds a harness with `cc` that
 `#include`s the file (a `main` in it is renamed out of the way), so `static` functions work.
-The original must compile on its own with the C standard library.
+The original must compile from its one file, the headers it includes and the C standard library.
+Other functions of the file may call into the rest of its library, as long as this one doesn't.
+Typedefs and macros in its headers are followed (`uLong`, `API(int)`).
 
 | C parameter | Rattle |
 | --- | --- |

@@ -60,7 +60,7 @@ struct Func {
 pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     let mut files = Vec::new();
     walk(root, &mut files);
-    let mut funcs: Vec<(PathBuf, String, Func, String)> = Vec::new();
+    let mut funcs: Vec<(PathBuf, String, Func, std::rc::Rc<str>)> = Vec::new();
     let mut blockers: Vec<Blockers> = Vec::new();
     let mut other_langs: HashSet<&str> = HashSet::new();
     for f in &files {
@@ -91,6 +91,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
                 });
             }
         }
+        let text: std::rc::Rc<str> = text.into();
         for func in found {
             funcs.push((f.clone(), lang.to_string(), func, text.clone()));
         }
@@ -387,6 +388,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             }
             walk(&p, out);
         } else if !name.ends_with(".d.ts")
+            && !name.contains(".min.")
             && !name.contains(".test.")
             && !name.contains("_test.")
             && !name.starts_with("test_")
@@ -428,7 +430,19 @@ fn python_funcs(text: &str) -> Vec<Func> {
             .take_while(|c| *c == '_' || c.is_alphanumeric())
             .collect();
         let mut body = String::new();
-        for l2 in &lines[i + 1..] {
+        // A signature may go over several lines, its last one, `) -> int:`, at the def's indent.
+        let mut open = 0i32;
+        let mut first = i + 1;
+        for (k, l2) in lines[i..].iter().enumerate() {
+            let code = l2.split('#').next().unwrap_or("");
+            open += code.matches(['(', '[']).count() as i32;
+            open -= code.matches([')', ']']).count() as i32;
+            if open <= 0 {
+                first = i + k + 1;
+                break;
+            }
+        }
+        for l2 in &lines[first..] {
             let ind2 = l2.len() - l2.trim_start().len();
             if !l2.trim().is_empty() && ind2 <= indent {
                 break;

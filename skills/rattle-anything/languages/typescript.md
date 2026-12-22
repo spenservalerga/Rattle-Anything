@@ -1,7 +1,7 @@
 # TypeScript and JavaScript to Rattle
 
-Read this before porting a JS or TS function. The original must be exported from its module
-(named, or as a default function with the same name). TypeScript files run with Node 22.7 or
+Read this before porting a JS or TS function. The original is a function or class at its
+module's top level, exported or not. TypeScript files run with Node 22.7 or
 later, which strips the types (and transforms parameter properties and enums).
 
 ## Types
