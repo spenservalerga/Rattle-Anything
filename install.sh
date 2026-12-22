@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 #
-# RATTLE_ANYTHING_VERSION picks a release, such as v0.2.0 (default: the latest).
+# RATTLE_ANYTHING_VERSION picks a release, such as v0.2.1 (default: the latest).
 # RATTLE_ANYTHING_INSTALL_DIR picks the folder (default: ~/.local/bin).
 # RATTLE_ANYTHING_RELEASES points at another copy of the releases page, such as a mirror.
 set -eu
