@@ -44,8 +44,12 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.3.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
-Rust is still needed for previews, and proofs need Rattle itself: see
+`RATTLE_ANYTHING_VERSION=v0.4.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+Rust is still needed for previews.
+
+To check proofs as well, on x86-64 Linux, install
+[Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` and run
+`rattle-anything toolchain install`, which gets Rattle's source and compiler: see
 [Verify with Rattle](docs/verify-with-rattle.md).
 
 `selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
@@ -199,7 +203,7 @@ Rely on a port's contract from a program that Rattle verified.
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
 through `RATTLE_HOME` or `rattle-anything toolchain install`, which downloads Rattle's source and
-a compiler already built from it (not published yet, so bootstrap Rattle for now). [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
+a compiler already built from it. [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
 sets that up step by step, and `rattle-anything explain proofs` collects what answered the
 goals of the proved examples. Proofs take minutes to check, and bootstrapping Rattle yourself takes
 4-6 hours, so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
@@ -301,9 +305,8 @@ checks them all, and passes only if each does. One lock covers every unit's cont
 ## Agents
 
 `rattle-anything setup` connects the coding agents it finds: Claude Code, Codex, Cursor, Gemini
-CLI and OpenCode. (It is newer than 0.3.0: until the next release, install from the main
-branch.) Each gets the MCP server in its user settings and the skill in its skills folder.
-Restart the agent afterwards.
+CLI and OpenCode. Each gets the MCP server in its user settings and the skill in its skills
+folder. Restart the agent afterwards.
 
 ```sh
 rattle-anything setup --dry-run           # what would change; writes nothing

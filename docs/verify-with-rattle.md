@@ -24,9 +24,6 @@ missing.
 rattle-anything toolchain install
 ```
 
-> The compiler isn't published yet, so the download fails for now. Until it is, build it as below,
-> or pass `--from` a compiler that `toolchain/build.sh` made.
-
 This needs Git, curl, tar and xz. It downloads Rattle's source from Anthropic's repository and a
 compiler that this project built from that source, and puts them in
 `~/.local/share/rattle-anything/toolchain` (or under `XDG_DATA_HOME`). The commit of the source and

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-22)
 
 ### Added
 
@@ -8,12 +8,10 @@
   Codex, Cursor, Gemini CLI and OpenCode, whichever it finds, and `setup --remove` takes them
   out. It changes only its own entry, keeps a copy of each settings file, and leaves a file it
   can't read alone. `--dry-run` shows what would change.
-
 - **`toolchain install` gets Rattle without the bootstrap.** It installs Rattle's source and a
   compiler already built from it, in place of building one for 4-6 hours. It accepts only the
   commit and the compiler, by SHA-256, that this release names. The other commands then find Rattle
   without `RATTLE_HOME`, which still comes first. `toolchain status` checks the installed files.
-  (The compiler isn't published yet, so for now it needs `--from`.)
 
 ### Changed
 
