@@ -84,7 +84,7 @@ pub fn doctor(dir: Option<&Path>) -> Report {
     let home: Option<PathBuf> = project
         .as_ref()
         .and_then(|p| p.rattle_home())
-        .or_else(|| std::env::var_os("RATTLE_HOME").map(PathBuf::from));
+        .or_else(crate::toolchain::rattle_home);
     let home_ok = home
         .as_ref()
         .is_some_and(|h| h.join("rattle").is_dir() && h.join("antt").is_dir());
@@ -94,7 +94,7 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         detail: match &home {
             Some(h) if home_ok => h.display().to_string(),
             Some(h) => format!("{} has no rattle/ and antt/ folders", h.display()),
-            None => "unset: git clone https://github.com/anthropics/rattle and export RATTLE_HOME=/path/to/rattle".into(),
+            None => "unset, and no toolchain is installed: `rattle-anything toolchain install`, or git clone https://github.com/anthropics/rattle and export RATTLE_HOME=/path/to/rattle".into(),
         },
         needed_for: "Rattle builds",
     });
@@ -115,8 +115,8 @@ pub fn doctor(dir: Option<&Path>) -> Report {
             {
                 "bootstrapping: its stage-1 compiler is built, which is enough for `--runner unproved`; proofs wait for build/rattle".into()
             }
-            (Some(_), false) => "not bootstrapped: (cd $RATTLE_HOME/antt && rustup target add x86_64-unknown-linux-musl) && (cd $RATTLE_HOME/rattle && ./bootstrap.sh), 4-6 hours on 12 cores".into(),
-            (None, _) => "needs RATTLE_HOME".into(),
+            (Some(_), false) => "not bootstrapped: `rattle-anything toolchain install` fetches one, or (cd $RATTLE_HOME/antt && rustup target add x86_64-unknown-linux-musl) && (cd $RATTLE_HOME/rattle && ./bootstrap.sh), 4-6 hours on 12 cores".into(),
+            (None, _) => "comes with `rattle-anything toolchain install`".into(),
         },
         needed_for: "Rattle builds and proofs (`--runner rattle`), and `--runner unproved`",
     });
@@ -185,7 +185,7 @@ pub fn doctor(dir: Option<&Path>) -> Report {
             name: "MODULE.bazel",
             ok: !placeholder,
             detail: if placeholder {
-                "points at a placeholder: set RATTLE_HOME, then `rattle-anything bridge --refresh .`".into()
+                "points at a placeholder: run `rattle-anything toolchain install` or set RATTLE_HOME, then `rattle-anything bridge --refresh .`".into()
             } else {
                 "points at Rattle".into()
             },

@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_rattle-anything"))
+    let mut c = Command::new(env!("CARGO_BIN_EXE_rattle-anything"));
+    // Not the toolchain that this machine may have installed.
+    c.env("XDG_DATA_HOME", "/nonexistent/data");
+    c
 }
 
 fn has(program: &str) -> bool {
@@ -1607,4 +1610,63 @@ fn setup_writes_a_server_that_the_agent_can_start() {
             .contains("rattle-anything")
     );
     assert!(!home.path().join(".codex/skills/rattle-anything").exists());
+}
+
+#[test]
+fn an_installed_toolchain_is_found_and_rattle_home_comes_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lock = std::fs::read_to_string(repo().join("toolchain/rattle.lock")).unwrap();
+    let commit = lock
+        .lines()
+        .find_map(|l| l.strip_prefix("commit="))
+        .unwrap();
+    let data = tmp.path().join("data");
+    let installed = data.join("rattle-anything/toolchain").join(&commit[..12]);
+    let bridge = |out: &str, home: Option<&Path>| {
+        let mut c = bin();
+        c.args([
+            "bridge",
+            "--sig",
+            "fn f(x: u8) -> u8",
+            "--original-cmd",
+            "true",
+        ])
+        .args(["--out", out, "f"])
+        .env("XDG_DATA_HOME", &data)
+        .env_remove("RATTLE_HOME")
+        .current_dir(tmp.path());
+        if let Some(h) = home {
+            c.env("RATTLE_HOME", h);
+        }
+        let o = c.output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let module = std::fs::read_to_string(tmp.path().join(out).join("MODULE.bazel")).unwrap();
+        (text(&o), module)
+    };
+    let (said, module) = bridge("before", None);
+    assert!(said.contains("toolchain install"), "{said}");
+    assert!(module.contains("/path/to/rattle"), "{module}");
+    // A folder without a compiler isn't an installed toolchain.
+    std::fs::create_dir_all(installed.join("rattle/build")).unwrap();
+    assert!(bridge("empty", None).1.contains("/path/to/rattle"));
+    std::fs::write(installed.join("rattle/build/rattle"), "").unwrap();
+    let (said, module) = bridge("after", None);
+    assert!(!said.contains("toolchain install"), "{said}");
+    assert!(module.contains(installed.to_str().unwrap()), "{module}");
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let (_, module) = bridge("chosen", Some(&other));
+    assert!(module.contains(other.to_str().unwrap()), "{module}");
+    // An empty file isn't the compiler, and the check says so.
+    let o = bin()
+        .args(["toolchain", "status"])
+        .env("XDG_DATA_HOME", &data)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        text(&o).contains("isn't the expected compiler"),
+        "{}",
+        text(&o)
+    );
 }

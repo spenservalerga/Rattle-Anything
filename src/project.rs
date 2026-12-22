@@ -393,7 +393,7 @@ impl Project {
             .rattle_home
             .as_ref()
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("RATTLE_HOME").map(PathBuf::from))
+            .or_else(crate::toolchain::rattle_home)
     }
 }
 

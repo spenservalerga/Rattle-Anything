@@ -192,12 +192,13 @@ How the port is run:
 
   rattle    `bazel build //harness` builds the port with Rattle's own compiler and runs it.
             The gate then runs `bazel build //:port`, which checks every proof. Needs
-            RATTLE_HOME, a bootstrapped compiler and Bazel. This is what the gate trusts.
+            Bazel, and Rattle from `rattle-anything toolchain install` or a bootstrapped one
+            that RATTLE_HOME names. This is what the gate trusts.
   unproved  Rattle's own compiler builds the port and the harness step by step, as Rattle's
             bootstrap does (interface, codegen-interface, object, then `link --unproved`),
             without Bazel, and runs it: Rattle's dialect and semantics, but no proof is
-            checked. Needs a compiler (RATTLE_COMPILER, the one in RATTLE_HOME, or `rattle`
-            on the PATH; the stage-1 bootstrap compiler works) and RATTLE_HOME for the
+            checked. Needs a compiler (RATTLE_COMPILER, the one in the Rattle folder, or
+            `rattle` on the PATH; the stage-1 bootstrap compiler works) and that folder for the
             standard library's sources, compiled once per compiler into the user's cache
             (RATTLE_ANYTHING_CACHE to move it). The gate never passes on it.
   preview   rattle-anything removes contracts, ghost code, prove! and Rattle's marks, and

@@ -23,6 +23,7 @@ mod sig;
 mod source;
 mod status;
 mod strip;
+mod toolchain;
 mod wire;
 
 use anyhow::{Result, bail};
@@ -73,7 +74,7 @@ enum Cmd {
         /// The crate's folder (default: rattle/<function>-rt).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// The folder of Rattle's repository (default: $RATTLE_HOME).
+        /// The folder of Rattle's repository (default: $RATTLE_HOME, or the installed toolchain).
         #[arg(long)]
         rattle_home: Option<PathBuf>,
         /// Any command that speaks the wire format, for languages without a built-in harness.
@@ -229,6 +230,26 @@ enum Cmd {
         #[arg(long)]
         command: Option<String>,
     },
+    /// Install Rattle's source and its compiler, already built, to check proofs with.
+    Toolchain {
+        #[command(subcommand)]
+        command: ToolchainCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum ToolchainCmd {
+    /// Download the version of Rattle that this release supports, check it, and install it.
+    Install {
+        /// The compiler, or the archive with it: an https URL or a file (default: this project's build).
+        #[arg(long)]
+        from: Option<String>,
+        /// Say what would be installed, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Say where the toolchain is, and check that it is as it was installed.
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -514,6 +535,12 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             remove,
             dry_run,
         })?,
+        Cmd::Toolchain { command } => match command {
+            ToolchainCmd::Install { from, dry_run } => {
+                toolchain::install(from.as_deref(), dry_run)?
+            }
+            ToolchainCmd::Status => toolchain::status()?,
+        },
         Cmd::Mcp => {
             mcp::serve()?;
             return Ok(None);
