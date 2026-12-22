@@ -129,7 +129,7 @@ The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `
 `record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
-restart the agent.
+`rattle-anything setup` (in versions after 0.3.0) to add the MCP tools, then restart the agent.
 
 Languages without a built-in harness (Java, Ruby...) can still be ported: a whole program
 needs only `--program-cmd "ruby tool.rb"`, and for a function, write a small

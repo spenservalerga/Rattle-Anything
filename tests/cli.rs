@@ -1546,3 +1546,65 @@ fn install_script_installs_a_checked_release() {
     assert!(text(&out).contains("checksum mismatch"), "{}", text(&out));
     assert!(!other.join("rattle-anything").exists());
 }
+
+#[test]
+fn setup_writes_a_server_that_the_agent_can_start() {
+    use std::io::Write;
+    let home = tempfile::tempdir().unwrap();
+    let setup = |args: &[&str]| {
+        let mut c = bin();
+        for v in [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "GEMINI_CLI_HOME",
+            "XDG_CONFIG_HOME",
+        ] {
+            c.env_remove(v);
+        }
+        let o = c
+            .arg("setup")
+            .args(["--agent", "claude", "--agent", "codex"])
+            .args(args)
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    assert!(setup(&["--dry-run"]).contains("nothing is written"));
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    setup(&[]);
+
+    // Start it as Claude Code would, from the settings.
+    let settings = home.path().join(".claude.json");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    let entry = &v["mcpServers"]["rattle-anything"];
+    let mut server = Command::new(entry["command"].as_str().unwrap())
+        .args(
+            entry["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap()),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(
+        server.stdin.take().unwrap(),
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
+    )
+    .unwrap();
+    let out = server.wait_with_output().unwrap();
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["result"]["serverInfo"]["name"], "rattle-anything");
+
+    setup(&["--remove"]);
+    assert!(
+        !std::fs::read_to_string(&settings)
+            .unwrap()
+            .contains("rattle-anything")
+    );
+    assert!(!home.path().join(".codex/skills/rattle-anything").exists());
+}
