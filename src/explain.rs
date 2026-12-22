@@ -214,13 +214,19 @@ const GATE: &str = "\
 `rattle-anything gate DIR` passes only when every step passes:
 
   level      the source reaches the level that the manifest claims
-  lint       no lint errors: no proved = False, unproved or unlisted axioms on //:port, no
-             extern contracts, no axiom in specs, no vacuous requires, no todo!()
-  contract   at L3, the contract and specs are unchanged since the user locked them
+  lint       no lint errors: the build files and harness are the generated ones, with no
+             axioms the user didn't allow, no extern contracts, no axiom in specs, no vacuous
+             requires, no todo!()
+  contract   at L3, the contract, specs/, lemmas/ and the constants and types they name are
+             unchanged since the user locked them
   recorded   every recorded case matches the original
-  domain     the inputs left out of the port's domain are as many as the user accepted
+  domain     the inputs where the original fails, overflows or times out are as many as the
+             user accepted (contract lock --accept-excluded N)
   held-out   fresh inputs from another seed, and nudges of recorded ones, match too
   proofs     `bazel build //:port` checks every proof (rattle runner only)
+  requires   if the port has a `requires`: Rattle proves that it allows every recorded input
+             that the original answers, but for as many as the user accepted (contract lock
+             --accept-refused N; rattle runner only)
 
 What a pass means: Rattle checked the locked contract for every input, and the port agreed
 with the original on every input tried. What it doesn't mean: that the contract says

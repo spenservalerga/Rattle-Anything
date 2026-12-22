@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### Fixed
+
+Ways that a wrong or weaker port could pass the gate:
+
+- **Skipped proofs.** Lint looked for `proved = False`, so `proved = not True` passed. The gate
+  now takes only the build files and harness that the tool generates. If it refuses yours, run
+  `bridge --refresh DIR`.
+- **A `requires` that leaves out inputs the original answers.** Even `requires { x < x }`
+  passed. A new `requires` step has Rattle prove that each such recorded input is allowed. The
+  user can accept some with `contract lock --accept-refused N`.
+- **Changes that the contract lock missed:** constants and types that the contract names,
+  `lemmas/`, and any clause after a `spec`, a `where` or a starred clause such as `requires*`.
+  A lock on a contract that names such an item, or on a port with `lemmas/`, needs the user's
+  review again.
+- **Inputs where the original timed out** weren't reported. They now count with those where it
+  fails (`--accept-excluded`), and held-out inputs that mostly time out fail.
+
+Also:
+
+- **`mutate` works in a copy**, so stopping it no longer leaves a planted bug in the port. A
+  mutant that doesn't compile is marked `invalid`, not `killed`.
+- **The port is no longer called outside its `requires`** where the original fails. A proved
+  port has no check left there, so it could crash, and a correct port couldn't pass.
+
 ### Changed
 
 - **Installs as `rattle-anything-cli`** from crates.io: `cargo install rattle-anything-cli`.

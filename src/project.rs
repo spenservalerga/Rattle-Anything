@@ -92,7 +92,7 @@ pub struct Original {
     pub args: Vec<Vec<String>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Lock {
     pub hash: String,
     /// The contract as it was reviewed.
@@ -106,6 +106,10 @@ pub struct Lock {
     /// The same as `accepted_excluded`, for each unit after the first, by name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub accepted_units: std::collections::BTreeMap<String, usize>,
+    /// Recorded inputs that the original answers but a unit's `requires` isn't shown to allow,
+    /// by unit. Only the user sets this.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub accepted_refused: std::collections::BTreeMap<String, usize>,
 }
 
 /// A function of the original and its port, after the project's first.
@@ -269,6 +273,16 @@ impl Project {
                 .copied()
                 .unwrap_or(0)
         }
+    }
+
+    /// How many answered inputs the user let this view's `requires` refuse.
+    pub fn accepted_refused(&self) -> usize {
+        self.manifest
+            .lock
+            .as_ref()
+            .and_then(|l| l.accepted_refused.get(&self.manifest.unit))
+            .copied()
+            .unwrap_or(0)
     }
 
     pub fn save(&self) -> Result<()> {

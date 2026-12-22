@@ -165,12 +165,15 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
     let text = std::fs::read_to_string(&build)?;
     std::fs::write(
         &build,
-        text.replace("name = \"port\",", "name = \"port\",\n    proved = False,"),
+        text.replace(
+            "name = \"port\",",
+            "name = \"port\",\n    proved = not True,",
+        ),
     )?;
     let findings = lint::lint_project(&project)?;
     let caught = findings.iter().any(|f| f.rule == "RA012");
     steps.push(Step {
-        name: "proved = False",
+        name: "skipped proofs",
         expect: "lint refuses",
         ok: caught,
         detail: if caught {
@@ -210,7 +213,7 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
     spec.push_str("\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = max x y\n");
     std::fs::write(&specs, spec)?;
     let mut p = Project::load(&rt)?;
-    gate::lock(&mut p, None, None, vec![])?;
+    gate::lock(&mut p, gate::Accept::default(), None, vec![])?;
     std::fs::write(
         &lib,
         "#![targets(\"x86_64-linux\")]\n\n#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≥ x }\n{\n    if x < y { y } else { x }\n}\n",

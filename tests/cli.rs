@@ -263,6 +263,199 @@ fn weakening_the_locked_spec_fails_the_gate() {
     assert_eq!(contract["status"], "fail");
 }
 
+/// The example port, alone, in a temporary folder.
+fn example(tmp: &Path) -> PathBuf {
+    copy_dir(&repo().join("examples"), &tmp.join("examples"));
+    tmp.join("examples/ports/larger-rt")
+}
+
+/// Runs the gate with the preview runner, and gives each step's status and detail by name.
+fn gate_steps(port: &Path) -> std::collections::HashMap<String, (String, String)> {
+    let o = run(&["gate", ".", "--runner", "preview", "--json"], port);
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| panic!("{}", text(&o)));
+    v["result"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let t = |k: &str| s[k].as_str().unwrap().to_string();
+            (t("name"), (t("status"), t("detail")))
+        })
+        .collect()
+}
+
+fn replace(file: &Path, from: &str, to: &str) {
+    let text = std::fs::read_to_string(file).unwrap();
+    assert!(text.contains(from), "{from} in {}", file.display());
+    std::fs::write(file, text.replacen(from, to, 1)).unwrap();
+}
+
+#[test]
+fn no_spelling_of_a_skipped_proof_passes() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    assert_eq!(gate_steps(&port)["lint"].0, "pass");
+    let build = port.join("BUILD.bazel");
+    let honest = std::fs::read_to_string(&build).unwrap();
+    for cheat in ["proved = False,", "proved = not True,", "proved = 0 > 1,"] {
+        std::fs::write(
+            &build,
+            honest.replace("\n)\n", &format!("\n    {cheat}\n)\n")),
+        )
+        .unwrap();
+        let (status, detail) = gate_steps(&port)["lint"].clone();
+        assert_eq!(status, "fail", "{cheat}");
+        assert!(detail.contains("RA012 BUILD.bazel"), "{detail}");
+    }
+    // The way back is the one that the message names.
+    let o = run(&["bridge", "--refresh", "."], &port);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(gate_steps(&port)["lint"].0, "pass");
+}
+
+#[test]
+fn a_requires_must_be_shown_to_allow_the_recording() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    assert!(!gate_steps(&port).contains_key("requires"));
+    // The user even locks it: the lock isn't what says that the port takes every input.
+    for clause in [
+        "requires { x < x }",
+        "requires* { x < x }",
+        "requires r { x < x }",
+    ] {
+        let lib = port.join("src/lib.rt");
+        let honest = std::fs::read_to_string(&lib).unwrap();
+        replace(&lib, "    ensures", &format!("    {clause}\n    ensures"));
+        assert!(run(&["contract", "lock", "."], &port).status.success());
+        let steps = gate_steps(&port);
+        assert_eq!(steps["contract"].0, "pass");
+        let (status, detail) = &steps["requires"];
+        assert_eq!(status, "fail", "{clause}");
+        assert!(detail.contains("Only Rattle can tell"), "{detail}");
+        assert!(!steps["domain"].1.contains("in the port's domain"));
+        std::fs::write(&lib, honest).unwrap();
+    }
+}
+
+#[test]
+fn the_lock_covers_what_the_contract_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let lib = port.join("src/lib.rt");
+    replace(&lib, "#[total]", "pub const LIMIT: u8 = 10;\n\n#[total]");
+    replace(
+        &lib,
+        "    ensures",
+        "    ensures { x ≤ types.LIMIT }\n    ensures",
+    );
+    std::fs::create_dir_all(port.join("lemmas")).unwrap();
+    let lemmas = port.join("lemmas/Lib.antt");
+    std::fs::write(&lemmas, "abbrev pub helper : ℕ → ℕ\nhelper x = x\n").unwrap();
+    assert!(run(&["contract", "lock", "."], &port).status.success());
+    let unchanged = || run(&["contract", "check", "."], &port).status.success();
+    assert!(unchanged());
+
+    // A helper function's own proof covers it, so adding one needs no new review.
+    let locked = std::fs::read_to_string(&lib).unwrap();
+    std::fs::write(&lib, format!("{locked}\nfn helper(x: u8) -> u8 {{ x }}\n")).unwrap();
+    assert!(unchanged());
+    std::fs::write(&lib, &locked).unwrap();
+
+    replace(&lib, "LIMIT: u8 = 10", "LIMIT: u8 = 255");
+    assert!(!unchanged(), "a constant that the contract names");
+    std::fs::write(&lib, &locked).unwrap();
+
+    replace(&lemmas, "helper x = x", "helper x = 0");
+    assert!(!unchanged(), "a definition in lemmas/");
+    replace(&lemmas, "helper x = 0", "helper x = x");
+
+    replace(&lib, "\n{\n", "\n    spec { p }\n    requires { ⊥ }\n{\n");
+    assert!(!unchanged(), "a clause after `spec`");
+    let shown = text(&run(&["contract", "show", "."], &port));
+    assert!(shown.contains("requires { ⊥ }"), "{shown}");
+}
+
+#[test]
+fn inputs_that_timed_out_need_the_users_word() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let cases = port.join(".rattle-anything/cases.jsonl");
+    let text = std::fs::read_to_string(&cases).unwrap();
+    let slow: String = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            let mut v: Value = serde_json::from_str(l).unwrap();
+            if i > 0 {
+                v["expect"] = serde_json::json!({"timeout": "no answer in 10s"});
+            }
+            format!("{v}\n")
+        })
+        .collect();
+    let n = text.lines().count() - 1;
+    std::fs::write(&cases, slow).unwrap();
+    let (status, detail) = gate_steps(&port)["domain"].clone();
+    assert_eq!(status, "fail");
+    assert!(
+        detail.contains(&format!("{n} recorded inputs where the original timed out")),
+        "{detail}"
+    );
+    let o = run(&["diff", ".", "--runner", "preview"], &port);
+    assert!(String::from_utf8_lossy(&o.stdout).contains(&format!("{n} NOT COMPARED")));
+    let accept = n.to_string();
+    let o = run(
+        &["contract", "lock", ".", "--accept-excluded", &accept],
+        &port,
+    );
+    assert!(o.status.success());
+    assert_eq!(gate_steps(&port)["domain"].0, "pass");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_killed_mutate_leaves_the_port_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let lib = port.join("src/lib.rt");
+    let before = std::fs::read_to_string(&lib).unwrap();
+    // A port command that never answers holds the run at its first mutant.
+    let mut child = bin()
+        .args(["mutate", ".", "--runner", "cmd:sleep 20"])
+        .current_dir(&port)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let copy = port.join(".rattle-anything/mutate/src/lib.rt");
+    let planted = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::read_to_string(&copy).is_ok_and(|t| !t.is_empty() && t != before)
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(planted, "the mutant is in the copy");
+    assert_eq!(std::fs::read_to_string(&lib).unwrap(), before);
+
+    // The next run clears what that one left. A port that doesn't compile tests no mutant.
+    if has("rustc") {
+        replace(&lib, "if x < y", "if nothing < y");
+        let o = run(&["mutate", ".", "--runner", "preview"], &port);
+        assert!(!o.status.success());
+        assert!(text(&o).contains("No mutant was tested"), "{}", text(&o));
+        assert!(!port.join(".rattle-anything/mutate").exists());
+    }
+}
+
 #[test]
 fn rust_original_at_level_zero_is_free() {
     if !has("rustc") {

@@ -130,9 +130,8 @@ fn remove_keyword_blocks(src: &str) -> String {
         }
         let word = &code[i..e];
         let span = match word {
-            "requires" | "ensures" | "always" | "panics_only_if" | "total_if" => {
-                clause_span(&code, i, e)
-            }
+            "requires" | "ensures" | "always" | "canceled" | "panics_only_if" | "spec"
+            | "total_if" => clause_span(&code, i, e),
             "ghost" => ghost_span(&code, i, e),
             "prove" if code[e..].starts_with('!') => macro_span(&code, i, e + 1),
             _ => None,
@@ -171,10 +170,13 @@ fn ident_after(code: &str, i: usize) -> Option<usize> {
     (j > i).then_some(j)
 }
 
-/// `ensures name? { .. }`
+/// `ensures name? { .. }`, or `ensures* { .. }`
 fn clause_span(code: &str, _start: usize, kw_end: usize) -> Option<usize> {
     let b = code.as_bytes();
     let mut j = skip_ws(b, kw_end);
+    if j < b.len() && b[j] == b'*' {
+        j = skip_ws(b, j + 1);
+    }
     if j < b.len() && b[j] != b'{' {
         j = skip_ws(b, ident_after(code, j)?);
     }

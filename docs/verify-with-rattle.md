@@ -88,6 +88,16 @@ The behavior steps build the harness with Rattle through Bazel and replay the re
 `proofs` step runs `bazel build //:port`, which checks every proof and lists any axioms the
 build assumed; the gate refuses axioms the user didn't accept at the lock.
 
+A port with a `requires` gets one more step. A proof takes the `requires` as given, so the gate
+writes a crate that calls the port with each recorded input the original answers, and has Rattle
+prove that each call is allowed:
+
+```text
+FAIL  requires  `larger`: the original answers 120 recorded inputs, and Rattle can't show that `requires` allows 56 of them; the user accepted 0
+                - larger(0, 0)
+                ...
+```
+
 Then plant bugs and see each one refused:
 
 ```sh

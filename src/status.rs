@@ -177,8 +177,12 @@ pub fn status(project: &Project) -> Result<Report> {
     } else if last_gate.as_ref().is_some_and(|g| {
         g["runner"] != "rattle"
             && g["steps"].as_array().is_some_and(|s| {
-                s.iter()
-                    .all(|x| x["status"] == "pass" || x["name"] == "proofs")
+                s.iter().all(|x| {
+                    x["status"] == "pass"
+                        || x["name"]
+                            .as_str()
+                            .is_some_and(|n| gate::NEEDS_RATTLE.contains(&n))
+                })
             })
     }) {
         format!(

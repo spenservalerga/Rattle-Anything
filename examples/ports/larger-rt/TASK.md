@@ -32,4 +32,5 @@ rattle-anything gate .              # done only when this passes
 - Every loop needs an invariant in `proofs/Invariants.antt`; a `while` in total code also needs a measure.
 - Structs and enums are linear unless they `#[derive(Drop)]`.
 - Clauses are AnTT: `length xs.now`, not `xs.len()`; `≡`, not `==`; `x <ℤ pos 100` for signed values.
+- In a spec's body, test signed values with `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ` (from `RattleIntegers.Integer`), which give a `Bool` for `cond`; `<ℤ` is a type, for clauses and proofs.
 - Read the `rattle` skill (rattle/skills/rattle/SKILL.md in Rattle's repository) before writing contracts or proofs.
