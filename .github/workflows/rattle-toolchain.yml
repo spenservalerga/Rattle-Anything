@@ -1,0 +1,90 @@
+name: Rattle toolchain
+
+# Builds Rattle's compiler from Anthropic's source, and checks that it is, byte for byte, the one
+# that toolchain/rattle.lock names. Started by hand, and it publishes nothing: the compiler is an
+# artifact of the run. It takes several hours, and a job may take 6, so the parts are separate.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: rattle-toolchain
+
+jobs:
+  stage1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - &prepare
+        name: Make room, and add swap
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          sudo fallocate -l 16G /rattle.swap
+          sudo chmod 600 /rattle.swap
+          sudo mkswap /rattle.swap
+          sudo swapon /rattle.swap
+          free -g
+          df -h /
+          toolchain/build.sh fetch "$RUNNER_TEMP/rattle"
+      - &stage1
+        name: Stages 0 and 1
+        run: toolchain/build.sh stage1 "$RUNNER_TEMP/rattle" 290
+      - &pack
+        name: Pack stage 1
+        run: tar -C "$RUNNER_TEMP/rattle/rattle/build" -cf - stage1 | zstd -T0 -3 -o stage1.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage1-first
+          path: stage1.tar.zst
+          compression-level: 0
+          retention-days: 5
+
+  # Goes on where the first job stopped, and does nothing if that finished.
+  stage1-rest:
+    needs: stage1
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - *prepare
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage1-first
+      - &unpack
+        name: Unpack stage 1
+        run: |
+          mkdir -p "$RUNNER_TEMP/rattle/rattle/build"
+          zstd -dc stage1.tar.zst | tar -C "$RUNNER_TEMP/rattle/rattle/build" -xf -
+          rm stage1.tar.zst
+      - *stage1
+      - *pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stage1
+          path: stage1.tar.zst
+          compression-level: 0
+          retention-days: 5
+
+  finish:
+    needs: stage1-rest
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - *prepare
+      - uses: actions/download-artifact@v4
+        with:
+          name: stage1
+      - *unpack
+      - name: Stages 2 to 5
+        run: toolchain/build.sh finish "$RUNNER_TEMP/rattle" out
+      # Also when the compiler isn't the expected one, to compare the two.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: rattle-toolchain
+          path: out/
+          retention-days: 30
