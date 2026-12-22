@@ -100,11 +100,14 @@ a preview result as verified.
   Rattle prove it for each recorded one. If it names inputs, weaken the `requires`. If the port
   can't take them, tell the user which and why: only they accept them (`--accept-refused N`).
 - **The contract lock is the user's decision.** `rattle-anything contract lock` records the
-  contract, `specs/`, `lemmas/` and the constants and types they name as reviewed, how many
+  contract, `specs/`, `lemmas/`, the constants and types they name, and the original (its
+  file, function and command) as reviewed, how many
   recorded inputs the port may leave out of its domain (`--accept-excluded N` where the
-  original fails or times out, `--accept-refused N` where it answers), and any allowed axioms. Show the user `contract show`, ask
+  original fails or times out, `--accept-refused N` where it answers), and any allowed axioms.
+  The gate needs it from L1 up. Show the user `contract show`, ask
   them to review it, and let them run the lock. There is no MCP tool for it, on purpose.
-  After the lock, don't edit the contract or specs; the gate compares them with the lock.
+  After the lock, don't edit the contract, the specs, the original or the lock; the gate
+  compares them. Don't edit a recording either: the gate asks the original again.
 - **Where the original fails, decide with the user.** An exception, an abort, or a value that
   doesn't fit the Rattle type: at L0 the port panics there too; from L1 up it can't panic, so
   it either leaves those inputs out with a `requires` (the user accepts the count) or returns

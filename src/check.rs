@@ -426,6 +426,37 @@ pub fn run_port(
     runner::run(port, sig, &cases)
 }
 
+/// Recorded answers that the original doesn't give when it's asked again, so the recording was
+/// edited or is out of date. Held-out inputs can't show this, since they leave out what was
+/// recorded. Inputs with no recorded answer aren't asked: the user accepts those by count.
+pub fn stale_answers(project: &Project, recs: &[CaseRec]) -> Result<Vec<String>> {
+    let sig = project.sig()?;
+    let answered: Vec<CaseRec> = recs
+        .iter()
+        .filter(|r| matches!(r.expect, Outcome::Ok(_)))
+        .cloned()
+        .collect();
+    let now = runner::run(&runners::original(project)?, &sig, &as_cases(&answered))?;
+    Ok(answered
+        .iter()
+        .filter_map(|r| {
+            let g = now
+                .get(&r.id)
+                .cloned()
+                .unwrap_or(Outcome::Timeout("no answer".into()));
+            (compare(&sig, Level::Safe, &r.expect, &g) != Verdict::Match).then(|| {
+                format!(
+                    "- {}({}): recorded {}, but the original now gives {}",
+                    sig.name,
+                    render_args(&sig, &r.args),
+                    r.expect.describe(&sig),
+                    g.describe(&sig)
+                )
+            })
+        })
+        .collect())
+}
+
 /// For a program unit, the recorded cases replayed through its built shell, end to end: stdin
 /// and arguments in, stdout and status out. None for a function, or a `cmd:` runner.
 pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comparison>> {

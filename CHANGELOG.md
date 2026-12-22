@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+More ways that a wrong port could pass the gate:
+
+- **The contract lock didn't cover the original.** A port could be compared with another
+  function, file or command than the one the user reviewed. The lock now covers them, and
+  `contract show` prints them.
+- **Edits to the lock itself**, such as a higher count of accepted inputs, went unnoticed.
+- **An edited recording passed.** The gate now asks the original for each recorded answer again.
+
+### Changed
+
+- **L1 and L2 need a contract lock too.** Before, only L3 did.
+- **Locks from 0.2.1 and earlier need the user's review again**, since they don't say what the
+  port is compared with. Run `contract show`, then `contract lock`.
+- The docs say that a proved port is a library, and that Rattle runs some checks only on a
+  whole program.
+
 ## 0.2.1 (2026-12-22)
 
 ### Fixed

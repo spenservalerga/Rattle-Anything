@@ -105,7 +105,7 @@ The loop for one unit:
   rattle-anything lint DIR                           Rattle traps
   (cd DIR && bazel run //:port.dev)                  open proof goals, with their facts
   rattle-anything diff DIR                           through Rattle's own build
-  rattle-anything contract lock DIR                  L3: the user reviews and locks
+  rattle-anything contract lock DIR                  L1 up: the user reviews and locks
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
 
@@ -217,9 +217,9 @@ const GATE: &str = "\
   lint       no lint errors: the build files and harness are the generated ones, with no
              axioms the user didn't allow, no extern contracts, no axiom in specs, no vacuous
              requires, no todo!()
-  contract   at L3, the contract, specs/, lemmas/ and the constants and types they name are
-             unchanged since the user locked them
-  recorded   every recorded case matches the original
+  contract   from L1 up, the user locked the contract, and it, specs/, lemmas/, the constants
+             and types they name, and the original are unchanged since
+  recorded   every recorded case matches the original, which still gives the recorded answers
   domain     the inputs where the original fails, overflows or times out are as many as the
              user accepted (contract lock --accept-excluded N)
   held-out   fresh inputs from another seed, and nudges of recorded ones, match too
@@ -231,5 +231,9 @@ const GATE: &str = "\
 What a pass means: Rattle checked the locked contract for every input, and the port agreed
 with the original on every input tried. What it doesn't mean: that the contract says
 everything the original does. Read it, and run `mutate --proofs` to see what it lets through.
-Rattle's own trusted base and known holes still apply (rattle/docs/THREAT_MODEL.md).
+The lock shows accidents and careless edits. It isn't a signature: whoever can write
+rattle-anything.json can also run `contract lock`, so review a change to it like one to code.
+Rattle's own trusted base and known holes still apply (rattle/docs/THREAT_MODEL.md). One is
+that a port is a library, and some of Rattle's checks run only on a whole program: rely on
+its contract from a program that Rattle verified.
 ";

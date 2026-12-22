@@ -383,6 +383,95 @@ fn the_lock_covers_what_the_contract_names() {
 }
 
 #[test]
+fn the_lock_covers_the_original_and_itself() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let manifest = port.join("rattle-anything.json");
+    let locked = std::fs::read_to_string(&manifest).unwrap();
+    let originals = tmp.path().join("examples/originals");
+    assert_eq!(gate_steps(&port)["contract"].0, "pass");
+
+    // Another original, that a wrong port matches.
+    std::fs::copy(originals.join("larger.rs"), originals.join("other.rs")).unwrap();
+    replace(&originals.join("other.rs"), "x < y", "x > y");
+    replace(&manifest, "originals/larger.rs", "originals/other.rs");
+    let (status, detail) = gate_steps(&port)["contract"].clone();
+    assert_eq!(status, "fail");
+    assert!(detail.contains("+   file: other.rs, sha256"), "{detail}");
+    std::fs::write(&manifest, &locked).unwrap();
+
+    // The same original, changed.
+    let original = std::fs::read_to_string(originals.join("larger.rs")).unwrap();
+    replace(&originals.join("larger.rs"), "x < y", "x > y");
+    assert_eq!(gate_steps(&port)["contract"].0, "fail");
+    // Line endings are git's business.
+    std::fs::write(originals.join("larger.rs"), original.replace('\n', "\r\n")).unwrap();
+    assert_eq!(gate_steps(&port)["contract"].0, "pass");
+    std::fs::write(originals.join("larger.rs"), &original).unwrap();
+
+    // What the user accepted, changed by hand; and a lock that doesn't say what it covers.
+    replace(
+        &manifest,
+        "\"accepted_excluded\": 0",
+        "\"accepted_excluded\": 7",
+    );
+    let (status, detail) = gate_steps(&port)["contract"].clone();
+    assert_eq!(status, "fail");
+    assert!(detail.contains("was edited"), "{detail}");
+    // Locking again doesn't keep the edited count.
+    let o = run(&["contract", "lock", "."], &port);
+    assert!(text(&o).contains("nothing it accepted carries over"));
+    let relocked: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    assert_eq!(relocked["lock"]["accepted_excluded"], 0);
+    let mut old: Value = serde_json::from_str(&locked).unwrap();
+    old["lock"].as_object_mut().unwrap().remove("seal");
+    std::fs::write(&manifest, old.to_string()).unwrap();
+    assert!(
+        gate_steps(&port)["contract"]
+            .1
+            .contains("didn't record the original")
+    );
+
+    // Every level that proves something needs the lock.
+    old["lock"] = Value::Null;
+    old["level"] = "panic-free".into();
+    std::fs::write(&manifest, old.to_string()).unwrap();
+    assert_eq!(gate_steps(&port)["contract"].0, "fail");
+}
+
+#[test]
+fn an_edited_recording_fails_the_gate() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    // Wrong on one recorded input, with the recording edited to agree.
+    replace(
+        &port.join("src/lib.rt"),
+        "if x < y",
+        "if x == 7 && y == 0 { 0 } else if x < y",
+    );
+    replace(
+        &port.join(".rattle-anything/cases.jsonl"),
+        r#""args":[7,0],"expect":{"ok":7}"#,
+        r#""args":[7,0],"expect":{"ok":0}"#,
+    );
+    let steps = gate_steps(&port);
+    assert_eq!(steps["held-out"].0, "pass", "held-out inputs can't see it");
+    let (status, detail) = &steps["recorded"];
+    assert_eq!(status, "fail");
+    assert!(
+        detail.contains("larger(7, 0): recorded 0, but the original now gives 7"),
+        "{detail}"
+    );
+}
+
+#[test]
 fn inputs_that_timed_out_need_the_users_word() {
     if !has("rustc") {
         return;
