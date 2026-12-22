@@ -198,14 +198,15 @@ Rely on a port's contract from a program that Rattle verified.
 | `cmd:...` | any command that speaks the [wire format](#other-languages) | behavior only |
 
 `auto`, the default, uses `rattle` when Bazel and a bootstrapped Rattle compiler are found
-through `RATTLE_HOME`. [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
+through `RATTLE_HOME` or `rattle-anything toolchain install`, which downloads Rattle's source and
+a compiler already built from it (not published yet, so bootstrap Rattle for now). [Verifying ports with Rattle's toolchain](docs/verify-with-rattle.md)
 sets that up step by step, and `rattle-anything explain proofs` collects what answered the
-goals of the proved examples. Bootstrapping Rattle takes 4-6 hours on 12 cores with 32 GiB of memory,
-so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
+goals of the proved examples. Proofs take minutes to check, and bootstrapping Rattle yourself takes
+4-6 hours, so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
 disk cache (`~/.cache/rattle-anything/bazel`), so the standard library is proved once per
 compiler rather than once per port, but each port's Bazel output still holds a copy of the
 proved library, about 7 GB: `bazel clean --expunge` in a finished port gives it back. `unproved` needs the
-compiler but not Bazel: `RATTLE_COMPILER`, or the one in `RATTLE_HOME`, whose standard library
+compiler but not Bazel: `RATTLE_COMPILER`, or the one in the Rattle folder, whose standard library
 it compiles once per compiler into `~/.cache/rattle-anything` (`RATTLE_ANYTHING_CACHE` moves it).
 The bootstrap's first stage is enough (`build/stage1/bootstrap`, about a third of the
 bootstrap's time), so Rattle's own compiler can run a port's behavior long before proofs can be

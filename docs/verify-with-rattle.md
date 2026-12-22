@@ -10,15 +10,35 @@ shipped examples through it.
 | | |
 | --- | --- |
 | Machine | x86-64 Linux with AVX2 |
-| Memory | 32 GiB to bootstrap Rattle, 16 GiB to build ports. Less works with swap, slowly. |
-| Time | 4–6 hours to bootstrap on 12 cores; the first port's build then proves Rattle's standard library (17 minutes on the machine these notes come from), and later builds reuse it |
-| Disk | about 4.5 GB for Rattle's checkout after the bootstrap, 7 GB for the shared cache of the proved library, and about 7 GB of Bazel output per port |
+| Memory | 16 GiB to build ports, 32 GiB to bootstrap Rattle yourself. Less works with swap, slowly. |
+| Time | minutes to install the toolchain, or 4–6 hours to bootstrap it on 12 cores; the first port's build then proves Rattle's standard library (17 minutes on the machine these notes come from), and later builds reuse it |
+| Disk | about 1.1 GB for the installed toolchain, or 4.5 GB for Rattle's checkout after the bootstrap, 7 GB for the shared cache of the proved library, and about 7 GB of Bazel output per port |
 | Network | GitHub, for Rattle and Bazel's releases, and `bcr.bazel.build`, Bazel's module registry |
 
 `rattle-anything doctor` checks the machine, the tools and the toolchain, and says what is
 missing.
 
-## 1. Bootstrap Rattle
+## 1. Get Rattle
+
+```sh
+rattle-anything toolchain install
+```
+
+> The compiler isn't published yet, so the download fails for now. Until it is, build it as below,
+> or pass `--from` a compiler that `toolchain/build.sh` made.
+
+This needs Git, curl, tar and xz. It downloads Rattle's source from Anthropic's repository and a
+compiler that this project built from that source, and puts them in
+`~/.local/share/rattle-anything/toolchain` (or under `XDG_DATA_HOME`). The commit of the source and
+the SHA-256 of the compiler are part of the `rattle-anything` program, and nothing is installed if
+either differs. `rattle-anything toolchain status` checks them again later.
+
+You then trust that the compiler was built from that source. `toolchain/build.sh` in this
+repository is the script that builds it, the `Rattle toolchain` workflow runs it in public, and the
+result is the same, byte for byte, on any machine. So you can check it, or not depend on it, by
+building your own.
+
+### Or bootstrap it yourself
 
 ```sh
 git clone https://github.com/anthropics/rattle
@@ -45,6 +65,9 @@ releases from GitHub.
 
 ## 3. Point Rattle Anything at it
 
+An installed toolchain is found by itself. For your own bootstrap, set `RATTLE_HOME`, which comes
+before an installed one:
+
 ```sh
 export RATTLE_HOME=/path/to/rattle     # the repository, with rattle/ and antt/ in it
 rattle-anything doctor
@@ -58,7 +81,7 @@ rattle-anything doctor
 Ready for Rattle builds: diff, mutate and gate can check proofs.
 ```
 
-A port bridged with `RATTLE_HOME` set gets its paths in `MODULE.bazel` and `.bazelrc`. For a
+A port bridged when Rattle is there gets its paths in `MODULE.bazel` and `.bazelrc`. For a
 port made elsewhere, or one of the shipped examples, write them with:
 
 ```sh
@@ -126,6 +149,6 @@ pays to iterate on one goal at a time.
   --expunge` in a finished port gives the space back; the shared cache keeps the next build
   fast.
 - **Without Bazel.** `--runner unproved` needs only the compiler (`RATTLE_COMPILER`, or the one
-  in `RATTLE_HOME`). It compiles the standard library once per compiler into
+  that step 1 set up). It compiles the standard library once per compiler into
   `~/.cache/rattle-anything` and runs the behavior steps in Rattle's semantics. It never
   passes the gate, since it checks no proofs.

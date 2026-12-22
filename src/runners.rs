@@ -459,7 +459,7 @@ pub fn rattle_compiler(project: &Project) -> Option<PathBuf> {
 /// Rattle folder's sources once, into `.rattle-anything/unproved/library`.
 pub fn build_unproved(project: &Project, name: &str, root: &Path) -> Result<PathBuf> {
     let compiler = rattle_compiler(project).context(
-        "no Rattle compiler: bootstrap Rattle (its README), then set RATTLE_HOME to the folder that holds rattle/, or RATTLE_COMPILER to the compiler",
+        "no Rattle compiler: run `rattle-anything toolchain install`, or bootstrap Rattle (its README) and set RATTLE_HOME to the folder that holds rattle/, or RATTLE_COMPILER to the compiler",
     )?;
     let library = project
         .rattle_home()

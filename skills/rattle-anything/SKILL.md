@@ -77,8 +77,9 @@ operations, casts, and specs that prove.
 - `preview` strips contracts and ghost code and compiles with rustc, overflow checks on. Use
   it to get behavior right in seconds before proving. It never passes the gate.
 - `rattle` builds through Bazel with Rattle's compiler, and the gate then runs
-  `bazel build //:port` to check every proof. It needs `RATTLE_HOME` (a clone of
-  github.com/anthropics/rattle with a bootstrapped compiler, 4-6 hours to build) and Bazel.
+  `bazel build //:port` to check every proof. It needs Bazel and Rattle:
+  `rattle-anything toolchain install` downloads its source and compiler (about 1 GB, so ask the
+  user first), or `RATTLE_HOME` names a clone of github.com/anthropics/rattle that was bootstrapped.
 - `unproved` builds with Rattle's compiler step by step and links with `--unproved`, without
   Bazel: Rattle's dialect and semantics, no proofs. The stage-1 bootstrap compiler is enough
   (`RATTLE_COMPILER=$RATTLE_HOME/rattle/build/stage1/bootstrap`). It never passes the gate

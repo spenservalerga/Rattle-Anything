@@ -24,6 +24,8 @@ concurrency:
 
 jobs:
   build:
+    # A release of the compiler (toolchain-...) isn't one of the CLI. The other jobs need this one.
+    if: startsWith(github.ref_name, 'v')
     strategy:
       fail-fast: false
       matrix:

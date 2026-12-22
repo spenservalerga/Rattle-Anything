@@ -586,10 +586,10 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     let _ = writeln!(text, "  port       {}", dir.join(a.level.file()).display());
     let _ = writeln!(text, "  task       {}", dir.join("TASK.md").display());
     text.push_str(&type_notes(&a, &lang, &sig));
-    if rattle_home.is_none() {
+    if project.rattle_home().is_none() {
         let _ = writeln!(
             text,
-            "\nRATTLE_HOME isn't set, so MODULE.bazel has a placeholder path. Set it to the folder of Rattle's repository (with rattle/ and antt/) before a Rattle build."
+            "\nThere is no Rattle toolchain, so MODULE.bazel has a placeholder path. Before a Rattle build, run `rattle-anything toolchain install`, or set RATTLE_HOME to the folder of Rattle's repository (with rattle/ and antt/), then `rattle-anything bridge --refresh`."
         );
     }
     let _ = writeln!(text, "\nNext: rattle-anything record {}", dir.display());
