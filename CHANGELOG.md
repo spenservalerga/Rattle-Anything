@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`setup` connects your coding agents.** It adds the MCP server and the skill to Claude Code,
+  Codex, Cursor, Gemini CLI and OpenCode, whichever it finds, and `setup --remove` takes them
+  out. It changes only its own entry, keeps a copy of each settings file, and leaves a file it
+  can't read alone. `--dry-run` shows what would change.
+
+### Changed
+
+- JSON files that the CLI rewrites keep the order of their keys.
+
 ## 0.3.0 (2026-12-22)
 
 ### Fixed

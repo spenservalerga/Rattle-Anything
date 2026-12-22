@@ -18,6 +18,7 @@ mod runner;
 mod runners;
 mod scaffold;
 mod selftest;
+mod setup;
 mod sig;
 mod source;
 mod status;
@@ -212,6 +213,22 @@ enum Cmd {
     },
     /// Serve the same steps as MCP tools over stdio.
     Mcp,
+    /// Add the MCP server and the skill to the coding agents on this machine (Claude Code, Codex,
+    /// Cursor, Gemini CLI, OpenCode), or take them out with --remove.
+    Setup {
+        /// Only this agent; repeat for more (default: every agent found).
+        #[arg(long = "agent", value_enum)]
+        agents: Vec<setup::Agent>,
+        /// Take the server and the skill out again.
+        #[arg(long)]
+        remove: bool,
+        /// Say what would change, and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// The program the agents run with `mcp` (default: this executable's path).
+        #[arg(long)]
+        command: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -485,6 +502,18 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             }
         }
         Cmd::Selftest { keep } => selftest::run(keep)?,
+        Cmd::Setup {
+            agents,
+            remove,
+            dry_run,
+            command,
+        } => setup::setup(&setup::Options {
+            places: setup::Places::from_env()?,
+            agents,
+            command: command.map_or_else(setup::this_command, Ok)?,
+            remove,
+            dry_run,
+        })?,
         Cmd::Mcp => {
             mcp::serve()?;
             return Ok(None);

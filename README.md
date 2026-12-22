@@ -232,6 +232,7 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
 | `mcp` | Serves the same steps as MCP tools over stdio. |
+| `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
 
@@ -298,6 +299,26 @@ checks them all, and passes only if each does. One lock covers every unit's cont
 
 ## Agents
 
+`rattle-anything setup` connects the coding agents it finds: Claude Code, Codex, Cursor, Gemini
+CLI and OpenCode. (It is newer than 0.3.0: until the next release, install from the main
+branch.) Each gets the MCP server in its user settings and the skill in its skills folder.
+Restart the agent afterwards.
+
+```sh
+rattle-anything setup --dry-run           # what would change; writes nothing
+rattle-anything setup                     # every agent found
+rattle-anything setup --agent codex       # only this one; repeat for more
+rattle-anything setup --remove            # takes the server and the skill out again
+```
+
+It changes only its own entry, and leaves the first version of each settings file beside it as
+`<file>.rattle-anything.bak`. If it can't read a file (JSON with comments, say), it leaves the
+file alone and prints the entry to paste. The skill's files are replaced by this version's,
+unless the folder is a link. If you use the Claude Code plugin below, you don't need `setup`
+for Claude Code.
+
+Or connect an agent yourself:
+
 - **Skill.** [`skills/rattle-anything`](skills/rattle-anything/SKILL.md) follows the Agent
   Skills format. It tells an agent the loop, the ladder and the rules, and points it at
   Rattle's own `rattle` and `antt` skills for the proof language.
@@ -328,11 +349,13 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.2. What has been run:
+Version 0.3. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (88), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (101), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples with the preview runner, where every step but proofs must pass.
+- `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
+  Codex 0.179 and Claude Code 2.1 list it. Cursor hasn't been tried.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
   runner, Go 1.22 included.
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
