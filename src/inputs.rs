@@ -520,7 +520,9 @@ fn key(sig: &Signature, args: &[Value]) -> String {
 }
 
 /// `count` distinct argument lists: each parameter's edges against the others' first edge, a
-/// sample of edge combinations, then random draws.
+/// sample of edge combinations, then random draws. The source's constants are edges too, and a
+/// table has hundreds: the first two kinds take turns by parameter and leave room for the rest,
+/// so that every parameter varies.
 pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec<Vec<Value>> {
     let mut rng = Rng::new(seed);
     let mut seen = HashSet::new();
@@ -540,8 +542,13 @@ pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec
         return out;
     }
     // One parameter at a time across its edges.
-    for (pi, e) in edges.iter().enumerate() {
-        for v in e {
+    let longest = edges.iter().map(Vec::len).max().unwrap_or(0);
+    'edges: for k in 0..longest {
+        for (pi, e) in edges.iter().enumerate() {
+            let Some(v) = e.get(k) else { continue };
+            if out.len() * 2 >= count {
+                break 'edges;
+            }
             let args = edges
                 .iter()
                 .enumerate()
@@ -552,14 +559,14 @@ pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec
     }
     // Random combinations of edges.
     for _ in 0..count {
+        if out.len() * 4 >= count * 3 {
+            break;
+        }
         let args = edges
             .iter()
             .map(|e| e[rng.below(e.len() as u64) as usize].clone())
             .collect();
         push(args, &mut out);
-        if out.len() * 2 >= count {
-            break;
-        }
     }
     let mut attempts = 0;
     while out.len() < count && attempts < count * 20 {
@@ -876,6 +883,21 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         }
         let e = edge_values(&Ty::Int(IntKind::U8), &opts);
         assert!(!e.contains(&int_value(0xD800)));
+    }
+
+    #[test]
+    fn a_table_of_constants_leaves_room_for_every_parameter() {
+        let sig = Signature::parse("fn mix(a: i32, b: i32, c: u64) -> i64").unwrap();
+        let opts = Options {
+            consts: (1..200).map(|n| n * 7919).collect(),
+            ..Options::default()
+        };
+        let all = generate(&sig, 200, 1, &opts);
+        assert_eq!(all.len(), 200);
+        for i in 0..3 {
+            let distinct: HashSet<String> = all.iter().map(|a| a[i].to_string()).collect();
+            assert!(distinct.len() > 80, "parameter {i}: {}", distinct.len());
+        }
     }
 
     #[test]

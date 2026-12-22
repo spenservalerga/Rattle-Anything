@@ -588,7 +588,10 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
     let fresh = if project.is_program() {
         inputs::program_inputs(&project.manifest.original.args, count * 2, seed)
     } else {
-        inputs::generate(&sig, count * 2, seed, &opts)
+        // The random draws come last, and the recording has the edges already.
+        let mut fresh = inputs::generate(&sig, count * 2, seed, &opts);
+        fresh.reverse();
+        fresh
     };
     let mut inputs: Vec<(Vec<Value>, &str)> = fresh
         .into_iter()
