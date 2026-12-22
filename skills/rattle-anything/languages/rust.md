@@ -9,8 +9,9 @@ climb up the ladder, not a rewrite.
 where Rattle proves it memory safe with no contracts. Overflow and bad indices panic, as in a
 debug build of Rust, and a panic aborts: there is no unwinding and no `catch_unwind`.
 
-The original is recorded by compiling it with rustc and the same harness as the port, so it
-must build alone with `std`. The harness is a child module of the original's, so private
+The original is recorded by compiling it with rustc and the same harness as the port: alone if
+it builds that way, else in a copy of its crate, with the crate's other modules, dependencies and
+default features. The copy is in the port's folder, and the crate itself doesn't change. The harness is a child module of the original's, so private
 functions, fields and methods work as they are. A method is bridged as `Type.method`: the
 port starts from its body as a free function `type_method`, with the receiver as its first
 parameter, `self` renamed to match and `Self` spelled out. The type's associated consts it
@@ -22,8 +23,9 @@ compared by value, so a port must produce the same error, message included; `&mu
 are compared by their value after the call. Enums (unit, tuple and struct variants) are read
 from the file too; generic ones need a concrete copy in `--types`. The file's type aliases
 without parameters (`type Res = Result<usize, Oops>;`) are spelled out in the signature and
-in the port's copy of the body. If it needs crates, record it through a small program that
-speaks the wire format (`--original-cmd`).
+in the port's copy of the body. A function that only builds with a feature that isn't on by
+default, or in a procedural macro crate, needs a small program that speaks the wire format
+(`--original-cmd`).
 
 ## What changes from L1 up
 

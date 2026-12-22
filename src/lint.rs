@@ -886,7 +886,11 @@ pub fn lint_generated(project: &Project) -> Result<Vec<Finding>> {
                         })
                 })
                 || t.strip_prefix("build --disk_cache=")
-                    .is_some_and(|r| !r.contains(char::is_whitespace));
+                    .is_some_and(|r| !r.contains(char::is_whitespace))
+                || project
+                    .rattle_home()
+                    .and_then(|h| crate::scaffold::tmp_mount(&h))
+                    .is_some_and(|m| m == t);
             if !known {
                 add(
                     ".bazelrc",
@@ -1146,6 +1150,10 @@ pub fn pick(xs: &[u32], k: u32) -> Option<u32>
             (
                 ".bazelrc",
                 "try-import /tmp/fake/rattle/user.bazelrc\n".to_string(),
+            ),
+            (
+                ".bazelrc",
+                "build --sandbox_add_mount_pair=/tmp/fake:/tmp/rattle\n".to_string(),
             ),
             ("tools/bazel", "#!/bin/sh\n".to_string()),
             (".bazeliskrc", "BAZELISK_BASE_URL=https://x\n".to_string()),

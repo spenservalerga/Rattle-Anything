@@ -2,9 +2,11 @@
 
 ## Recording a Go original
 
-`bridge FILE.go Func` reads `func Func(...)` and copies the file into a throwaway module as
-package `main`, beside a generated harness, and builds it with `go build`. The original must
-build alone with the standard library. The port's function is named in snake case:
+`bridge FILE.go Func` reads `func Func(...)`. The harness is built with `go build` as one more
+file of the original's package, so the package's other files, the module's dependencies and
+`internal` packages work. It's an overlay: Go sees it in the package's folder, and the folder
+itself doesn't change. Without a `go.mod`, a copy of the package's files is built as package
+`main`, with the standard library only. The port's function is named in snake case:
 `ParsePort` becomes `parse_port`. `bridge FILE.go --all` ports every function and method in
 the file that it can, skipping `main` and `go test`'s `TestX`, `BenchmarkX`, `ExampleX` and
 `FuzzX`.
@@ -17,7 +19,7 @@ the file that it can, skipping `main` and `go test`'s `TestX`, `BenchmarkX`, `Ex
 | `[]T`, `[N]T` | `&[T]` as a parameter, `Vec<T>` as a result; `[T; N]` |
 | `(T, error)` / `error` | `Result<T, String>` / `Result<(), String>`, the error compared by its `Error()` text |
 | `(A, B, ...)` | a tuple `(A, B, ...)` |
-| `type P struct {...}` declared in the file | `P` with snake-case fields; `&P` as a parameter |
+| `type P struct {...}` declared in the package | `P` with snake-case fields; `&P` as a parameter |
 | `*P`, a pointer to such a struct, as a parameter | `&mut P`, its value compared after the call |
 
 A `rune` is any `int32`, but `char` holds only Unicode scalar values, so a rune parameter

@@ -602,7 +602,7 @@ impl Signature {
     /// Parses a signature whose types may name the structs in `env`.
     pub fn parse_with(text: &str, env: &[StructDecl]) -> Result<Signature> {
         let t = text.trim();
-        let t = t.strip_prefix("pub ").unwrap_or(t).trim_start();
+        let t = without_visibility(t);
         let t = t
             .strip_prefix("fn ")
             .with_context(|| format!("a signature starts with `fn`: {text}"))?;
@@ -1063,8 +1063,7 @@ pub fn parse_structs(text: &str) -> Vec<StructDecl> {
             if part.is_empty() {
                 continue;
             }
-            let part = part.strip_prefix("pub(crate)").unwrap_or(part).trim();
-            let part = part.strip_prefix("pub ").unwrap_or(part).trim();
+            let part = without_visibility(part);
             let Some((n, t)) = part.split_once(':') else {
                 ok = false;
                 break;
@@ -1399,6 +1398,8 @@ fn infer_python(
     let after = &source[close + 1..];
     let colon = after.find(':').context("missing `:` after the def")?;
     let ret_text = after[..colon].trim();
+    let aliases = type_aliases("python", source);
+    let spelled = |ann: &str| expand_aliases(ann.trim(), &aliases, env);
     let mut params = Vec::new();
     for part in split_top(params_text, ',') {
         let part = part.trim();
@@ -1415,10 +1416,10 @@ fn infer_python(
                 "parameter `{part}` of `{function}` has no type hint: add one, or pass --sig \"fn {function}(..) -> ..\""
             );
         };
-        params.push(Param::new(pname.trim(), py_ty(ann.trim(), true, env)?));
+        params.push(Param::new(pname.trim(), py_ty(&spelled(ann), true, env)?));
     }
     let ret = match ret_text.strip_prefix("->") {
-        Some(r) => py_ty(r.trim(), false, env)?,
+        Some(r) => py_ty(&spelled(r), false, env)?,
         None => bail!("`{function}` has no return annotation: add one, or pass --sig"),
     };
     mark_changed(&mut params, python_body(source, start));
@@ -1908,6 +1909,100 @@ fn python_body(source: &str, def_at: usize) -> &str {
     &source[first_nl..end]
 }
 
+/// A Rust item or field without `pub`, `pub(crate)` or `pub(in path)`.
+fn without_visibility(s: &str) -> &str {
+    let s = s.trim();
+    match s.strip_prefix("pub") {
+        Some(r) if r.starts_with('(') => r.split_once(')').map_or(s, |(_, r)| r.trim_start()),
+        Some(r) if r.starts_with(char::is_whitespace) => r.trim_start(),
+        _ => s,
+    }
+}
+
+/// The type that every part of a union maps to, or the error of its only part. None if they
+/// differ or one has no mapping.
+fn same_type(parts: &[&String], map: impl Fn(&str) -> Result<Ty>) -> Option<Result<Ty>> {
+    if let [only] = parts {
+        return Some(map(only.trim()));
+    }
+    let first = map(parts.first()?.trim()).ok()?;
+    parts[1..]
+        .iter()
+        .all(|p| map(p.trim()).is_ok_and(|t| t == first))
+        .then_some(Ok(first))
+}
+
+/// The names that a Python or TypeScript file gives to types, with what they stand for:
+/// `Name: TypeAlias = "str | None"`, `Name = NewType("Name", str)`, `type Name = string`.
+fn type_aliases(lang: &str, source: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = source.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let (name, right) = if lang == "python" {
+            let l = line.strip_prefix("type ").unwrap_or(line);
+            let Some((left, right)) = l.split_once('=') else {
+                continue;
+            };
+            let name = match left.split_once(':') {
+                Some((n, ann)) if ann.trim().ends_with("TypeAlias") => n.trim(),
+                Some(_) => continue,
+                None => left.trim(),
+            };
+            let right = right.split('#').next().unwrap_or("").trim();
+            let right = match right.split_once("NewType(") {
+                Some((_, args)) => args
+                    .split_once(',')
+                    .map_or("", |(_, t)| t.trim().trim_end_matches(')')),
+                None => right,
+            };
+            (name, right.replace(['"', '\''], ""))
+        } else {
+            let l = line.strip_prefix("export ").unwrap_or(line);
+            let Some((name, right)) = l.strip_prefix("type ").and_then(|l| l.split_once('='))
+            else {
+                continue;
+            };
+            let mut right = right.to_string();
+            // A union may go on, one `| part` a line.
+            for next in &lines[i + 1..] {
+                if right.contains(';') || !(right.trim().is_empty() || next.trim().starts_with('|'))
+                {
+                    break;
+                }
+                right.push_str(next);
+            }
+            let right = right.split(';').next().unwrap_or("").trim();
+            (
+                name.trim(),
+                right.trim_start_matches('|').trim().to_string(),
+            )
+        };
+        // An object type is a struct, which `source_structs` reads.
+        let object = right.contains(['{', '(']) && !right.starts_with('`');
+        if is_ident(name) && !right.is_empty() && !object {
+            out.push((name.to_string(), right));
+        }
+    }
+    out
+}
+
+/// An annotation with the file's type aliases spelled out. A name that `env` declares stays.
+fn expand_aliases(ann: &str, aliases: &[(String, String)], env: &[StructDecl]) -> String {
+    let mut ann = ann.to_string();
+    for _ in 0..4 {
+        let before = ann.clone();
+        for (name, right) in aliases {
+            if !env.iter().any(|d| d.name == *name) && name != right && uses_name(&ann, name) {
+                ann = replace_word(&ann, name, right);
+            }
+        }
+        if ann == before {
+            break;
+        }
+    }
+    ann
+}
+
 /// The Rattle type for a Python annotation. `arg`: a parameter, which borrows strings and
 /// lists.
 fn py_ty(ann: &str, arg: bool, env: &[StructDecl]) -> Result<Ty> {
@@ -1918,8 +2013,18 @@ fn py_ty(ann: &str, arg: bool, env: &[StructDecl]) -> Result<Ty> {
     {
         return Ok(Ty::Option(Box::new(py_ty(inner, false, env)?)));
     }
-    if let Some(inner) = a.strip_suffix("|None").or_else(|| a.strip_prefix("None|")) {
-        return Ok(Ty::Option(Box::new(py_ty(inner, false, env)?)));
+    let parts = split_top(&a, '|');
+    if parts.len() > 1 {
+        let some: Vec<&String> = parts.iter().filter(|p| p.trim() != "None").collect();
+        let optional = some.len() < parts.len();
+        if let Some(ty) = same_type(&some, |p| py_ty(p, arg && !optional, env)) {
+            return Ok(if optional {
+                Ty::Option(Box::new(ty?))
+            } else {
+                ty?
+            });
+        }
+        bail!("Python type `{a}` has no default mapping; pass --sig (and --types for a class)");
     }
     for prefix in ["tuple[", "Tuple["] {
         if let Some(inner) = a.strip_prefix(prefix).and_then(|r| r.strip_suffix(']')) {
@@ -1960,6 +2065,11 @@ fn py_ty(ann: &str, arg: bool, env: &[StructDecl]) -> Result<Ty> {
         "bool" => Ty::Bool,
         "float" => Ty::F64,
         "str" => Ty::Str { borrowed: arg },
+        "bytes" | "bytearray" => Ty::List {
+            elem: Box::new(Ty::Int(IntKind::U8)),
+            borrowed: arg,
+            vec_ref: false,
+        },
         "None" => Ty::Unit,
         other => bail!(
             "Python type `{other}` has no default mapping; pass --sig (and --types for a class)"
@@ -2151,6 +2261,8 @@ fn infer_ts(
         .with_context(|| format!("no `function {function}(` in the source"))?;
     let open = start + needle.len() - 1;
     let close = matching(source, open).context("unclosed `(`")?;
+    let aliases = type_aliases("typescript", source);
+    let spelled = |ann: &str| expand_aliases(ann.trim(), &aliases, env);
     let mut params = Vec::new();
     for part in split_top(&source[open + 1..close], ',') {
         let part = part.trim();
@@ -2162,7 +2274,7 @@ fn infer_ts(
             bail!("parameter `{part}` has no type: pass --sig \"fn {function}(..) -> ..\"");
         };
         let optional = pname.trim().ends_with('?');
-        let mut ty = ts_ty(ann.trim(), true, true, env)?;
+        let mut ty = ts_ty(&spelled(ann), true, true, env)?;
         if optional {
             ty = Ty::Option(Box::new(ty.owned()));
         }
@@ -2172,7 +2284,7 @@ fn infer_ts(
     let (ret, rest) = match after.strip_prefix(':') {
         Some(r) => {
             let end = ts_type_end(r);
-            (ts_ty(r[..end].trim(), false, false, env)?, &r[end..])
+            (ts_ty(&spelled(&r[..end]), false, false, env)?, &r[end..])
         }
         None => bail!("`{function}` has no return type: add one, or pass --sig"),
     };
@@ -2256,7 +2368,17 @@ fn ts_ty(ann: &str, arg: bool, narrow: bool, env: &[StructDecl]) -> Result<Ty> {
         let t = resolve(&d.name, env, 0)?;
         return Ok(if arg { Ty::Ref(Box::new(t)) } else { t });
     }
+    let parts = split_top(a, '|');
+    if parts.len() > 1 {
+        let parts: Vec<&String> = parts.iter().filter(|p| !p.trim().is_empty()).collect();
+        if let Some(ty) = same_type(&parts, |p| ts_ty(p, arg, narrow, env)) {
+            return ty;
+        }
+    }
     Ok(match a {
+        // `1 | 0 | -1` and `${number}px`: any number or string, as far as the port goes.
+        n if n.parse::<f64>().is_ok() => ts_ty("number", arg, narrow, env)?,
+        t if t.len() > 1 && t.starts_with('`') && t.ends_with('`') => Ty::Str { borrowed: arg },
         // A JS number is a double. Integers are the common case for ports; --sig says otherwise.
         "number" if narrow => Ty::Int(IntKind::I32),
         "number" => Ty::Int(IntKind::I64),

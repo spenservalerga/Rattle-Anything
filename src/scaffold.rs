@@ -166,7 +166,13 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
             (sig, types)
         }
         (None, Some(src)) => {
-            let i = sig::infer(&lang, src, &a.function, &given)?;
+            // A Go file's structs may be declared in the rest of its package.
+            let all = match (&a.original, lang.as_str()) {
+                (Some(p), "go") => crate::native::go_package_source(p, src),
+                (Some(p), "c") => crate::native::c_text(p, src, &a.function),
+                _ => src.clone(),
+            };
+            let i = sig::infer(&lang, &all, &a.function, &given)?;
             (i.sig, i.types)
         }
         (None, None) => bail!("with --original-cmd, give the signature with --sig"),
@@ -684,6 +690,16 @@ fn write_generated(project: &Project, sig: &Signature) -> Result<()> {
     Ok(())
 }
 
+/// The option that lets a build step see Rattle when its folder is under `/tmp`: Bazel gives each
+/// step an empty `/tmp` of its own, and a proof then fails for want of a file. The mount shows
+/// the folder at its own path, so it changes no file that a step reads.
+pub fn tmp_mount(home: &Path) -> Option<String> {
+    let home = std::fs::canonicalize(home).ok()?;
+    let path = home.to_str()?;
+    (home.starts_with("/tmp") && !path.contains(|c: char| c == ':' || c.is_whitespace()))
+        .then(|| format!("build --sandbox_add_mount_pair={path}"))
+}
+
 fn bazelrc(home: &Path) -> String {
     let mut rc = format!(
         "# Rattle's options for builds outside its repository, such as its toolchain path.\ntry-import {}/rattle/user.bazelrc\n",
@@ -697,6 +713,12 @@ fn bazelrc(home: &Path) -> String {
             rc,
             "\n# Shared by every port, so Rattle's standard library is proved once.\nbuild --disk_cache={}\n",
             cache.join("bazel").display()
+        );
+    }
+    if let Some(mount) = tmp_mount(home) {
+        let _ = write!(
+            rc,
+            "\n# Rattle is under /tmp, which Bazel's sandbox hides.\n{mount}\n"
         );
     }
     rc
@@ -883,6 +905,34 @@ fn origin_label(project: &Project) -> String {
         .unwrap_or_else(|| "the original command".into())
 }
 
+/// A copied function made `pub`, whatever visibility it had: `pub(crate) const fn` becomes
+/// `pub const fn`.
+fn public(item: &str, name: &str) -> String {
+    let code = source::mask(item);
+    let Some(at) = code.find(&format!("fn {name}")) else {
+        return item.to_string();
+    };
+    let line = code[..at].rfind('\n').map_or(0, |i| i + 1);
+    let mut start = at;
+    // Back over what may stand between the visibility and `fn`.
+    loop {
+        let before = code[line..start].trim_end();
+        let Some(q) = ["const", "async", "unsafe"]
+            .iter()
+            .find(|q| before.ends_with(**q))
+        else {
+            break;
+        };
+        start = line + before.len() - q.len();
+    }
+    let before = &code[line..start];
+    let from = match source::find_word(before, "pub", 0) {
+        Some(p) => line + p,
+        None => start,
+    };
+    format!("{}pub {}", &item[..from], &item[start..])
+}
+
 /// One unit's function in the port: copied from a Rust original, or a `todo!` stub, with the
 /// level's mark and, at L3, an `ensures` that names the spec.
 fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &str) -> String {
@@ -898,16 +948,7 @@ fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &
     if level == Level::Safe {
         match original_item {
             Some((_, item)) => {
-                let item = if item.contains(&format!("pub fn {}", sig.name)) {
-                    item
-                } else {
-                    item.replacen(
-                        &format!("fn {}", sig.name),
-                        &format!("pub fn {}", sig.name),
-                        1,
-                    )
-                };
-                s.push_str(&item);
+                s.push_str(&public(&item, &sig.name));
                 s.push('\n');
             }
             None => {
@@ -1354,7 +1395,7 @@ fn task(project: &Project, sig: &Signature) -> String {
         s.push_str("- Structs and enums are linear unless they `#[derive(Drop)]`.\n");
         s.push_str("- Clauses are AnTT: `length xs.now`, not `xs.len()`; `≡`, not `==`; `x <ℤ pos 100` for signed values.\n");
         s.push_str("- In a spec's body, test signed values with `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ` (from `RattleIntegers.Integer`), which give a `Bool` for `cond`; `<ℤ` is a type, for clauses and proofs.\n");
-        s.push_str("- Read the `rattle` skill (rattle/skills/rattle/SKILL.md in Rattle's repository) before writing contracts or proofs.\n");
+        s.push_str("- Read the `rattle` skill (skills/rattle/SKILL.md in Rattle's folder, which `rattle-anything toolchain status` names) before writing contracts or proofs.\n");
     }
     s
 }
