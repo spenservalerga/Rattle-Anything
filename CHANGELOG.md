@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-22)
+
+**Record again** (`rattle-anything record`) any port whose original's file holds many constants, such
+as a table: the first fix below makes its cases stronger.
 
 ### Fixed
+
+- **A wrong port could pass every behavior check.** Constants from a file with a table, such as a
+  CRC's, used up the inputs before the later parameters had their turn, so `diff` and the gate could
+  pass a port that ignored one. Each parameter now gets its share. An L3 proof with a full contract
+  refused such a port already.
 
 From porting functions of published libraries, as a newcomer would. Of 20 files with
 something to port, 7 could be recorded whole before, and 18 can now.
@@ -10,9 +18,6 @@ something to port, 7 could be recorded whole before, and 18 can now.
 - **An original can be one file of a package.** A Python file with relative imports, a Go file that
   uses its package's other files, and a Rust file that uses its crate's modules or dependencies
   couldn't be recorded. Each now runs as part of its package, whose own files stay as they were.
-- **A parameter could keep one value in every recorded case.** Constants from a file with a table,
-  such as a CRC's, used up the inputs before the later parameters had their turn, so `diff` passed a
-  port that ignored one. Each parameter now gets its share. Record again to get such inputs.
 - **Python's keyword-only parameters** were passed by position, so every call failed.
 - **JavaScript and TypeScript functions that aren't exported** can be recorded.
 - **More signatures are read**: Go results that share a type (`(q, r uint64)`), Python `bytes` and
