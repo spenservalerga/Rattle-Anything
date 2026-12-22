@@ -153,8 +153,13 @@ turns those warnings into checks:
 
 - **Contract lock.** `contract lock` hashes the function's marks, header and clauses, the
   crate's inner attributes, the constants and types that those name, and the files of `specs/`
-  and `lemmas/`. Afterwards the gate refuses any change, and shows the diff. Locking is your
-  decision: the MCP server has no tool for it.
+  and `lemmas/`. It also covers the original: its file, function and command. Afterwards the
+  gate refuses any change, an edit to the lock itself included, and shows the diff. Every
+  level that proves something (L1 and up) needs a lock. Locking is your decision: the MCP
+  server has no tool for it. The lock isn't a signature, though: anyone who can write
+  `rattle-anything.json` can run `contract lock`, so review changes to it like code.
+- **Recording.** The gate asks the original for every recorded answer again, so an edited or
+  outdated recording fails.
 - **Generated build files.** The gate takes only the build files and harness that the tool
   itself writes, so no spelling of `proved = False` skips a proof. `bridge --refresh` writes
   them again. A port may add axioms that you allowed in the lock, and `large`, `threads`,
@@ -177,6 +182,11 @@ turns those warnings into checks:
 - **Mutants.** `mutate` swaps operators and literals in a copy of the port. Each mutant must
   fail the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves**
   means the contract lets a wrong program through.
+
+**What a pass doesn't cover.** A port is a library, and [Rattle's threat
+model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) says that some
+checks only run on a whole program, so a library that builds can still have a false contract.
+Rely on a port's contract from a program that Rattle verified.
 
 ## Runners
 

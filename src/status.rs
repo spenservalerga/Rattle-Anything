@@ -97,10 +97,11 @@ pub fn status(project: &Project) -> Result<Report> {
         Some(LockState::Changed { .. }) => {
             "CHANGED since the lock: only the user relocks (`contract check` shows how)".into()
         }
-        Some(LockState::Missing) if level == Level::Correct => {
+        Some(LockState::Broken(why)) => format!("NOT VALID: {why}"),
+        Some(LockState::Missing) if level > Level::Safe => {
             "not locked: the user reviews and locks it before the gate can pass".into()
         }
-        Some(LockState::Missing) => "nothing to lock below L3".into(),
+        Some(LockState::Missing) => "nothing to lock at L0".into(),
         None => "can't read the contract".into(),
     };
     let _ = writeln!(text, "contract    {lock_text}");
@@ -167,7 +168,8 @@ pub fn status(project: &Project) -> Result<Report> {
             "{verb}: rattle-anything diff {dir}{} --runner preview",
             unit_flag(u)
         )
-    } else if level == Level::Correct && matches!(lock, Some(LockState::Missing)) {
+    } else if level > Level::Safe && matches!(lock, Some(LockState::Missing | LockState::Broken(_)))
+    {
         format!(
             "the user reviews the contract and locks it: rattle-anything contract show {dir}, then contract lock"
         )

@@ -106,6 +106,12 @@ pub struct Lock {
     /// The same as `accepted_excluded`, for each unit after the first, by name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub accepted_units: std::collections::BTreeMap<String, usize>,
+    /// What each unit is compared with, as it was reviewed (`gate::reference`).
+    #[serde(default)]
+    pub reference: String,
+    /// A hash of the rest of the lock, so that an edit to it shows.
+    #[serde(default)]
+    pub seal: String,
     /// Recorded inputs that the original answers but a unit's `requires` isn't shown to allow,
     /// by unit. Only the user sets this.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]

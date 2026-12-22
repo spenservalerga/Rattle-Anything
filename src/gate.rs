@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
+use std::path::Path;
 
 /// The text that a contract's meaning depends on, without comments and blank lines: the crate's
 /// inner attributes, each unit's marks, header and clauses, the types, constants and imports
@@ -126,25 +127,109 @@ pub fn hash(text: &str) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A file's hash, with line endings as git keeps them, so a checkout elsewhere agrees.
+fn file_hash(path: &Path) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mut d = Sha256::new();
+            for part in bytes.split_inclusive(|b| *b == b'\n') {
+                match part.strip_suffix(b"\r\n") {
+                    Some(line) => {
+                        d.update(line);
+                        d.update(b"\n");
+                    }
+                    None => d.update(part),
+                }
+            }
+            d.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        }
+        Err(_) => "missing".into(),
+    }
+}
+
+/// What each unit is compared with: its signature, and the original's function, command and
+/// file. A port that matches some other original says nothing about this one. Files go by name
+/// and content, not by folder, so moving a project changes nothing.
+pub fn reference(project: &Project) -> Result<String> {
+    let mut s = String::new();
+    for (i, u) in project.all_units().iter().enumerate() {
+        let o = &u.original;
+        let _ = writeln!(s, "{}", u.signature);
+        for t in &u.types {
+            let _ = writeln!(s, "  type: {t}");
+        }
+        let _ = writeln!(s, "  original: {} `{}`", o.lang, o.function);
+        let file = |s: &mut String, path: &Path| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            let _ = writeln!(
+                s,
+                "  file: {}, sha256 {}",
+                name.to_string_lossy(),
+                file_hash(path)
+            );
+        };
+        if let Some(p) = project.view(i).original_path() {
+            file(&mut s, &p);
+        }
+        for (label, cmd) in [("command", &o.cmd), ("program", &o.program)] {
+            let Some(words) = cmd else { continue };
+            let _ = writeln!(s, "  {label}: {}", words.join(" "));
+            // A script that the command names is part of the original too.
+            for w in words {
+                let p = project.dir.join(w);
+                if Path::new(w).is_relative() && p.is_file() {
+                    file(&mut s, &p);
+                }
+            }
+        }
+    }
+    Ok(s)
+}
+
+/// The hash of everything the user decided at the lock.
+fn seal(lock: &Lock) -> Result<String> {
+    let mut rest = lock.clone();
+    rest.seal.clear();
+    Ok(hash(&serde_json::to_string(&rest)?))
+}
+
 pub enum LockState {
     Missing,
     Matches,
-    Changed { locked: String, now: String },
+    Changed {
+        locked: String,
+        now: String,
+    },
+    /// The lock can't be relied on, and why.
+    Broken(&'static str),
 }
 
 pub fn lock_state(project: &Project) -> Result<LockState> {
     let Some(lock) = &project.manifest.lock else {
         return Ok(LockState::Missing);
     };
-    let now = contract_snapshot(project)?;
-    Ok(if hash(&now) == lock.hash {
-        LockState::Matches
-    } else {
-        LockState::Changed {
-            locked: lock.contract.clone(),
-            now,
-        }
-    })
+    if lock.seal.is_empty() {
+        return Ok(LockState::Broken(
+            "it was made by a version that didn't record the original, so the user reviews and locks again",
+        ));
+    }
+    if seal(lock)? != lock.seal || hash(&lock.contract) != lock.hash {
+        return Ok(LockState::Broken(
+            "it was edited in rattle-anything.json after the user locked it, so the user reviews and locks again",
+        ));
+    }
+    let contract = contract_snapshot(project)?;
+    let reference = reference(project)?;
+    Ok(
+        if contract == lock.contract && reference == lock.reference {
+            LockState::Matches
+        } else {
+            LockState::Changed {
+                locked: format!("{}{}", lock.contract, lock.reference),
+                now: format!("{contract}{reference}"),
+            }
+        },
+    )
 }
 
 pub fn show(project: &Project) -> Result<Report> {
@@ -154,6 +239,7 @@ pub fn show(project: &Project) -> Result<Report> {
         LockState::Missing => "not locked".to_string(),
         LockState::Matches => "locked, unchanged".to_string(),
         LockState::Changed { .. } => "CHANGED since it was locked".to_string(),
+        LockState::Broken(why) => format!("LOCK NOT VALID: {why}"),
     };
     let names: Vec<String> = project
         .all_units()
@@ -161,17 +247,18 @@ pub fn show(project: &Project) -> Result<Report> {
         .map(|u| format!("`{}`", u.unit))
         .collect();
     let mut text = format!(
-        "Contract of {} ({status}):\n\n{}",
+        "Contract of {} ({status}):\n\n{}\nCompared with:\n{}",
         names.join(", "),
-        review_view(&snap)
+        review_view(&snap),
+        reference(project)?
     );
     if let LockState::Changed { locked, now } = &state {
         text.push_str("\nChanges since the lock:\n");
         text.push_str(&line_diff(locked, now));
     }
     Ok(Report {
-        ok: !matches!(state, LockState::Changed { .. }),
-        json: json!({"contract": snap, "status": status}),
+        ok: matches!(state, LockState::Matches | LockState::Missing),
+        json: json!({"contract": snap, "reference": reference(project)?, "status": status}),
         text,
     })
 }
@@ -220,7 +307,15 @@ pub fn lock(
         );
     }
     let snap = contract_snapshot(project)?;
-    let previous = project.manifest.lock.clone();
+    // What an earlier lock accepted carries over, unless someone edited it since.
+    let mut previous = project.manifest.lock.clone();
+    let mut dropped = "";
+    if let Some(l) = &previous {
+        if !l.seal.is_empty() && seal(l)? != l.seal {
+            previous = None;
+            dropped = "The earlier lock was edited after the user made it, so nothing it accepted carries over.\n";
+        }
+    }
     let first = project.manifest.unit.clone();
     let target = unit.unwrap_or(&first).to_string();
     project.views(Some(&target))?;
@@ -249,7 +344,9 @@ pub fn lock(
         }
         None => {}
     }
-    let lock = Lock {
+    let mut lock = Lock {
+        reference: reference(project)?,
+        seal: String::new(),
         hash: hash(&snap),
         contract: snap.clone(),
         accepted_excluded: accepted_first,
@@ -261,14 +358,15 @@ pub fn lock(
         accepted_units,
         accepted_refused,
     };
+    lock.seal = seal(&lock)?;
     let refused: Vec<String> = lock
         .accepted_refused
         .iter()
         .map(|(u, n)| format!("{n} (`{u}`)"))
         .collect();
     let text = format!(
-        "Locked the contract of {}. The gate now refuses any change to it or to the specs.\n\
-         Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\n\
+        "{dropped}Locked the contract of {}. The gate now refuses any change to it, to the specs or to the original.\n\
+         Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\nCompared with:\n{}\n\
          Locking is the user's decision: read the contract above and the specs it names, and ask\n\
          what a lazy or wrong program could return and still meet it.\n",
         project
@@ -288,7 +386,8 @@ pub fn lock(
         } else {
             lock.axioms.join(", ")
         },
-        review_view(&snap)
+        review_view(&snap),
+        lock.reference
     );
     project.manifest.lock = Some(lock);
     project.save()?;
@@ -429,12 +528,17 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     // 3. Contract lock
     match lock_state(project)? {
         LockState::Matches => push("contract", true, "unchanged since the user locked it".into()),
-        LockState::Missing if level == Level::Correct => push(
+        LockState::Missing if level > Level::Safe => push(
             "contract",
             false,
-            "not locked: a functional contract needs the user's review (`rattle-anything contract lock`)".into(),
+            "not locked: the user reviews the contract and what the port is compared with (`rattle-anything contract lock`)".into(),
         ),
-        LockState::Missing => push("contract", true, "no functional contract at this level; nothing to lock".into()),
+        LockState::Missing => push(
+            "contract",
+            true,
+            format!("no contract at this level. Not locked, so check what the port is compared with:\n{}", reference(project)?.trim_end()),
+        ),
+        LockState::Broken(why) => push("contract", false, format!("the lock isn't valid: {why}")),
         LockState::Changed { locked, now } => push(
             "contract",
             false,
@@ -463,17 +567,23 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         let port = runners::port(v, &args.runner)?;
         let got = check::run_port(v, &port, &sig, &recs)?;
         let c = check::compare_all(&sig, level, &recs, &got, "recorded");
-        rec.0 &= c.passed();
-        rec.1.push(name(format!(
-            "{}/{} match{}",
-            c.matched,
-            c.compared(),
-            if c.details.is_empty() {
-                String::new()
-            } else {
-                format!("\n{}", c.details.join("\n"))
+        let stale = check::stale_answers(v, &recs)?;
+        rec.0 &= c.passed() && stale.is_empty();
+        let mut line = format!("{}/{} match", c.matched, c.compared());
+        for d in &c.details {
+            let _ = write!(line, "\n{d}");
+        }
+        if !stale.is_empty() {
+            let _ = write!(
+                line,
+                "\n{} recorded answers aren't the original's. Run `rattle-anything record` again:",
+                stale.len()
+            );
+            for d in stale.iter().take(10) {
+                let _ = write!(line, "\n{d}");
             }
-        )));
+        }
+        rec.1.push(name(line));
 
         let accepted = if v.sel == 0 {
             args.accept_excluded
