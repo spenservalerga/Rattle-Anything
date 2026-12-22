@@ -1,0 +1,61 @@
+name: Proofs
+
+# Installs Rattle as a user does, with `toolchain install`, and has it check an example's proofs
+# and refuse a port with a bug. CI doesn't: this takes longer, so it runs for changes that can
+# affect proofs, and once a week, since it also depends on downloads from elsewhere.
+
+on:
+  pull_request:
+    paths: &paths
+      - "src/**"
+      - "examples/**"
+      - "tests/proofs.sh"
+      - "toolchain/rattle.lock"
+      - "Cargo.*"
+      - ".github/workflows/proofs.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  schedule:
+    - cron: "23 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Its version comes from Rattle's own .bazelversion.
+      BAZELISK: https://github.com/bazelbuild/bazelisk/releases/download/v1.27.0/bazelisk-linux-amd64
+      BAZELISK_SHA256: e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+      - name: Install Bazelisk as bazel
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bin/bazel" "$BAZELISK"
+          echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/bazel"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: cargo build --release --locked
+      - run: target/release/rattle-anything toolchain install
+      - run: target/release/rattle-anything doctor
+      - run: tests/proofs.sh target/release/rattle-anything
+      - name: The installed toolchain is unchanged
+        run: target/release/rattle-anything toolchain status
