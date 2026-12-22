@@ -80,7 +80,9 @@ jobs:
           name: stage1
       - *unpack
       - name: Stages 2 to 5
-        run: toolchain/build.sh finish "$RUNNER_TEMP/rattle" out
+        run: toolchain/build.sh finish "$RUNNER_TEMP/rattle"
+      - name: Pack the compiler, and check that it is the expected one
+        run: toolchain/build.sh pack "$RUNNER_TEMP/rattle" out
       # Also when the compiler isn't the expected one, to compare the two.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

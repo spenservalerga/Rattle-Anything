@@ -4,9 +4,8 @@
 #
 #   build.sh fetch DIR            gets Rattle's source, at the commit in rattle.lock
 #   build.sh stage1 DIR MINUTES   stages 0 and 1; if the time runs out, the next run goes on
-#   build.sh finish DIR OUT       stages 2 to 5, then packs the compiler and its notices in OUT
-#
-# DIR/rattle/build/stage1 is all that one part leaves for the next.
+#   build.sh finish DIR           stages 2 to 5, from DIR/rattle/build/stage1
+#   build.sh pack DIR OUT         packs the compiler and its notices in OUT, and checks its hash
 set -euo pipefail
 
 here=$(dirname "$(realpath "$0")")
@@ -14,7 +13,7 @@ commit=$(sed -n 's/^commit=//p' "$here/rattle.lock")
 sha256=$(sed -n 's/^sha256=//p' "$here/rattle.lock")
 
 usage() {
-  sed -n '5,7s/^# *//p' "$0" >&2
+  sed -n '5,8s/^# *//p' "$0" >&2
   exit 2
 }
 
@@ -57,9 +56,7 @@ stage1() {
 }
 
 finish() {
-  local out stage got
-  mkdir -p "$2"
-  out=$(realpath "$2")
+  local stage
   [ -x "$1/rattle/build/stage1/bootstrap" ] || { echo "error: stage 1 isn't done" >&2; exit 1; }
   enter "$1"
   # As in bootstrap.sh.
@@ -77,14 +74,23 @@ finish() {
   done
   diff --recursive --brief build/stage4 build/stage5
   echo "Stages 4 and 5 are equal."
+  echo "compiler: $(sha256sum build/stage5/rattle | cut -d ' ' -f 1)"
+}
 
-  # Rattle's script asks crates.io for each crate again, which fails for one that was yanked since
-  # (serde_core 1.0.229). Its source is here already, as the lock file's version.
-  sed 's|^  manifest=$(cargo metadata|  manifest=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$1-$2"/Cargo.toml 2> /dev/null \| head -n 1)\n  [ "$manifest" ] \|\| manifest=$(cargo metadata|' \
+pack() {
+  local out name got
+  mkdir -p "$2"
+  out=$(realpath "$2")
+  cd "$1/rattle"
+
+  # Rattle's script asks crates.io for each crate, which fails for one that was yanked since
+  # (serde_core 1.0.229). So this looks first among those that the build has downloaded.
+  # shellcheck disable=SC2016
+  sed 's#^  manifest=$(cargo metadata#  manifest=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$1-$2"/Cargo.toml 2> /dev/null | head -n 1 || true)\n  [ "$manifest" ] || manifest=$(cargo metadata#' \
     bootstrap/notices.sh > build/notices.sh
-  env -u RUSTFLAGS -u RUSTC_WRAPPER -u CARGO_TARGET_DIR bash build/notices.sh
+  bash build/notices.sh
 
-  local name=rattle-${commit:0:12}-x86_64-linux
+  name=rattle-${commit:0:12}-x86_64-linux
   rm -rf "build/$name"
   mkdir "build/$name"
   install build/stage5/rattle "build/$name/rattle"
@@ -104,6 +110,6 @@ finish() {
 }
 
 case "${1:-}-$#" in
-  fetch-2 | stage1-3 | finish-3) "$@" ;;
+  fetch-2 | stage1-3 | finish-2 | pack-3) "$@" ;;
   *) usage ;;
 esac
