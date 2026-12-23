@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.port.specs use neighbours as neighbours-spec, next_state as next_state-spec, step_from
+
+-- One turn of `step`'s loop: the next state of the cells left is the next cell's, then the rest's.
+pub step_from-next : (cells : List Bool) (width i : ℕ) → i < length cells →
+    step_from cells width i (length cells - i)
+        ≡ next_state-spec (get_or cells i false) (neighbours-spec cells width i)
+            ∷ step_from cells width (suc i) (length cells - suc i)
+step_from-next cells width i h =
+    let one-more : length cells - i ≡ suc (length cells - suc i) = omega h in
+    ap (step_from cells width i) one-more
+
+pub ruleset default_tactic = (auto, with_elements, append-nil, append_assoc, step_from-next)

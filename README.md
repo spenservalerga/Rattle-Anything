@@ -2,6 +2,12 @@
 
 <p align="center"><b>Port code to Rattle, and prove it.</b></p>
 
+<p align="center">
+  <img src="examples/media/gate.gif" width="792" alt="A port with a bug passes every test, and the gate refuses it because its proof fails. Without the bug, the gate passes.">
+</p>
+
+<p align="center">A bug that every test misses, refused by the proof. <a href="examples/README.md">See the examples.</a></p>
+
 Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
 Go and C into
 [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose programs
@@ -128,6 +134,15 @@ Not passed: every behavior check passes, but no proof was checked. Run the gate 
 
 The gate never passes on a preview. With Rattle's toolchain, the `proofs` step runs
 `bazel build //:port`, which checks every proof and prints any axioms the build assumed.
+
+### A proved example that you can watch
+
+[![Conway's Game of Life, drawn by a Rattle program](examples/media/life.gif)](examples/README.md)
+
+Conway's Game of Life, ported from [Python](examples/originals/life.py) with every function
+[proved](examples/ports/life-rt/src/lib.rt), and [a Rattle program](examples/life/main.rs) that animates
+it. The drawing isn't proved. `rattle-anything run --release examples/life/main.rs` plays it in the
+terminal, and [the examples page](examples/README.md) shows what one small bug does to it.
 
 ### A proved example from Go's standard library
 
@@ -411,6 +426,10 @@ Version 0.5. What has been run:
     before each cast. `mutate --runner rattle --proofs` plants 43 mutants, and the cases and
     the proofs refuse all but one, which is the same function: a guard that Go's own code
     makes redundant.
+  - three functions from Python that make up Conway's Game of Life, up to a whole board's next
+    generation, shipped as `examples/ports/life-rt`. The proof is a loop invariant and one lemma, and
+    `mutate --runner rattle --proofs` plants 21 mutants, of which the cases and the proofs refuse all
+    but one, which is the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -425,8 +444,9 @@ Version 0.5. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Eleven functions have been proved end to end at L3, four of them from
-  Go's standard library (one builds a byte list) and one over strings, and a whole program at
+- **Larger proofs.** Fourteen functions have been proved end to end at L3, four of them from
+  Go's standard library (one builds a byte list), three that make up the Game of Life and one over
+  strings, and a whole program at
   L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.

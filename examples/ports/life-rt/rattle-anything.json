@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "unit": "next_state",
+  "signature": "fn next_state(alive: bool, neighbours: u8) -> bool",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/life.py",
+    "function": "next_state"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "23bea96ed3b8b1e7016939465fac5bb83c4374c51d6ab94edcc1191ebe71b612",
+    "contract": "#[total]\nfn next_state(alive: bool, neighbours: u8) -> bool\n    ensures { result ≡ specs.next_state alive neighbours }\n\n#[total]\nfn neighbours(cells: &[bool], width: usize, i: usize) -> u8\n    ensures { result ≡ specs.neighbours cells.now width i }\n\n#[total]\nfn step(cells: &[bool], width: usize) -> Vec<bool>\n    ensures { result ≡ specs.step cells.now width }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nabbrev pub next_state : Bool → ℕ → Bool\nnext_state alive neighbours = eqb neighbours 3 || (alive && eqb neighbours 2)\nabbrev pub alive : List Bool → ℕ → ℕ\nalive cells i = cond (get_or cells i false) 1 0\nabbrev pub beside : List Bool → ℕ → ℕ → ℕ → ℕ\nbeside cells width x i =\n    cond (ltb 0 x) (alive cells (i - 1)) 0 + cond (ltb (x + 1) width) (alive cells (i + 1)) 0\nabbrev pub neighbours : List Bool → ℕ → ℕ → ℕ\nneighbours cells width i =\n    cond (ltb 0 width && ltb i (length cells))\n        (beside cells width (i % width) i\n            + cond (leb width i) (alive cells (i - width) + beside cells width (i % width) (i - width)) 0\n            + (alive cells (i + width) + beside cells width (i % width) (i + width)))\n        0\nabbrev pub step_from : List Bool → ℕ → ℕ → ℕ → List Bool\nstep_from cells width i zero = []\nstep_from cells width i (suc count) =\n    next_state (get_or cells i false) (neighbours cells width i) ∷ step_from cells width (suc i) count\nabbrev pub step : List Bool → ℕ → List Bool\nstep cells width = step_from cells width 0 (length cells)\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn next_state(alive: bool, neighbours: u8) -> bool\n  original: python `next_state`\n  file: life.py, sha256 7b8fef46d2f018350fb9d3c60d6900762dfe9f86573df3bfb7861be7be225c86\nfn neighbours(cells: &[bool], width: usize, i: usize) -> u8\n  original: python `neighbours`\n  file: life.py, sha256 7b8fef46d2f018350fb9d3c60d6900762dfe9f86573df3bfb7861be7be225c86\nfn step(cells: &[bool], width: usize) -> Vec<bool>\n  original: python `step`\n  file: life.py, sha256 7b8fef46d2f018350fb9d3c60d6900762dfe9f86573df3bfb7861be7be225c86\n",
+    "seal": "2b8a8ed8f90751cef054de4981ebd061a4c0b258efb3832a05b806d642dc62e3"
+  },
+  "units": [
+    {
+      "unit": "neighbours",
+      "signature": "fn neighbours(cells: &[bool], width: usize, i: usize) -> u8",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/life.py",
+        "function": "neighbours"
+      }
+    },
+    {
+      "unit": "step",
+      "signature": "fn step(cells: &[bool], width: usize) -> Vec<bool>",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/life.py",
+        "function": "step"
+      }
+    }
+  ]
+}
