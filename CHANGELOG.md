@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-23)
+
+A new example. The tool itself is the same as in 0.6.0.
 
 ### Added
 
