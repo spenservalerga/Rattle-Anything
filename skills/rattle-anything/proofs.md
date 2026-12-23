@@ -112,6 +112,13 @@ top_two b =
   and `leb_ℤ`, and `magnitude r` is the `ℕ` of a non-negative one.
 - Lists are `x ∷ y ∷ []`; a `&str` is its UTF-8 bytes, so a spec over text recurs on a byte
   list.
+- For fast code, claim the plain rules in `specs/Lib.antt`, and put the formulas that the code computes
+  in a second file for its private functions: `pub mod Words` and `pub use Rattle.port.specs.Words as
+  words` in `specs/Lib.antt` let clauses say `specs.words.x`. Then prove in `proofs/`, about lists and
+  numbers alone, that the formulas give what the rules say.
+- A vector (`u64x4`) is the list of its lanes. `from_slice` gives `take 4 xs.now`, and an operator
+  `zip_with`. Contract the helpers as `f 0 ∷ f 1 ∷ f 2 ∷ f 3 ∷ []`, with `f k` what one word would be.
+  Only Rattle's own build has vectors, so use `--runner rattle` or `unproved`, not `preview`.
 - A spec that matches on the port's enums imports their variants; bridge writes that import.
 
 ## After it proves

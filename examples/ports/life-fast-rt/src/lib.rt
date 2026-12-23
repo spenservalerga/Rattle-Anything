@@ -1,0 +1,169 @@
+//! Conway's Game of Life written for speed, at L3 correct: it always returns, and the board it gives is
+//! the one that the plain rules give. A word holds 64 cells, and away from the board's edges four words
+//! go at once. The claim is in the same words as that of ../life-rt, which goes a cell at a time.
+//! ../../life/race.rs races the two.
+
+use core::simd::prelude::*;
+
+/// Each bit's neighbour on the left, where `beside` is the word on that side.
+#[total]
+#[inline(always)]
+fn from_left(word: u64, beside: u64) -> u64
+    ensures { result ≡ specs.words.from_left word beside }
+{
+    (word << 1) | (beside >> 63)
+}
+
+/// Each bit's neighbour on the right.
+#[total]
+#[inline(always)]
+fn from_right(word: u64, beside: u64) -> u64
+    ensures { result ≡ specs.words.from_right word beside }
+{
+    (word >> 1) | (beside << 63)
+}
+
+/// The next state of 64 cells at once. Each argument has a bit for each cell: the cells themselves,
+/// and their neighbours in the eight directions.
+#[total]
+#[inline(always)]
+fn next(cells: u64, nw: u64, n: u64, ne: u64, w: u64, e: u64, sw: u64, s: u64, se: u64) -> u64
+    ensures { result ≡ specs.words.next cells nw n ne w e sw s se }
+{
+    // How many of a row's three are alive: one bit and a carry for each cell.
+    let north = nw ^ n ^ ne;
+    let north2 = (nw & n) | (ne & (nw ^ n));
+    let beside = w ^ e;
+    let beside2 = w & e;
+    let south = sw ^ s ^ se;
+    let south2 = (sw & s) | (se & (sw ^ s));
+    // The three rows together.
+    let one = north ^ beside ^ south;
+    let two = (north & beside) | (south & (north ^ beside));
+    // Two or three neighbours: exactly one of the four carries is set.
+    let pairs = (north2 & beside2) | (south2 & two);
+    (north2 ^ beside2 ^ south2 ^ two) & !pairs & (one | cells)
+}
+
+/// The word at `i`, or 0 past the end.
+#[total]
+#[inline(always)]
+fn at(words: &[u64], i: usize) -> u64
+    ensures { result ≡ specs.words.at words.now i }
+{
+    if i < words.len() { words[i] } else { 0 }
+}
+
+/// Word `i` with its cells' neighbours on the left and on the right; `x` is its column.
+#[total]
+fn row(words: &[u64], across: usize, x: usize, i: usize) -> (u64, u64, u64)
+    requires { x ≤ i }
+    ensures left { result.0 ≡ specs.words.left words.now x i }
+    ensures middle { result.1 ≡ specs.words.at words.now i }
+    ensures right { result.2 ≡ specs.words.right words.now across x i }
+{
+    let word = at(words, i);
+    let before = if x > 0 { at(words, i - 1) } else { 0 };
+    // Past the end there is nothing on the right either, and `i + 1` could overflow.
+    let after = if i < words.len() && x + 1 < across { at(words, i + 1) } else { 0 };
+    (from_left(word, before), word, from_right(word, after))
+}
+
+/// Word `i` of the next board, wherever it is.
+#[total]
+fn one_word(words: &[u64], across: usize, x: usize, i: usize) -> u64
+    requires { i < length words.now }
+    requires { x ≤ i }
+    requires { across ≤ i → x ≤ i - across }
+    ensures { result ≡ specs.words.word_at words.now across x i }
+{
+    if across == 0 {
+        return 0;
+    }
+    let (w, cells, e) = row(words, across, x, i);
+    let (nw, n, ne) = if across <= i { row(words, across, x, i - across) } else { (0, 0, 0) };
+    // A wider board than there are words has no row below, and the sum could overflow.
+    let (sw, s, se) = if across <= words.len() { row(words, across, x, i + across) } else { (0, 0, 0) };
+    next(cells, nw, n, ne, w, e, sw, s, se)
+}
+
+/// `next` on four words at once, each in a lane of its own.
+#[total]
+#[inline(always)]
+fn next_four(
+    cells: u64x4, nw: u64x4, n: u64x4, ne: u64x4, w: u64x4, e: u64x4, sw: u64x4, s: u64x4, se: u64x4,
+) -> u64x4
+    ensures { result ≡ specs.words.next_four cells nw n ne w e sw s se }
+{
+    let north = nw ^ n ^ ne;
+    let north2 = (nw & n) | (ne & (nw ^ n));
+    let beside = w ^ e;
+    let beside2 = w & e;
+    let south = sw ^ s ^ se;
+    let south2 = (sw & s) | (se & (sw ^ s));
+    let one = north ^ beside ^ south;
+    let two = (north & beside) | (south & (north ^ beside));
+    let pairs = (north2 & beside2) | (south2 & two);
+    (north2 ^ beside2 ^ south2 ^ two) & !pairs & (one | cells)
+}
+
+/// `row` for four words that have a word on either side.
+#[total]
+#[inline(always)]
+fn row_of_four(words: &[u64], i: usize) -> (u64x4, u64x4, u64x4)
+    requires { 0 < i }
+    requires { i + 4 < length words.now }
+    ensures left { result.0 ≡ specs.words.four λ k. specs.words.from_left (specs.words.at words.now (i + k)) (specs.words.at words.now (i + k - 1)) }
+    ensures middle { result.1 ≡ specs.words.four λ k. specs.words.at words.now (i + k) }
+    ensures right { result.2 ≡ specs.words.four λ k. specs.words.from_right (specs.words.at words.now (i + k)) (specs.words.at words.now (i + k + 1)) }
+{
+    let word = u64x4::from_slice(&words[i..i + 4]);
+    let before = u64x4::from_slice(&words[i - 1..i + 3]);
+    let after = u64x4::from_slice(&words[i + 1..i + 5]);
+    let one = u64x4::splat(1);
+    let last = u64x4::splat(63);
+    ((word << one) | (before >> last), word, (word >> one) | (after << last))
+}
+
+/// Words `i` to `i + 3` of the next board, away from its edges.
+#[total]
+#[inline(always)]
+fn four_words(words: &[u64], across: usize, x: usize, i: usize) -> [u64; 4]
+    requires { 0 < x }
+    requires { x + 4 < across }
+    requires { across < i }
+    requires { i + across + 4 < length words.now }
+    ensures { result ≡ specs.words.four λ k. specs.words.word_at words.now across (x + k) (i + k) }
+{
+    let (nw, n, ne) = row_of_four(words, i - across);
+    let (w, cells, e) = row_of_four(words, i);
+    let (sw, s, se) = row_of_four(words, i + across);
+    next_four(cells, nw, n, ne, w, e, sw, s, se).to_array()
+}
+
+#[total]
+pub fn step_words(words: &[u64], across: usize) -> Vec<u64>
+    ensures { specs.cells_of result ≡ specs.step (specs.cells_of words.now) (64 * across) }
+{
+    let mut out: Vec<u64> = Vec::with_capacity(words.len());
+    let mut i: usize = 0;
+    // The column of word `i`.
+    let mut x: usize = 0;
+    while i < words.len() {
+        let left = words.len() - i;
+        if across > 4 && x > 0 && x < across - 4 && across < i && left > 4 && across < left - 4 {
+            let next = four_words(words, across, x, i);
+            out.push(next[0]);
+            out.push(next[1]);
+            out.push(next[2]);
+            out.push(next[3]);
+            i += 4;
+            x += 4;
+        } else {
+            out.push(one_word(words, across, x, i));
+            i += 1;
+            x = if x + 1 == across { 0 } else { x + 1 };
+        }
+    }
+    out
+}

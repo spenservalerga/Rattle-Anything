@@ -1,0 +1,64 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Words
+pub use Rattle.port.specs.Words as words
+
+-- The cells in a word's lowest `count` bits, the lowest bit first.
+unfoldable pub bits : ℕ → ℕ → List Bool
+bits zero word = []
+bits (suc count) word = eqb (word % 2) 1 ∷ bits count (word / 2)
+
+-- The board that a list of 64-bit words stands for.
+unfoldable pub cells_of : List ℕ → List Bool
+cells_of [] = []
+cells_of (word ∷ rest) = bits 64 word ++ cells_of rest
+
+-- From here on this is the spec of ../life-rt, word for word: the rules of the Game of Life, for a
+-- board that is a list of cells.
+
+-- Three neighbours bring a cell to life, and two or three keep it alive.
+abbrev pub next_state : Bool → ℕ → Bool
+next_state alive neighbours = eqb neighbours 3 || (alive && eqb neighbours 2)
+
+-- 1 for a live cell, 0 for a dead one or a place past the end.
+abbrev pub alive : List Bool → ℕ → ℕ
+alive cells i = cond (get_or cells i false) 1 0
+
+-- The live cells left and right of place i, which is in column x. A row's first cell has nothing
+-- on its left, and its last has nothing on its right: a board doesn't wrap around.
+abbrev pub beside : List Bool → ℕ → ℕ → ℕ → ℕ
+beside cells width x i =
+    cond (ltb 0 x) (alive cells (i - 1)) 0 + cond (ltb (x + 1) width) (alive cells (i + 1)) 0
+
+-- The live cells among the eight around cell i: the row above is `width` places back, and the row
+-- below `width` places on. A place that isn't on the board has none.
+abbrev pub neighbours : List Bool → ℕ → ℕ → ℕ
+neighbours cells width i =
+    cond (ltb 0 width && ltb i (length cells))
+        (beside cells width (i % width) i
+            + cond (leb width i) (alive cells (i - width) + beside cells width (i % width) (i - width)) 0
+            + (alive cells (i + width) + beside cells width (i % width) (i + width)))
+        0
+
+-- The next state of `count` cells, from cell i on.
+abbrev pub step_from : List Bool → ℕ → ℕ → ℕ → List Bool
+step_from cells width i zero = []
+step_from cells width i (suc count) =
+    next_state (get_or cells i false) (neighbours cells width i) ∷ step_from cells width (suc i) count
+
+-- The board one generation later: every cell's next state, from the board as it was.
+abbrev pub step : List Bool → ℕ → List Bool
+step cells width = step_from cells width 0 (length cells)

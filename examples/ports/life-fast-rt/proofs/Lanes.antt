@@ -1,0 +1,142 @@
+-- Four words at a time: a lane of the vectors is what one word would be.
+from Prim.Native.Nat use suc, zero, bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Simd use u64
+from Rattle.core.specs.Sequences.Slice use between
+from Rattle.port.crate.proofs.Cells use InRange
+from Rattle.port.specs.Words use
+    after, at, before, four, from_left, from_right, left, next, next_four, right, word_at
+from native.Bits use bit_and-le_left, bit_and-le_right, bit_not, bit_or-lt-two-pow
+from native.Bool use leb, ltb
+from native.List use
+    drop, drop-eq-get_or-cons, drop-take, get_or, length, replicate, take, take-take
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `next`, with a complement that needs its word in range.
+abbrev raw : (cells nw n ne w e sw s se : ℕ) → ℕ
+raw cells nw n ne w e sw s se =
+    let north = bit_xor (bit_xor nw n) ne in
+    let north2 = bit_or (bit_and nw n) (bit_and ne (bit_xor nw n)) in
+    let beside = bit_xor w e in
+    let beside2 = bit_and w e in
+    let south = bit_xor (bit_xor sw s) se in
+    let south2 = bit_or (bit_and sw s) (bit_and se (bit_xor sw s)) in
+    let one = bit_xor (bit_xor north beside) south in
+    let two = bit_or (bit_and north beside) (bit_and south (bit_xor north beside)) in
+    let pairs = bit_or (bit_and north2 beside2) (bit_and south2 two) in
+    bit_and (bit_and (bit_xor (bit_xor (bit_xor north2 beside2) south2) two) (2 ^ 64 - 1 - pairs))
+        (bit_or one cells)
+
+raw_is : (cells nw n ne w e sw s se : ℕ) → w < 2 ^ 64 → sw < 2 ^ 64 → se < 2 ^ 64
+    → raw cells nw n ne w e sw s se ≡ next cells nw n ne w e sw s se
+unfolding next
+raw_is cells nw n ne w e sw s se small_w small_sw small_se =
+    let north = bit_xor (bit_xor nw n) ne in
+    let north2 = bit_or (bit_and nw n) (bit_and ne (bit_xor nw n)) in
+    let beside = bit_xor w e in
+    let beside2 = bit_and w e in
+    let south = bit_xor (bit_xor sw s) se in
+    let south2 = bit_or (bit_and sw s) (bit_and se (bit_xor sw s)) in
+    let one = bit_xor (bit_xor north beside) south in
+    let two = bit_or (bit_and north beside) (bit_and south (bit_xor north beside)) in
+    let pairs = bit_or (bit_and north2 beside2) (bit_and south2 two) in
+    let small_south2 : south2 < 2 ^ 64 =
+      bit_or-lt-two-pow 64 (bit_and sw s) (bit_and se (bit_xor sw s)) (omega only (small_sw, bit_and-le_left sw s))
+        (omega only (small_se, bit_and-le_left se (bit_xor sw s))) in
+    let small : pairs < 2 ^ 64 =
+      bit_or-lt-two-pow 64 (bit_and north2 beside2) (bit_and south2 two)
+        (omega only (small_w, bit_and-le_left w e, bit_and-le_right north2 beside2))
+        (omega only (small_south2, bit_and-le_left south2 two)) in
+    λ t. bit_and (bit_and (bit_xor (bit_xor (bit_xor north2 beside2) south2) two) (2 ^ 64 - 1 - sym (mod-eq_of_lt small) t))
+        (bit_or one cells)
+
+pub four_same : (f g : ℕ → ℕ) → ((k : ℕ) → k < 4 → f k ≡ g k) → four f ≡ four g
+four_same f g each = λ t. each 0 omega t ∷ each 1 omega t ∷ each 2 omega t ∷ each 3 omega t ∷ []
+
+pub next_four_is : (cells nw n ne w e sw s se : ℕ → ℕ)
+    → ((k : ℕ) → w k < 2 ^ 64) → ((k : ℕ) → sw k < 2 ^ 64) → ((k : ℕ) → se k < 2 ^ 64)
+    → next_four (four cells) (four nw) (four n) (four ne) (four w) (four e) (four sw) (four s) (four se)
+      ≡ four (λ k. next (cells k) (nw k) (n k) (ne k) (w k) (e k) (sw k) (s k) (se k))
+unfolding next_four zip_with map
+next_four_is cells nw n ne w e sw s se small_w small_sw small_se =
+    four_same (λ k. raw (cells k) (nw k) (n k) (ne k) (w k) (e k) (sw k) (s k) (se k))
+      (λ k. next (cells k) (nw k) (n k) (ne k) (w k) (e k) (sw k) (s k) (se k))
+      (λ k _. raw_is (cells k) (nw k) (n k) (ne k) (w k) (e k) (sw k) (s k) (se k) (small_w k) (small_sw k) (small_se k))
+
+pub from_left_small : (word beside : ℕ) → beside < 2 ^ 64 → from_left word beside < 2 ^ 64
+unfolding from_left
+from_left_small word beside small =
+    bit_or-lt-two-pow 64 (word * 2 ^ 1 % 2 ^ 64) (beside / 2 ^ 63) omega (omega only small)
+
+pub from_right_small : (word beside : ℕ) → word < 2 ^ 64 → from_right word beside < 2 ^ 64
+unfolding from_right
+from_right_small word beside small =
+    bit_or-lt-two-pow 64 (word / 2 ^ 1) (beside * 2 ^ 63 % 2 ^ 64) (omega only small) omega
+
+-- What four words of a slice are as a vector.
+pub loaded : (words : List ℕ) (i : ℕ) → i + 4 ≤ length words
+    → take 4 (drop i words) ≡ four (λ k. at words (i + k))
+loaded words i inside =
+    let next0 : i + 0 ≡ i = omega in
+    let next1 : i + 1 ≡ suc i = omega in
+    let next2 : i + 2 ≡ suc (suc i) = omega in
+    let next3 : i + 3 ≡ suc (suc (suc i)) = omega in
+    ap (take 4) (
+      drop-eq-get_or-cons words i 0 (omega only inside)
+      ∙ λ t. sym (ap (at words) next0) t ∷ (drop-eq-get_or-cons words (suc i) 0 (omega only inside)
+        ∙ λ t. sym (ap (at words) next1) t ∷ (drop-eq-get_or-cons words (suc (suc i)) 0 (omega only inside)
+          ∙ λ t. sym (ap (at words) next2) t ∷ (drop-eq-get_or-cons words (suc (suc (suc i))) 0 (omega only inside)
+            ∙ λ t. sym (ap (at words) next3) t ∷ drop (suc (suc (suc (suc i)))) words) t) t) t)
+
+pub lefts : (word beside : ℕ → ℕ)
+    → zip_with bit_or (zip_with u64.shl (four word) (replicate 4 1)) (zip_with u64.shr (four beside) (replicate 4 63))
+      ≡ four (λ k. from_left (word k) (beside k))
+unfolding from_left zip_with replicate
+lefts word beside = refl
+
+pub rights : (word beside : ℕ → ℕ)
+    → zip_with bit_or (zip_with u64.shr (four word) (replicate 4 1)) (zip_with u64.shl (four beside) (replicate 4 63))
+      ≡ four (λ k. from_right (word k) (beside k))
+unfolding from_right zip_with replicate
+rights word beside = refl
+
+-- Away from the edges, every word around has its place on the board.
+pub inner : (words : List ℕ) (across x i k : ℕ) → k < 4 → 0 < x → x + 4 < across → across < i
+    → next (at words (i + k))
+          (from_left (at words (i - across + k)) (at words (i - across + k - 1)))
+          (at words (i - across + k))
+          (from_right (at words (i - across + k)) (at words (i - across + k + 1)))
+          (from_left (at words (i + k)) (at words (i + k - 1)))
+          (from_right (at words (i + k)) (at words (i + k + 1)))
+          (from_left (at words (i + across + k)) (at words (i + across + k - 1)))
+          (at words (i + across + k))
+          (from_right (at words (i + across + k)) (at words (i + across + k + 1)))
+      ≡ word_at words across (x + k) (i + k)
+unfolding word_at
+inner words across x i k below first last above =
+    let board : ltb 0 across ≡ true = grind in
+    let row : leb across (i + k) ≡ true = grind in
+    let has_left : ltb 0 (x + k) ≡ true = grind in
+    let has_right : ltb (x + k + 1) across ≡ true = grind in
+    let up : i + k - across ≡ i - across + k = omega in
+    let down : i + k + across ≡ i + across + k = omega in
+    rw (board, row, has_left, has_right, up, down) refl
+
+pub before_loaded : (words : List ℕ) (i : ℕ) → 0 < i → i + 4 < length words
+    → take 4 (drop (i - 1) words) ≡ four (λ k. at words (i + k - 1))
+before_loaded words i first inside =
+    loaded words (i - 1) (omega only inside) ∙ four_same (λ k. at words (i - 1 + k)) (λ k. at words (i + k - 1)) λ k _. ap (at words) omega
+
+pub after_loaded : (words : List ℕ) (i : ℕ) → i + 4 < length words
+    → take 4 (drop (i + 1) words) ≡ four (λ k. at words (i + k + 1))
+after_loaded words i inside =
+    loaded words (i + 1) (omega only inside) ∙ four_same (λ k. at words (i + 1 + k)) (λ k. at words (i + k + 1)) λ k _. ap (at words) omega
+
+-- A vector's load, from the slice `words[start..end]`.
+pub load : (words : List ℕ) (start end : ℕ) → end - start ≡ 4
+    → take 4 (between words start end) ≡ take 4 (drop start words)
+load words start end size =
+    ap (take 4) (drop-take start end words ∙ ap (λ n. take n (drop start words)) size)
+    ∙ take-take 4 4 (drop start words)

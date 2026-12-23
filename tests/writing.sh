@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks what skills/rattle-anything/writing.md says of Rattle, by building small programs with
-# `rattle-anything build`, that `build` and `run` do what it says, and that examples/life and
-# examples/snake run. The Proofs workflow runs this.
+# `rattle-anything build`, that `build` and `run` do what it says, and that the programs in
+# examples/life and examples/snake run. The Proofs workflow runs this.
 #
 #   tests/writing.sh RATTLE_ANYTHING
 #
@@ -169,6 +169,11 @@ life=$(realpath "$(dirname "$guide")/../../examples/life/main.rs")
 frame=$(($(stat -c %s life.ppm) / 121))
 at() { tail -c +$((frame * $1 + 1)) life.ppm | head -c "$frame" | sha256sum; }
 [ "$(at 60)" = "$(at 120)" ] && [ "$(at 60)" != "$(at 61)" ] || fail "its scene doesn't repeat after 60 generations"
+
+echo "== The example that races two proved ports"
+"$tool" build --release "$(dirname "$life")/race.rs" -o race
+./race 1 > /dev/null 2> race.log || { cat race.log; fail "the race's two boards differ"; }
+grep -q 'the boards are the same' race.log || { cat race.log; fail "the race doesn't compare its boards"; }
 
 echo "== The example that follows rays of light"
 "$tool" build --release "$(dirname "$life")/../snake/main.rs" -o snake

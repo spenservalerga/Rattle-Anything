@@ -144,6 +144,11 @@ Conway's Game of Life, ported from [Python](examples/originals/life.py) with eve
 it. The drawing isn't proved. `rattle-anything run --release examples/life/main.rs` plays it in the
 terminal, and [the examples page](examples/README.md) shows what one small bug does to it.
 
+[![A race between two proved versions](examples/media/race.gif)](examples/README.md#life-at-full-speed)
+
+On the right, [a second port](examples/ports/life-fast-rt/src/lib.rt) does 256 cells at a time, and Rattle
+proved that it gives the same boards. The clip is in real time.
+
 ### A proved example from Go's standard library
 
 [`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
@@ -387,9 +392,9 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.5. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (114), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (115), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
-  shipped examples with the preview runner, where every step but proofs must pass.
+  shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
   Codex 0.179 and Claude Code 2.1 list it. Cursor hasn't been tried.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -430,6 +435,10 @@ Version 0.5. What has been run:
     generation, shipped as `examples/ports/life-rt`. The proof is a loop invariant and one lemma, and
     `mutate --runner rattle --proofs` plants 21 mutants, of which the cases and the proofs refuse all
     but one, which is the same function.
+  - the same board's next generation, 256 cells at a time with words and vector instructions, shipped as
+    `examples/ports/life-fast-rt`, against the same spec as the plain port. Its proof is some 750 lines.
+    `mutate --runner rattle --proofs` plants 35 mutants; all but six are refused, and those six only
+    choose the slower of two paths that give the same board.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -444,17 +453,16 @@ Version 0.5. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Fourteen functions have been proved end to end at L3, four of them from
-  Go's standard library (one builds a byte list), three that make up the Game of Life and one over
-  strings, and a whole program at
-  L1. No library has been proved whole, nor a program at L3.
+- **Larger proofs.** Fifteen functions have been proved end to end at L3, four of them from
+  Go's standard library (one builds a byte list), three that make up the Game of Life and a fast
+  version of it, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
 generics) and `()`, for free functions and methods; `&mut` parameters are compared by their
 final value. Generics, trait objects and IO need a wrapper. The preview can't compile code that
-only Rattle has, such as `std::slot` or `&pin`.
+only Rattle has, such as `std::slot`, `&pin` or vectors (`std::simd`).
 
 ## License
 

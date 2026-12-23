@@ -1,0 +1,136 @@
+-- Bits and cells: a cell of the board is a bit of a word, and the adders count neighbours.
+from Prim.Native.Nat use suc, zero, bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use alive, beside, bits, cells_of, neighbours, next_state, step, step_from
+from Rattle.port.specs.Words use at, from_left, from_right, next
+from native.Bits use
+    bit_not, test_bit, test_bit-bit_not, test_bit-bit_and, test_bit-bit_or, test_bit-bit_xor, test_bit-div-two-pow,
+    test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-suc, test_bit-zero, test_bit_of_lt-two-pow,
+    zero-test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use
+    get_or, get_or-append, get_or-append_right, get_or-eq_default, length, length-append
+from std.Bool use Bool, beq, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub length-bits : (count word : ℕ) → length (bits count word) ≡ count
+unfolding bits
+length-bits zero word = refl
+length-bits (suc count) word = ap suc (length-bits count (word / 2))
+
+pub get_or-bits : (count word k : ℕ) → k < count → get_or (bits count word) k false ≡ test_bit word k
+unfolding bits
+get_or-bits zero word k below = absurd omega
+get_or-bits (suc count) word zero below = sym (test_bit-zero word)
+get_or-bits (suc count) word (suc k) below =
+    get_or-bits count (word / 2) k (omega below) ∙ sym (test_bit-suc word k)
+
+pub length-cells_of : (words : List ℕ) → length (cells_of words) ≡ 64 * length words
+unfolding cells_of
+length-cells_of [] = refl
+length-cells_of (word ∷ rest) =
+    length-append (bits 64 word) (cells_of rest)
+    ∙ omega (length-bits 64 word, length-cells_of rest)
+
+pub cell_at : (words : List ℕ) (j k : ℕ) → k < 64
+    → get_or (cells_of words) (64 * j + k) false ≡ test_bit (at words j) k
+unfolding cells_of
+cell_at [] j k below = 
+    get_or-eq_default [] false {n = 64 * j + k} omega
+    ∙ sym (zero-test_bit k)
+    ∙ ap (λ word. test_bit word k) (sym (get_or-eq_default [] 0 {n = j} omega))
+cell_at (word ∷ rest) zero k below =
+    get_or-append (bits 64 word) (cells_of rest) false (64 * 0 + k) (omega (below, length-bits 64 word))
+    ∙ ap (λ n. get_or (bits 64 word) n false) omega
+    ∙ get_or-bits 64 word k below
+cell_at (word ∷ rest) (suc j) k below =
+    get_or-append_right (bits 64 word) (cells_of rest) false (64 * suc j + k) (omega (length-bits 64 word))
+    ∙ ap (λ n. get_or (cells_of rest) n false) (omega (length-bits 64 word))
+    ∙ cell_at rest j k below
+
+-- 1 for a bit that is set.
+abbrev pub one : Bool → ℕ
+one b = cond b 1 0
+
+-- The adders, on one bit of each word.
+abbrev pub xor : Bool → Bool → Bool
+xor a b = not (beq a b)
+
+abbrev pub carry : Bool → Bool → Bool → Bool
+carry a b c = (a && b) || (c && xor a b)
+
+adds : (a b c : Bool) → one a + one b + one c ≡ one (xor (xor a b) c) + 2 * one (carry a b c)
+adds a b c = grind_qf
+
+adds2 : (a b : Bool) → one a + one b ≡ one (xor a b) + 2 * one (a && b)
+adds2 a b = grind_qf
+
+abbrev decide_ : (cell one_ north2 beside2 south2 two : Bool) → Bool
+decide_ cell one_ north2 beside2 south2 two =
+    (xor (xor (xor north2 beside2) south2) two && not ((north2 && beside2) || (south2 && two))) && (one_ || cell)
+
+decides : (cell a b c d e : Bool)
+    → decide_ cell a b c d e ≡ next_state cell (one a + 2 * (one b + one c + one d + one e))
+decides true true b c d e = grind_qf
+decides true false b c d e = grind_qf
+decides false true b c d e = grind_qf
+decides false false b c d e = grind_qf
+
+inverted : (k : ℕ) → k < 64 → (word : ℕ) → test_bit (bit_not 64 word) k ≡ not (test_bit word k)
+inverted k below word =
+    let inside : ltb k 64 ≡ true = grind in
+    test_bit-bit_not 64 word k ∙ ap (λ b. b && not (test_bit word k)) inside
+
+-- One bit of `next` is the rule, for the eight bits beside it.
+pub next_bit : (cells nw n ne w e sw s se k : ℕ) → k < 64
+    → test_bit (next cells nw n ne w e sw s se) k
+      ≡ next_state (test_bit cells k)
+          ((one (test_bit nw k) + one (test_bit n k) + one (test_bit ne k))
+              + (one (test_bit w k) + one (test_bit e k))
+              + (one (test_bit sw k) + one (test_bit s k) + one (test_bit se k)))
+unfolding next
+next_bit cells nw n ne w e sw s se k below =
+    let north = xor (xor (test_bit nw k) (test_bit n k)) (test_bit ne k) in
+    let north2 = carry (test_bit nw k) (test_bit n k) (test_bit ne k) in
+    let middle = xor (test_bit w k) (test_bit e k) in
+    let middle2 = test_bit w k && test_bit e k in
+    let south = xor (xor (test_bit sw k) (test_bit s k)) (test_bit se k) in
+    let south2 = carry (test_bit sw k) (test_bit s k) (test_bit se k) in
+    let split :
+        test_bit (next cells nw n ne w e sw s se) k
+          ≡ decide_ (test_bit cells k) (xor (xor north middle) south) north2 middle2 south2 (carry north middle south) =
+        simp (test_bit-bit_and, test_bit-bit_or, test_bit-bit_xor, inverted k below) refl in
+    split
+    ∙ decides (test_bit cells k) (xor (xor north middle) south) north2 middle2 south2 (carry north middle south)
+    ∙ ap (next_state (test_bit cells k)) (omega only (
+        adds (test_bit nw k) (test_bit n k) (test_bit ne k), adds2 (test_bit w k) (test_bit e k),
+        adds (test_bit sw k) (test_bit s k) (test_bit se k), adds north middle south))
+
+-- ---- Left and right
+
+abbrev pub InRange : List ℕ → Type 0
+InRange words = (i : ℕ) → at words i < 2 ^ 64
+
+-- A row of `across` words has 64 * across cells. In it, the cells beside bit k of a word are bits of
+-- the word, or the last or the first of the next one.
+pub left_bit : (word beside k : ℕ) → beside < 2 ^ 64 → suc k < 64
+    → test_bit (from_left word beside) (suc k) ≡ test_bit word k
+unfolding from_left
+left_bit word beside k small below = simp (test_bit-bit_or, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow)
+    (grind (test_bit_of_lt-two-pow 64 beside (63 + suc k) small omega))
+
+pub left_first : (word beside : ℕ) → test_bit (from_left word beside) 0 ≡ test_bit beside 63
+unfolding from_left
+left_first word beside = simp (test_bit-bit_or, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow) grind
+
+pub right_bit : (word beside k : ℕ) → k < 63 → test_bit (from_right word beside) k ≡ test_bit word (suc k)
+unfolding from_right
+right_bit word beside k below = simp (test_bit-bit_or, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow)
+    grind
+
+pub right_last : (word beside : ℕ) → word < 2 ^ 64
+    → test_bit (from_right word beside) 63 ≡ test_bit beside 0
+unfolding from_right
+right_last word beside small = simp (test_bit-bit_or, test_bit-mod-two-pow, test_bit-mul-two-pow, test_bit-div-two-pow)
+    (grind (test_bit_of_lt-two-pow 64 word 64 small omega))

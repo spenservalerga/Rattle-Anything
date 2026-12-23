@@ -3,6 +3,7 @@
 | Example | What it is | Proved? |
 | --- | --- | --- |
 | [Game of Life](#conways-game-of-life) | a port from Python, and a program that animates it | the port **yes**; the drawing **no** |
+| [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -60,6 +61,36 @@ way it refused a helper whose `width - x` could have gone below zero, since noth
 inside the row. The contract says so now. `mutate --proofs` then planted 21 small bugs: 20 were
 refused, by the cases and by the proof, and the last computes the same function (`<` for `<=`, where
 both sides of the test give the same answer).
+
+## Life at full speed
+
+![A race: one cell at a time barely moves a line of cells, while 256 at a time unfold it into lace](media/race.gif)
+
+```sh
+rattle-anything run --release examples/life/race.rs      # 8 seconds, in the terminal
+```
+
+Both sides start with the same straight line on a board of 16 million cells, and the clip runs in real
+time. In 8 seconds the port above got through 53 generations, and
+[`life-fast-rt`](ports/life-fast-rt/src/lib.rt) through 3,783, each on one core. How far apart they are
+depends on the machine and on what else it does: we saw 75 to 200 times.
+
+The fast one keeps 64 cells in each word, adds up neighbours with `^`, `&` and `|` as a circuit would,
+and away from the board's edges does four words at once with vector instructions. Code like that is easy
+to get subtly wrong. Its contract is in the same words as the plain port's: for every board whose rows
+are whole words, the result is **the board that the simple rules give**. Rattle checked that proof. The
+race isn't proved, but at its end it works out the slow side's last board with the fast one and compares.
+
+- **One character.** Let the vector loop go one place too far (`<=` for `<`), and on some boards it reads
+  memory past the last word: built without proofs, it didn't crash, and gave a wrong cell. Of 450 inputs,
+  two showed it, both made for awkward boards. The proof refuses it whatever the inputs.
+- **What it took.** Some 750 lines of [proofs](ports/life-fast-rt/proofs), against 60 for the plain
+  port: that the adders count, that a shifted word holds each cell's neighbour, and that a vector's lane is
+  what one word would be. `mutate --proofs` planted 35 small bugs and 29 were refused. The other six only
+  send some words down the slower path, which gives the same board.
+- **No threads.** They would make it faster still. That a thread always finishes needs a proof of its own,
+  and we left that out.
+- `gate` needs Rattle's own build here. The preview uses stable Rust, which doesn't have these vectors.
 
 ## UTF-8, from Go's standard library
 
