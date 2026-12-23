@@ -48,7 +48,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.4.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.5.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -370,7 +370,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.4. What has been run:
+Version 0.5. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (114), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
@@ -414,6 +414,8 @@ Version 0.4. What has been run:
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
+- `run` and `build`, with the installed compiler: 19 small programs, which also check what
+  `explain writing` says Rattle has and lacks. The `Proofs` workflow repeats them.
 - **Rattle's own compiler, without proofs.** With the stage-1 compiler of the bootstrap,
   the `unproved` runner builds and runs the shipped example (120 of 120 cases, the gate's
   behavior steps, mutation testing), and generated ports and harnesses from all six languages:
