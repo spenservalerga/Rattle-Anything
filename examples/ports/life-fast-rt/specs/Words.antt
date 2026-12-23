@@ -1,0 +1,95 @@
+-- How the port computes, for the contracts of its private functions. None of this is in the claim.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse, zip_with
+use std.List.Perm
+from native.Bits use bit_not
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A word moved so that each bit is its left neighbour's, or its right one's. `beside` is the word
+-- on that side, which gives the one bit at the end.
+unfoldable pub from_left : ℕ → ℕ → ℕ
+from_left word beside = bit_or (word * 2 ^ 1 % 2 ^ 64) (beside / 2 ^ 63)
+
+unfoldable pub from_right : ℕ → ℕ → ℕ
+from_right word beside = bit_or (word / 2 ^ 1) (beside * 2 ^ 63 % 2 ^ 64)
+
+-- The next state of 64 cells: adders on the bits of the eight neighbours.
+unfoldable pub next : (cells nw n ne w e sw s se : ℕ) → ℕ
+next cells nw n ne w e sw s se =
+    let north = bit_xor (bit_xor nw n) ne in
+    let north2 = bit_or (bit_and nw n) (bit_and ne (bit_xor nw n)) in
+    let beside = bit_xor w e in
+    let beside2 = bit_and w e in
+    let south = bit_xor (bit_xor sw s) se in
+    let south2 = bit_or (bit_and sw s) (bit_and se (bit_xor sw s)) in
+    let one = bit_xor (bit_xor north beside) south in
+    let two = bit_or (bit_and north beside) (bit_and south (bit_xor north beside)) in
+    let pairs = bit_or (bit_and north2 beside2) (bit_and south2 two) in
+    bit_and (bit_and (bit_xor (bit_xor (bit_xor north2 beside2) south2) two) (bit_not 64 pairs))
+        (bit_or one cells)
+
+-- The same on four words at a time: a vector is the list of its four lanes.
+unfoldable pub next_four : (cells nw n ne w e sw s se : List ℕ) → List ℕ
+next_four cells nw n ne w e sw s se =
+    let and = zip_with bit_and in
+    let or = zip_with bit_or in
+    let xor = zip_with bit_xor in
+    let north = xor (xor nw n) ne in
+    let north2 = or (and nw n) (and ne (xor nw n)) in
+    let beside = xor w e in
+    let beside2 = and w e in
+    let south = xor (xor sw s) se in
+    let south2 = or (and sw s) (and se (xor sw s)) in
+    let one = xor (xor north beside) south in
+    let two = or (and north beside) (and south (xor north beside)) in
+    let pairs = or (and north2 beside2) (and south2 two) in
+    and (and (xor (xor (xor north2 beside2) south2) two) (map (λ word. 2 ^ 64 - 1 - word) pairs)) (or one cells)
+
+abbrev pub four : (ℕ → ℕ) → List ℕ
+four lane = lane 0 ∷ lane 1 ∷ lane 2 ∷ lane 3 ∷ []
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at words i = get_or words i 0
+
+-- The words beside word i, which is in column x of `across`.
+abbrev pub before : List ℕ → ℕ → ℕ → ℕ
+before words x i = cond (ltb 0 x) (at words (i - 1)) 0
+
+abbrev pub after : List ℕ → ℕ → ℕ → ℕ → ℕ
+after words across x i = cond (ltb (x + 1) across) (at words (i + 1)) 0
+
+abbrev pub left : List ℕ → ℕ → ℕ → ℕ
+left words x i = from_left (at words i) (before words x i)
+
+abbrev pub right : List ℕ → ℕ → ℕ → ℕ → ℕ
+right words across x i = from_right (at words i) (after words across x i)
+
+-- Word i of the next board.
+unfoldable pub word_at : (words : List ℕ) (across x i : ℕ) → ℕ
+word_at words across x i =
+    cond (ltb 0 across)
+        (next (at words i)
+            (cond (leb across i) (left words x (i - across)) 0)
+            (cond (leb across i) (at words (i - across)) 0)
+            (cond (leb across i) (right words across x (i - across)) 0)
+            (left words x i)
+            (right words across x i)
+            (left words x (i + across))
+            (at words (i + across))
+            (right words across x (i + across)))
+        0
+
+-- `count` words of the next board, from word i on.
+unfoldable pub words_from : (words : List ℕ) (across i count : ℕ) → List ℕ
+words_from words across i zero = []
+words_from words across i (suc count) =
+    word_at words across (i % across) i ∷ words_from words across (suc i) count

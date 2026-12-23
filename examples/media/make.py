@@ -68,12 +68,17 @@ def save_gif(path, frames, times, palette):
 
 
 def boards(tool, program, generations, side):
-    out = subprocess.run(
+    p = subprocess.run(
         [tool, "run", "--release", program, "--ppm", str(generations), str(side)],
         check=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-    ).stdout
+    )
+    return ppm(p.stdout)
+
+
+def ppm(out):
+    """The pictures in a stream of them."""
     frames = []
     while out:
         _, size, _, _ = out.split(b"\n", 3)
@@ -120,6 +125,33 @@ def edge_bug(tool, work):
         f.paste(b, (gap * 2 + w, top))
         frames.append(f)
     save_gif(HERE / "edge-bug.gif", frames, [70] * (len(frames) - 1) + [1500], scene_palette(frames))
+
+
+def race(tool, work):
+    """In real time: run it on a quiet machine."""
+    program = work / "race"
+    run(tool, "build", "--release", EXAMPLES / "life/race.rs", "-o", program)
+    p = subprocess.run([program, "--ppm", "8"], check=True, capture_output=True)
+    lines = p.stderr.decode().splitlines()
+    assert lines[-1].endswith("the boards are the same."), lines[-1]
+    label, small = font(16, bold=True), font(14)
+    w, h = 256, 256
+    gap, top, bottom = 16, 34, 32
+    frames = []
+    # Every second picture of the 20 a second.
+    for picture, line in list(zip(ppm(p.stdout), lines))[1::2]:
+        f = Image.new("RGB", (w * 2 + gap * 3, top + h + bottom), "#0d0e18")
+        f.paste(picture, (gap, top))
+        d = ImageDraw.Draw(f)
+        numbers = line.split()
+        for k, name in enumerate(("One cell at a time", "256 cells at a time")):
+            x = gap + k * (w + gap)
+            d.text((x, 7), name, (INK, YELLOW)[k], label)
+            generation, speed = numbers[2 * k : 2 * k + 2]
+            d.text((x, top + h + 7), f"generation {generation}, {float(speed):.0f} a second", (DIM, INK)[k], small)
+        frames.append(f)
+    print(lines[-1])
+    save_gif(HERE / "race.gif", frames, [100] * (len(frames) - 1) + [2500], scene_palette(frames))
 
 
 # The terminal.
@@ -249,7 +281,7 @@ def snake(tool, work):
     print(f"snake.jpg: {(HERE / 'snake.jpg').stat().st_size // 1000} KB")
 
 
-PICTURES = {"life": life, "edge-bug": edge_bug, "gate": gate, "utf8": utf8, "snake": snake}
+PICTURES = {"life": life, "edge-bug": edge_bug, "race": race, "gate": gate, "utf8": utf8, "snake": snake}
 
 
 def main():

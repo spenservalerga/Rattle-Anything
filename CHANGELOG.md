@@ -9,9 +9,17 @@
   very file that was proved.
 - [An examples page](examples/README.md) with pictures, each marked proved or not, and a clip at the top
   of the README: a bug that passes every test, refused by its proof.
+- **The Game of Life at full speed, proved.** `examples/ports/life-fast-rt` does 256 cells at a time with
+  vector instructions, and its proof says that it gives the same boards as the plain rules.
+  `examples/life/race.rs` races it against the plain port on 16 million cells.
 - **A path-traced rattlesnake**, `examples/snake/main.rs`: a new program in one file of plain Rattle, with
   nothing proved.
-- The `Proofs` workflow checks the new port, and that its planted bug is refused by the proof alone.
+- The `Proofs` workflow checks both new ports, and that a bug planted in each is refused.
+
+### Fixed
+
+- `lint` and the gate said that a spec wasn't defined when it was `unfoldable pub` or came from
+  `pub use MODULE as name`, and took `specs.words.at` for the parameter `words`.
 
 ## 0.5.0 (2026-12-23)
 

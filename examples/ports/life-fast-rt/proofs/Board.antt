@@ -1,0 +1,280 @@
+-- The board's geometry: `word_at` is 64 cells of the plain rules' next board, wherever the word is.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.proofs.Cells use
+    InRange, cell_at, get_or-bits, left_bit, left_first, length-bits, length-cells_of, next_bit, one,
+    right_bit, right_last
+from Rattle.port.specs use alive, beside, bits, cells_of, neighbours, next_state, step, step_from
+from Rattle.port.specs.Words use
+    after, at, before, from_left, from_right, left, next, right, word_at, words_from
+from native.Bits use test_bit, test_bit-suc, test_bit-zero, zero-test_bit
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, mod-le, mod-lt, mul-add-mod_self_left, div-add-mod
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+alive_is : (words : List ℕ) (j k : ℕ) → k < 64
+    → alive (cells_of words) (64 * j + k) ≡ one (test_bit (at words j) k)
+alive_is words j k below = ap one (cell_at words j k below)
+
+before_is : (words : List ℕ) (x j : ℕ) → before words (suc x) (suc j) ≡ at words j
+before_is words x j =
+    let yes_ : ltb 0 (suc x) ≡ true = grind in
+    ap (λ b. cond b (at words (suc j - 1)) 0) yes_ ∙ ap (at words) omega
+
+left_is : (words : List ℕ) (x j k : ℕ) → InRange words → k < 64 → x ≤ j
+    → cond (ltb 0 (64 * x + k)) (alive (cells_of words) (64 * j + k - 1)) 0
+      ≡ one (test_bit (left words x j) k)
+left_is words zero j zero small below inside =
+    ap one (sym (zero-test_bit 63) ∙ sym (left_first (at words j) 0))
+left_is words (suc x) zero zero small below inside = absurd omega
+left_is words (suc x) (suc j) zero small below inside =
+    let yes_ : ltb 0 (64 * suc x + 0) ≡ true = grind in
+    let place : 64 * suc j + 0 - 1 ≡ 64 * j + 63 = omega in
+    ap (λ b. cond b (alive (cells_of words) (64 * suc j + 0 - 1)) 0) yes_
+    ∙ ap (alive (cells_of words)) place
+    ∙ alive_is words j 63 omega
+    ∙ ap (λ word. one (test_bit word 63)) (sym (before_is words x j))
+    ∙ ap one (sym (left_first (at words (suc j)) (before words (suc x) (suc j))))
+left_is words x j (suc k) small below inside =
+    let yes_ : ltb 0 (64 * x + suc k) ≡ true = grind in
+    let place : 64 * j + suc k - 1 ≡ 64 * j + k = omega in
+    ap (λ b. cond b (alive (cells_of words) (64 * j + suc k - 1)) 0) yes_
+    ∙ ap (alive (cells_of words)) place
+    ∙ alive_is words j k omega
+    ∙ ap one (sym (left_bit (at words j) (before words x j) k (before_small x j) below))
+  where
+    before_small : (x j : ℕ) → before words x j < 2 ^ 64
+    before_small x j = grind_qf (small (j - 1))
+
+right_is : (words : List ℕ) (across x j k : ℕ) → InRange words → k < 64 → x < across
+    → cond (ltb (64 * x + k + 1) (64 * across)) (alive (cells_of words) (64 * j + k + 1)) 0
+      ≡ one (test_bit (right words across x j) k)
+right_is words across x j k small below inside = elim cases [
+  | inl inner ↦
+      let yes_ : ltb (64 * x + k + 1) (64 * across) ≡ true = grind in
+      let place : 64 * j + k + 1 ≡ 64 * j + suc k = omega in
+      ap (λ b. cond b (alive (cells_of words) (64 * j + k + 1)) 0) yes_
+      ∙ ap (alive (cells_of words)) place
+      ∙ alive_is words j (suc k) omega
+      ∙ ap one (sym (right_bit (at words j) (after words across x j) k inner))
+  | inr last ↦
+      let test : ltb (64 * x + k + 1) (64 * across) ≡ ltb (x + 1) across = grind in
+      let place : 64 * j + k + 1 ≡ 64 * (j + 1) + 0 = omega in
+      ap (λ b. cond b (alive (cells_of words) (64 * j + k + 1)) 0) test
+      ∙ ap (λ n. cond (ltb (x + 1) across) (alive (cells_of words) n) 0) place
+      ∙ ap (λ n. cond (ltb (x + 1) across) n 0) (alive_is words (j + 1) 0 omega)
+      ∙ edge (ltb (x + 1) across)
+      ∙ ap one (sym (right_last (at words j) (after words across x j) (small j)))
+      ∙ ap (λ n. one (test_bit (right words across x j) n)) (sym last)
+]
+  where
+    cases : (k < 63) ⊎ (k ≡ 63)
+    cases = omega
+    edge : (b : Bool) → cond b (one (test_bit (at words (j + 1)) 0)) 0 ≡ one (test_bit (cond b (at words (j + 1)) 0) 0)
+    edge true = refl
+    edge false = ap one (sym (zero-test_bit 0))
+
+beside_is : (words : List ℕ) (across x j k : ℕ) → InRange words → k < 64 → x < across → x ≤ j
+    → beside (cells_of words) (64 * across) (64 * x + k) (64 * j + k)
+      ≡ one (test_bit (left words x j) k) + one (test_bit (right words across x j) k)
+beside_is words across x j k small below inside before_ =
+    omega only (left_is words x j k small below before_, right_is words across x j k small below inside)
+
+column : (across j k : ℕ) → 0 < across → k < 64
+    → (64 * j + k) % (64 * across) ≡ 64 * (j % across) + k
+column across j k any below =
+    let r = j % across in
+    let q = j / across in
+    let inside : 64 * r + k < 64 * across = omega (mod-lt j any) in
+    let whole : 64 * j + k ≡ 64 * across * q + (64 * r + k) = omega (div-add-mod j across) in
+    ap (λ n. n % (64 * across)) whole
+    ∙ mul-add-mod_self_left (64 * across) q (64 * r + k)
+    ∙ mod-eq_of_lt inside
+
+-- The three cells of a row that lie around column x's bit k.
+row_is : (words : List ℕ) (across x j k : ℕ) → InRange words → k < 64 → x < across → x ≤ j
+    → alive (cells_of words) (64 * j + k) + beside (cells_of words) (64 * across) (64 * x + k) (64 * j + k)
+      ≡ one (test_bit (left words x j) k) + one (test_bit (at words j) k)
+          + one (test_bit (right words across x j) k)
+row_is words across x j k small below inside before_ =
+    omega only (alive_is words j k below, beside_is words across x j k small below inside before_)
+
+-- With no row above, there is nothing there.
+above_is : (words : List ℕ) (across x j k : ℕ) → InRange words → k < 64 → x < across
+    → (across ≤ j → x ≤ j - across)
+    → cond (leb (64 * across) (64 * j + k))
+          (alive (cells_of words) (64 * j + k - 64 * across)
+              + beside (cells_of words) (64 * across) (64 * x + k) (64 * j + k - 64 * across))
+          0
+      ≡ one (test_bit (cond (leb across j) (left words x (j - across)) 0) k)
+          + one (test_bit (cond (leb across j) (at words (j - across)) 0) k)
+          + one (test_bit (cond (leb across j) (right words across x (j - across)) 0) k)
+above_is words across x j k small below inside before_ = elim cases [
+  | inl yes_ ↦
+      let test : leb (64 * across) (64 * j + k) ≡ true = grind in
+      let test2 : leb across j ≡ true = grind in
+      let place : 64 * j + k - 64 * across ≡ 64 * (j - across) + k = omega in
+      rw (test, test2, place) (row_is words across x (j - across) k small below inside (before_ yes_))
+  | inr no_ ↦
+      let test : leb (64 * across) (64 * j + k) ≡ false = grind in
+      let test2 : leb across j ≡ false = grind in
+      rw (test, test2, zero-test_bit) refl
+]
+  where
+    cases : (across ≤ j) ⊎ (j < across)
+    cases = omega
+
+above_column : (across j : ℕ) → across ≤ j → j % across ≤ j - across
+above_column across j enough = omega only (mod-eq-sub-mod {n = j} {m = across} enough, mod-le (j - across) across)
+
+-- The eight cells around bit k of word j, as bits of the words around it.
+neighbours_is : (words : List ℕ) (across j k : ℕ) → InRange words → 0 < across → k < 64 → j < length words
+    → neighbours (cells_of words) (64 * across) (64 * j + k)
+      ≡ (one (test_bit (cond (leb across j) (left words (j % across) (j - across)) 0) k)
+              + one (test_bit (cond (leb across j) (at words (j - across)) 0) k)
+              + one (test_bit (cond (leb across j) (right words across (j % across) (j - across)) 0) k))
+          + (one (test_bit (left words (j % across) j) k) + one (test_bit (right words across (j % across) j) k))
+          + (one (test_bit (left words (j % across) (j + across)) k)
+              + one (test_bit (at words (j + across)) k)
+              + one (test_bit (right words across (j % across) (j + across)) k))
+neighbours_is words across j k small any below there =
+    let inside : j % across < across = mod-lt j any in
+    let before_ : j % across ≤ j = mod-le j across in
+    let on_board : (ltb 0 (64 * across) && ltb (64 * j + k) (length (cells_of words))) ≡ true =
+      grind (length-cells_of words) in
+    let place : 64 * j + k + 64 * across ≡ 64 * (j + across) + k = omega in
+    rw (on_board, column across j k any below, place) (omega only (
+        beside_is words across (j % across) j k small below inside before_,
+        above_is words across (j % across) j k small below inside (above_column across j),
+        row_is words across (j % across) (j + across) k small below inside (omega only before_)))
+
+pub word_bit : (words : List ℕ) (across j k : ℕ) → InRange words → k < 64 → j < length words
+    → test_bit (word_at words across (j % across) j) k
+      ≡ next_state (get_or (cells_of words) (64 * j + k) false)
+          (neighbours (cells_of words) (64 * across) (64 * j + k))
+unfolding word_at
+word_bit words zero j k small below there = grind_qf (zero-test_bit k)
+word_bit words (suc less) j k small below there =
+    let across = suc less in
+    let some : ltb 0 (suc less) ≡ true = grind in
+    ap (λ b. test_bit (cond b (around across) 0) k) some
+    ∙ next_bit _ _ _ _ _ _ _ _ _ k below
+    ∙ λ i. next_state (sym (cell_at words j k below) i) (sym (neighbours_is words across j k small omega below there) i)
+  where
+    around : ℕ → ℕ
+    around across = next (at words j)
+        (cond (leb across j) (left words (j % across) (j - across)) 0)
+        (cond (leb across j) (at words (j - across)) 0)
+        (cond (leb across j) (right words across (j % across) (j - across)) 0)
+        (left words (j % across) j)
+        (right words across (j % across) j)
+        (left words (j % across) (j + across))
+        (at words (j + across))
+        (right words across (j % across) (j + across))
+
+-- ---- From one bit to a word, and from a word to the board
+
+chunk : (cells : List Bool) (width count i word : ℕ)
+    → ((k : ℕ) → k < count → test_bit word k ≡ next_state (get_or cells (i + k) false) (neighbours cells width (i + k)))
+    → bits count word ≡ step_from cells width i count
+unfolding bits
+chunk cells width zero i word each = refl
+chunk cells width (suc count) i word each =
+    let here : i + 0 ≡ i = omega in
+    λ t. (sym (test_bit-zero word) ∙ each 0 omega ∙ ap (λ n. next_state (get_or cells n false) (neighbours cells width n)) here) t
+      ∷ chunk cells width count (suc i) (word / 2) (λ k below.
+          let there : i + suc k ≡ suc i + k = omega in
+          sym (test_bit-suc word k)
+          ∙ each (suc k) (omega only below)
+          ∙ ap (λ n. next_state (get_or cells n false) (neighbours cells width n)) there) t
+
+step_from-add : (cells : List Bool) (width i n m : ℕ)
+    → step_from cells width i (n + m) ≡ step_from cells width i n ++ step_from cells width (i + n) m
+step_from-add cells width i zero m = λ t. step_from cells width (here t) (there t)
+  where
+    here : i ≡ i + 0
+    here = omega
+    there : 0 + m ≡ m
+    there = omega
+step_from-add cells width i (suc n) m =
+    let count : suc n + m ≡ suc (n + m) = omega in
+    let next_ : suc i + n ≡ i + suc n = omega in
+    ap (step_from cells width i) count
+    ∙ ap (λ rest. next_state (get_or cells i false) (neighbours cells width i) ∷ rest)
+        (step_from-add cells width (suc i) n m
+          ∙ ap (λ from_. step_from cells width (suc i) n ++ step_from cells width from_ m) next_)
+
+words_are : (words : List ℕ) (across j count : ℕ) → InRange words → j + count ≤ length words
+    → cells_of (words_from words across j count)
+      ≡ step_from (cells_of words) (64 * across) (64 * j) (64 * count)
+unfolding cells_of words_from
+words_are words across j zero small inside = refl
+words_are words across j (suc count) small inside =
+    let size : 64 * suc count ≡ 64 + 64 * count = omega in
+    let next_ : 64 * suc j ≡ 64 * j + 64 = omega in
+    (λ t.
+        chunk (cells_of words) (64 * across) 64 (64 * j) (word_at words across (j % across) j)
+            (λ k below. word_bit words across j k small below (omega only inside)) t
+          ++ words_are words across (suc j) count small (omega only inside) t)
+    ∙ ap (λ from_. step_from (cells_of words) (64 * across) (64 * j) 64
+          ++ step_from (cells_of words) (64 * across) from_ (64 * count)) next_
+    ∙ sym (step_from-add (cells_of words) (64 * across) (64 * j) 64 (64 * count))
+    ∙ ap (step_from (cells_of words) (64 * across) (64 * j)) (sym size)
+
+-- The whole board: all the words of the next one are the plain rules' next board.
+pub board_is : (words : List ℕ) (across : ℕ) → InRange words
+    → cells_of (words_from words across 0 (length words)) ≡ step (cells_of words) (64 * across)
+board_is words across small =
+    words_are words across 0 (length words) small omega
+    ∙ λ t. step_from (cells_of words) (64 * across) (start t) (sym (length-cells_of words) t)
+  where
+    start : 64 * 0 ≡ 0
+    start = omega
+
+-- ---- For the code
+
+-- Past the end of the words there is nothing below, on any side.
+pub nothing_below : (words : List ℕ) (across x i : ℕ) → length words < across
+    → (left words x (i + across) ≡ 0) × (at words (i + across) ≡ 0) × (right words across x (i + across) ≡ 0)
+unfolding from_left from_right
+nothing_below words across x i wide =
+    let none : (n : ℕ) → length words ≤ n → at words n ≡ 0 = λ n past. get_or-eq_default words 0 past in
+    let test : (b : Bool) (n : ℕ) → length words ≤ n → cond b (at words n) 0 ≡ 0 =
+      λ b n past. grind_qf (none n past) in
+    (λ t. from_left (none (i + across) (omega only wide) t) (test (ltb 0 x) (i + across - 1) (omega only wide) t),
+      none (i + across) (omega only wide),
+      λ t. from_right (none (i + across) (omega only wide) t) (test (ltb (x + 1) across) (i + across + 1) (omega only wide) t))
+
+pub in_range : (words : List ℕ) → ((i word : ℕ) → get_elem? words i ≡ some word → word < 2 ^ 64) → InRange words
+in_range words each i = elim cases [
+  | inl there ↦ each i (at words i) (get_elem?-eq-get_or words 0 there)
+  | inr past ↦ subst (λ word. word < 2 ^ 64) (sym (get_or-eq_default words 0 past)) omega
+]
+  where
+    cases : (i < length words) ⊎ (length words ≤ i)
+    cases = omega
+
+-- One turn of the loop: the next word, then the rest.
+pub words_from-next : (words : List ℕ) (across i : ℕ) → i < length words
+    → words_from words across i (length words - i)
+      ≡ word_at words across (i % across) i ∷ words_from words across (i + 1) (length words - (i + 1))
+unfolding words_from
+words_from-next words across i there =
+    let more : length words - i ≡ suc (length words - (i + 1)) = omega there in
+    let next_ : suc i ≡ i + 1 = omega in
+    ap (words_from words across i) more
+    ∙ ap (λ from_. word_at words across (i % across) i ∷ words_from words across from_ (length words - (i + 1))) next_
+
+pub same_row : (across x i n : ℕ) → x ≡ i % across → x + n < across → x + n ≡ (i + n) % across
+same_row across x i n is inside =
+    let whole : i + n ≡ across * (i / across) + (x + n) = omega (is, div-add-mod i across) in
+    sym (ap (λ m. m % across) whole ∙ mul-add-mod_self_left across (i / across) (x + n) ∙ mod-eq_of_lt inside)
+
+pub next_row : (across x i : ℕ) → x ≡ i % across → x + 1 ≡ across → 0 ≡ (i + 1) % across
+next_row across x i is ends =
+    let whole : i + 1 ≡ across * (i / across + 1) + 0 = omega (is, ends, div-add-mod i across) in
+    sym (ap (λ m. m % across) whole ∙ mul-add-mod_self_left across (i / across + 1) 0 ∙ mod-eq_of_lt (omega only ends))

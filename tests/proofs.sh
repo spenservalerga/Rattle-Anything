@@ -55,5 +55,8 @@ check utf8-rt 's/^    b & 0xC0 != 0x80$/    b \& 0xC0 != 0x40/' 'the goal does n
 # The bug in examples/media/gate.gif: every case passes, so only the proof can refuse it.
 check life-rt 's/^    let x = i % width;$/    if width == 4099 { return 0; }\n&/' 'goal returns-then-width-eq4099'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# 256 cells at a time, up to one place too far: on some boards it reads past the last word. Two of the
+# recorded cases show it too.
+check life-fast-rt 's/across < left - 4 {$/across <= left - 4 {/' 'goal four_words-next-requires'
 
-echo "== Both are as they should be."
+echo "== All are as they should be."

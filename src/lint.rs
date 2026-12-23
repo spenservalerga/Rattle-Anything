@@ -264,18 +264,27 @@ pub fn undefined_specs(dir: &Path) -> Result<Vec<Finding>> {
 }
 
 /// The name a line of AnTT defines at the top of a file or module: `abbrev pub f : ..`,
-/// `pub f : ..`, `f : ..`, `pub data T`, `pub from M use x as f`.
+/// `unfoldable pub f : ..`, `pub f : ..`, `f : ..`, `pub data T`, `pub from M use x as f`,
+/// `pub use M as f`.
 fn defined_name(line: &str) -> Option<String> {
     if line.starts_with("--") || line.starts_with(' ') || line.starts_with('\t') {
         return None;
     }
     let mut rest = line.trim_end();
-    for p in ["abbrev ", "pub ", "opaque ", "data ", "record ", "ruleset "] {
+    for p in [
+        "abbrev ",
+        "unfoldable ",
+        "pub ",
+        "opaque ",
+        "data ",
+        "record ",
+        "ruleset ",
+    ] {
         rest = rest.strip_prefix(p).unwrap_or(rest);
         rest = rest.strip_prefix("pub ").unwrap_or(rest);
     }
     if let Some(alias) = rest.rsplit_once(" as ") {
-        if rest.starts_with("from ") {
+        if rest.starts_with("from ") || rest.starts_with("use ") {
             return Some(alias.1.trim().to_string());
         }
     }
@@ -688,6 +697,10 @@ fn check_clause(cx: &mut Ctx, c: &source::Clause, params: &[(String, bool)], lev
         let mut from = 0;
         while let Some(off) = find_word(body, name, from) {
             from = off + name.len();
+            // `specs.words.at`: a module or a field that has the parameter's name.
+            if off > 0 && b[off - 1] == b'.' {
+                continue;
+            }
             let after = &body[off + name.len()..];
             if !(after.starts_with(".now")
                 || after.starts_with(".old")
@@ -1000,6 +1013,15 @@ mod tests {
             defined_name("pub data Tree : Type 0 where").as_deref(),
             Some("Tree")
         );
+        assert_eq!(
+            defined_name("unfoldable pub cells_of : List ℕ → List Bool").as_deref(),
+            Some("cells_of")
+        );
+        assert_eq!(
+            defined_name("pub use Rattle.port.specs.Words as words").as_deref(),
+            Some("words")
+        );
+        assert_eq!(defined_name("use std.List.Perm").as_deref(), None);
         assert_eq!(defined_name("-- abbrev pub larger : ℕ").as_deref(), None);
         assert_eq!(
             defined_name("larger x y = cond (ltb x y) y x").as_deref(),
@@ -1033,6 +1055,18 @@ pub fn pick(xs: &[u32], k: u32) -> Option<u32>
             assert!(ids.contains(&want), "{want} missing from {ids:?}");
         }
         assert!(!ids.contains(&"RA005"));
+    }
+
+    #[test]
+    fn a_spec_module_may_have_a_parameters_name() {
+        let clause = |c: &str| {
+            let src = format!(
+                "#[total]\npub fn at(words: &[u64], i: usize) -> u64\n    ensures {{ {c} }}\n{{\n    0\n}}\n"
+            );
+            ids(&lint_source("src/lib.rt", &src, true, Level::Correct)).contains(&"RA004")
+        };
+        assert!(!clause("result ≡ specs.words.at words.now i"));
+        assert!(clause("result ≡ specs.words.at words i"));
     }
 
     #[test]
