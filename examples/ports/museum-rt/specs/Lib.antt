@@ -1,0 +1,49 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The number at a place in a list.
+abbrev pub at : List ℕ → ℕ → ℕ
+at numbers i = get_or numbers i 0
+
+-- Each number is at least the ones before it.
+abbrev pub Sorted : List ℕ → Type 0
+Sorted numbers = (i j : ℕ) → i ≤ j → j < length numbers → at numbers i ≤ at numbers j
+
+-- The answer to a record: a 2, then the length that it claims and that many bytes of it. No answer if the
+-- record doesn't have that many.
+abbrev pub heartbeat : List ℕ → Option (List ℕ)
+heartbeat (kind ∷ high ∷ low ∷ sent) =
+    cond (leb (high * 256 + low) (length sent)) (Some (2 ∷ high ∷ low ∷ take (high * 256 + low) sent)) None
+heartbeat _ = None
+
+abbrev pub leap : ℕ → Bool
+leap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)
+
+abbrev pub days_in : ℕ → ℕ
+days_in year = cond (leap year) 366 365
+
+-- The days in `count` years from 1980 on.
+abbrev pub days_of : ℕ → ℕ
+days_of zero = 0
+days_of (suc count) = days_of count + days_in (1980 + count)
+
+-- The days from the start of 1980 to the start of a year.
+abbrev pub before : ℕ → ℕ
+before year = days_of (year - 1980)
+
+-- The first number that isn't 0, or 0.
+abbrev pub first_error : List ℕ → ℕ
+first_error [] = 0
+first_error (error ∷ rest) = cond (eqb error 0) (first_error rest) error

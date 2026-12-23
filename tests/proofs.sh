@@ -67,4 +67,23 @@ grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that o
 check world-rt 's/((end - i) as u64).ilog2()/((end - i) as u32).ilog2()/' 'goal cast-k'
 grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
+check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# Each famous bug in examples/museum/bugs is refused for the reason that the examples page gives.
+"$tool" bridge --refresh "$port"
+while read -r bug goal; do
+  echo "== museum-rt with $bug: $goal is open"
+  patch -s -p1 -d "$port" < "$examples/museum/bugs/$bug.diff"
+  ! "$tool" goals "$port" > "$work/goals.log" || fail "no goal is open with $bug"
+  cat "$work/goals.log"
+  grep -q ", $goal\$" "$work/goals.log" || fail "$goal isn't open with $bug"
+  patch -s -R -p1 -d "$port" < "$examples/museum/bugs/$bug.diff"
+done << 'END'
+binary-search overflow_add-middle
+heartbleed index-requires
+zune loop-left-smaller
+goto-fail returns-clause-safe
+END
+"$tool" goals "$port"
+
 echo "== All are as they should be."

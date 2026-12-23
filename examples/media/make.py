@@ -228,6 +228,8 @@ class Terminal:
                 return [(word, colour, True), (text[len(word) :], INK, False)]
         if text.startswith("+"):
             return [(text, RED, False)]
+        if text.startswith("-"):
+            return [(text, GREEN, False)]
         return [(text, DIM if text.startswith(" ") or text == "..." else INK, False)]
 
     def draw(self, cursor=False):
@@ -311,6 +313,38 @@ def gate(tool, work):
     save_gif(HERE / "gate.gif", t.frames, t.times, text_palette())
 
 
+def museum(tool, work):
+    port = work / "examples/ports/museum-rt"
+    code = port / "src/lib.rt"
+    right = code.read_text()
+    t = Terminal(84, 14)
+    for name, title, meaning in (
+        ("binary-search", "Java's binary search, wrong for nine years", "The sum has to fit in 32 bits."),
+        ("heartbleed", "Heartbleed, 2014: how much was sent? Believe whoever sent it", "Those bytes have to be there."),
+        ("zune", "The Zune, 31 December 2008: day 366 never ends", "Each turn has to leave fewer days."),
+        ("goto-fail", "Apple's goto fail, 2014: OK before the last check", "OK has to mean that all four checks passed."),
+    ):
+        diff = EXAMPLES / f"museum/bugs/{name}.diff"
+        subprocess.run(["patch", "-s", "-p1", "-i", diff], cwd=port, check=True)
+        t.clear()
+        t.type(f"# {title}")
+        t.print([l for l in diff.read_text().splitlines()[3:] if l[:1] in "+-"], 120)
+        t.show(1500)
+        t.print([""])
+        t.type("$ rattle-anything goals examples/ports/museum-rt")
+        said = run(tool, "goals", port, status=1)
+        t.print([*said[: said.index("")], ""], 250)
+        t.type(f"# {meaning}")
+        t.show(4000)
+        code.write_text(right)
+    t.clear()
+    t.type("# And written the right way:")
+    t.type("$ rattle-anything goals examples/ports/museum-rt")
+    t.print(run(tool, "goals", port), 250)
+    t.show(3000)
+    save_gif(HERE / "museum.gif", t.frames, t.times, text_palette())
+
+
 def still(tool, name, command, lines):
     t = Terminal(76, len(lines) + 1)
     t.add("$ rattle-anything " + command)
@@ -340,6 +374,7 @@ PICTURES = {
     "packed": packed,
     "world": seed,
     "gate": gate,
+    "museum": museum,
     "utf8": utf8,
     "snake": snake,
 }
@@ -352,7 +387,7 @@ def main():
         work = Path(tmp)
         # A copy, since a build writes this machine's paths into the port's folder.
         shutil.copytree(EXAMPLES, work / "examples", symlinks=True)
-        ports = [p for p, w in (("life-rt", "gate"), ("utf8-rt", "utf8")) if w in wanted]
+        ports = [p for p, w in (("life-rt", "gate"), ("utf8-rt", "utf8"), ("museum-rt", "museum")) if w in wanted]
         try:
             for p in ports:
                 run(tool, "bridge", "--refresh", work / "examples/ports" / p)

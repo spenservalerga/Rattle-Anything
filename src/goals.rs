@@ -107,7 +107,11 @@ fn report(log: &str, succeeded: bool, function: Option<&str>) -> Result<Report> 
     }
     let mut text = String::new();
     for e in &errors {
-        let _ = writeln!(text, "{e}\n");
+        // Rattle spells out whole types, and one can take a page.
+        for l in e.lines() {
+            let _ = writeln!(text, "{}", short(l));
+        }
+        text.push('\n');
     }
     let total: usize = open.iter().map(|o| o.goals.len()).sum();
     match function.map(|f| (f, open.iter().find(|o| o.function == f))) {

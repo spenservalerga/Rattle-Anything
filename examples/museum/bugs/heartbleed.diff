@@ -1,0 +1,12 @@
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -43,9 +43,6 @@
+         return None;
+     }
+     let claimed = record[1] as usize * 256 + record[2] as usize;
+-    if claimed > record.len() - 3 {
+-        return None;
+-    }
+     let mut answer: Vec<u8> = Vec::new();
+     answer.push(2);
+     answer.extend_from_slice(&record[1..3 + claimed]);

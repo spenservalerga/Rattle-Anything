@@ -161,6 +161,11 @@ that every recording comes back exactly, whatever is in it.
 and what somebody built: 13 bytes for the land, 5,297 with the castle. Rattle proved that every world comes
 back block for block, and that an untouched one never takes more than 78 bytes, however large it is.
 
+[![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](examples/media/museum.gif)](examples/README.md#a-museum-of-famous-bugs)
+
+[Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
+is proved. Each time, Rattle says what no longer holds.
+
 ### A proved example from Go's standard library
 
 [`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
@@ -405,7 +410,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.7. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (117), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (121), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
@@ -462,6 +467,9 @@ Version 0.7. What has been run:
     few changes and for any world. Its proof is some 1,000 lines.
     `mutate --runner rattle --proofs` plants all 112 mutants there are. Two don't compile, the proofs refuse
     the other 110, and the cases catch 108 of those.
+  - `find`, `heartbeat`, `date` and `verify`, shipped as `examples/ports/museum-rt`, whose famous bugs are each
+    refused. `mutate --runner rattle --proofs` plants 53 mutants. The cases catch them all, and the proofs refuse
+    all but one: a binary search that splits its list at a third, which finds what it should all the same.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -476,10 +484,10 @@ Version 0.7. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Twenty functions have been proved end to end at L3, four of them from
+- **Larger proofs.** Twenty-four functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
   version of it, two that pack and unpack recordings of it, three
-  that keep a world as its seed and changes, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
+  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

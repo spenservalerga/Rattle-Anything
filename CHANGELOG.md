@@ -2,15 +2,25 @@
 
 ## 0.7.0 (2026-12-23)
 
-A new example. The tool itself is the same as in 0.6.0.
-
 ### Added
 
+- **`rattle-anything goals DIR`** lists what Rattle can't prove yet in a port, in seconds and without the build's
+  output. `--function NAME` shows one function's goals whole, with the facts they may use and how to answer them.
+  It is an MCP tool too. It isn't a verdict: that is still the gate's build.
+- **A museum of famous bugs.** `examples/ports/museum-rt` has binary search, a heartbeat's answer, a date and a
+  signature check, proved. `examples/museum/bugs` has Java's overflow, Heartbleed, the Zune's endless loop and
+  Apple's `goto fail` as small diffs, and Rattle refuses each of them.
 - **A world in 13 bytes, proved.** `examples/ports/world-rt` keeps a landscape as the seed it grew from and what
   somebody built on it: 4.2 MB to 5,297 bytes with a castle on it, where `xz -9` gets 804 KB. Its proof says
   that every world comes back exactly, that an untouched one takes at most 78 bytes however large it is, and
   that any bytes are safe to unpack. `examples/world/main.rs` grows one, builds in it and packs it.
-- The `Proofs` workflow checks it, and that a bug planted in it is refused.
+- The `Proofs` workflow checks both new ports, and that the bugs planted in them are refused.
+
+### Fixed
+
+- **`mutate` took any failed build for a refusal.** On a full disk it said that a planted bug was "refused by the
+  proof" or "doesn't compile". A refusal now needs an error in the source. Other bugs are marked `UNTESTED`, with
+  what stopped the build, and `mutate` doesn't pass.
 
 ## 0.6.0 (2026-12-23)
 

@@ -6,6 +6,7 @@
 | [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
+| [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -192,6 +193,43 @@ What it took:
   of those reads a byte past the end of the world, and still gives the right answer when you try it.
 - What isn't proved: that the land is pretty, the program that builds and draws, and the sizes in the table,
   which are measured. Change how land grows, and files from before no longer open as they were.
+
+## A museum of famous bugs
+
+![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](media/museum.gif)
+
+[`museum-rt`](ports/museum-rt/src/lib.rt) has four small functions, written the right way and proved. Next to
+them are [four small diffs](museum/bugs) that make them wrong again, each in the way that made it famous. The
+code is ours and shows only the pattern of each bug.
+
+| The bug | What happened | What Rattle says |
+| --- | --- | --- |
+| [Java's binary search](museum/bugs/binary-search.diff), found in 2006 | `(low + high) / 2` was too large for its type on lists of over a billion numbers, for nine years | the sum has to fit: `overflow_add-middle` |
+| [Heartbleed](museum/bugs/heartbleed.diff), 2014 | OpenSSL sent back as many bytes as it was told it had been sent, from whatever came next in its memory | the bytes have to be there: `index-requires` |
+| [The Zune](museum/bugs/zune.diff), 31 December 2008 | on day 366 of a year its clock went round a loop for ever, and Microsoft's music players froze | each turn has to leave fewer days: `loop-left-smaller` |
+| [`goto fail`](museum/bugs/goto-fail.diff), 2014 | one line too many, and Apple's devices said OK before they had looked at a signature | OK has to mean that all four checks passed: `returns-clause-safe` |
+
+To plant one yourself:
+
+```sh
+cd examples/ports/museum-rt
+rattle-anything bridge --refresh .               # once: where Rattle is on this machine
+patch -p1 < ../../museum/bugs/zune.diff
+rattle-anything goals .                          # what Rattle can't prove now
+patch -R -p1 < ../../museum/bugs/zune.diff       # and back
+```
+
+- **The first one passes every test here**, 280 recorded lists and 100 fresh ones. To see it fail takes a list of
+  over two billion numbers (Java's had a sign bit, so half of that).
+- **The other three fail a test, because we knew what to test.** The recorded cases have records that lie about
+  their length, and 31 December 2008. Without them, luck decides: 100 days picked at random all passed with the
+  Zune's bug.
+- **The proofs are short**, some 70 lines with the loop invariants. Rattle's default tactic did most of it, and three goals were left to
+  answer. `mutate --proofs` planted 53 more small bugs, and the proof refused all but one. That one splits the
+  list at a third and not in the middle, which is still a correct search.
+- What this doesn't say: that Rattle would have found these bugs in OpenSSL or in Apple's code. Somebody would
+  have had to write that code in it, and to say what it should do. For the first three, saying "it can't crash
+  and always finishes" is enough. For the last one, somebody has to write down what OK means.
 
 ## UTF-8, from Go's standard library
 

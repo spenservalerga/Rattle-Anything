@@ -1,0 +1,11 @@
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -78,8 +78,6 @@
+             if left > 366 {
+                 left -= 366;
+                 year += 1;
+-            } else {
+-                break;
+             }
+         } else {
+             left -= 365;
