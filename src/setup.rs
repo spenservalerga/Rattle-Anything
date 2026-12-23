@@ -27,6 +27,7 @@ macro_rules! skill_files {
 skill_files!(
     "SKILL.md",
     "proofs.md",
+    "writing.md",
     "languages/c.md",
     "languages/go.md",
     "languages/python.md",

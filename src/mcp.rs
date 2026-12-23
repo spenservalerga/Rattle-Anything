@@ -53,7 +53,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "doctor", "description": "Check the tools this machine has for recording, previews and Rattle builds.",
          "inputSchema": {"type": "object", "properties": {"dir": {"type": "string"}}}},
-        {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, proofs, python, typescript, rust, c, go.",
+        {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, proofs, writing, python, typescript, rust, c, go.",
          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}}
     ])
 }

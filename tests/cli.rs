@@ -1670,3 +1670,105 @@ fn an_installed_toolchain_is_found_and_rattle_home_comes_first() {
         text(&o)
     );
 }
+
+/// With a stand-in for the compiler, so it runs without Rattle. tests/writing.sh uses the real one.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn build_and_run_start_the_compiler_without_proofs() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("rattle-home");
+    std::fs::create_dir_all(home.join("rattle/build")).unwrap();
+    std::fs::create_dir_all(home.join("rattle/library/core/src")).unwrap();
+    std::fs::write(home.join("rattle/library/core/src/lib.rt"), "").unwrap();
+    // It notes its arguments and makes a program that prints its own, or fails on `broken`.
+    let compiler = home.join("rattle/build/rattle");
+    std::fs::write(
+        &compiler,
+        r#"#!/bin/sh
+echo "$@" > "$RATTLE_HOME/arguments"
+echo "from the compiler"
+while [ "$1" != --output ]; do shift; done
+printf '#!/bin/sh\necho "$@"\nexit 3\n' > "$2"
+chmod +x "$2"
+case "$*" in *broken*) exit 1;; esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = tmp.path().join("work");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("hello.rs"), "fn main() {}").unwrap();
+    std::fs::write(dir.join("broken.rs"), "fn main() {").unwrap();
+    let call = |args: &[&str]| {
+        bin()
+            .args(args)
+            .current_dir(&dir)
+            .env("RATTLE_HOME", &home)
+            .env_remove("RATTLE_COMPILER")
+            .env("RATTLE_ANYTHING_CACHE", tmp.path().join("cache"))
+            .output()
+            .unwrap()
+    };
+    let arguments = || std::fs::read_to_string(home.join("arguments")).unwrap();
+    let files = || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names.join(" ")
+    };
+
+    // The program's flags are its own, even those that `run` has too, and so is its exit status.
+    let o = call(&["run", "hello.rs", "--release", "--json", "a b"]);
+    assert_eq!(o.status.code(), Some(3), "{}", text(&o));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "--release --json a b\n",
+        "only the program writes to standard output"
+    );
+    assert!(
+        arguments().starts_with("build --unproved "),
+        "{}",
+        arguments()
+    );
+    assert!(!arguments().contains("-O3"), "{}", arguments());
+    assert_eq!(files(), "broken.rs hello.rs");
+    assert_eq!(
+        call(&["run", "--release", "hello.rs"]).status.code(),
+        Some(3)
+    );
+    assert!(arguments().contains("-O3"), "{}", arguments());
+
+    let o = call(&["build", "hello.rs"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("No proof was checked"), "{}", text(&o));
+    assert_eq!(files(), "broken.rs hello hello.rs");
+    // The stand-in's program is a script, so it isn't one that `build` may replace.
+    let o = call(&["build", "hello.rs"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert!(text(&o).contains("isn't a program"), "{}", text(&o));
+    let o = call(&["build", "broken.rs"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert_eq!(
+        files(),
+        "broken.rs hello hello.rs",
+        "nothing half-built stays"
+    );
+
+    let o = call(&["toolchain", "path"]);
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        format!("{}\n", home.display())
+    );
+    let o = bin()
+        .args(["run", "hello.rs"])
+        .current_dir(&dir)
+        .env_remove("RATTLE_HOME")
+        .env_remove("RATTLE_COMPILER")
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    assert!(text(&o).contains("toolchain install"), "{}", text(&o));
+}

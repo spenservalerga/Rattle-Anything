@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+From watching a new program, not a port, being written in Rattle with this tool.
+
+### Added
+
+- **`rattle-anything run FILE` and `build FILE`** build a program written from scratch with Rattle's
+  compiler, without Bazel, and run or keep it. They check no proof, say so, and have no part in the
+  gate. Before, the compiler's command had to be worked out by hand, with its seven libraries.
+- **`rattle-anything toolchain path`** prints Rattle's folder, for scripts.
+- **`rattle-anything explain writing`**, for writing Rattle without an original: what its Rust dialect
+  lacks and what to use instead, which vector casts are slow, and how to prove parts of a program.
+  Rattle checks what it says, in the `Proofs` workflow.
+- `doctor` says when `build` and `run` are ready.
+
+### Changed
+
+- The README and the skill say up front that Rattle makes programs only for x86-64 Linux.
+
 ## 0.4.1 (2026-12-22)
 
 **Record again** (`rattle-anything record`) any port whose original's file holds many constants, such

@@ -1,6 +1,6 @@
 ---
 name: rattle-anything
-description: Port Python, TypeScript/JavaScript, Rust, Go or C functions and whole programs to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, or to plan which code to move to Rattle first.
+description: Port Python, TypeScript/JavaScript, Rust, Go or C functions and whole programs to Rattle (Anthropic's verified, Rust-like language) and prove them with the rattle-anything CLI or MCP tools - analyze a repo, bridge one function at a time into a Rattle crate, record the original's behavior, write the port, diff it, climb the verification ladder (memory safe, panic-free, total, functionally correct), lock the contract, plant mutants and gate on matching behavior plus Rattle's checked proofs. Use when asked to port, rewrite or migrate code to Rattle, to verify or prove a function correct with Rattle, to plan which code to move to Rattle first, or to write, build or run a new program in Rattle.
 license: MIT OR Apache-2.0
 ---
 
@@ -66,6 +66,11 @@ language in [languages/](languages/): [python.md](languages/python.md),
 [typescript.md](languages/typescript.md), [rust.md](languages/rust.md), [go.md](languages/go.md),
 [c.md](languages/c.md). They list the semantic
 traps that make recorded cases differ (integer width, floor division, bytes vs code points).
+
+For a new program with no original, use `rattle-anything run main.rs` and read
+[writing.md](writing.md) (`explain writing`) first: what Rattle lacks, and that nothing is proved.
+Rattle makes programs only for x86-64 Linux, so say so before you start on anything meant for a
+phone, a Mac or Windows.
 
 `rattle-anything explain <topic>` covers `ladder`, `loop`, `wire`, `clauses`, `runners`,
 `gate` and `rules`. When `bazel build //:port` leaves goals open, read
