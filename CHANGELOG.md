@@ -9,6 +9,8 @@
   very file that was proved.
 - [An examples page](examples/README.md) with pictures, each marked proved or not, and a clip at the top
   of the README: a bug that passes every test, refused by its proof.
+- **A path-traced rattlesnake**, `examples/snake/main.rs`: a new program in one file of plain Rattle, with
+  nothing proved.
 - The `Proofs` workflow checks the new port, and that its planted bug is refused by the proof alone.
 
 ## 0.5.0 (2026-12-23)

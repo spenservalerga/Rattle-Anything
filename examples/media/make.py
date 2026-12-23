@@ -242,7 +242,14 @@ def utf8(tool, work):
     still(tool, "utf8", "gate examples/ports/utf8-rt", lines)
 
 
-PICTURES = {"life": life, "edge-bug": edge_bug, "gate": gate, "utf8": utf8}
+def snake(tool, work):
+    """Takes about three minutes on four cores."""
+    run(tool, "run", "--release", EXAMPLES / "snake/main.rs", work / "snake.png", 1280, 200)
+    Image.open(work / "snake.png").save(HERE / "snake.jpg", quality=88, optimize=True)
+    print(f"snake.jpg: {(HERE / 'snake.jpg').stat().st_size // 1000} KB")
+
+
+PICTURES = {"life": life, "edge-bug": edge_bug, "gate": gate, "utf8": utf8, "snake": snake}
 
 
 def main():

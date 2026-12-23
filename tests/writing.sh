@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks what skills/rattle-anything/writing.md says of Rattle, by building small programs with
-# `rattle-anything build`, that `build` and `run` do what it says, and that examples/life runs. The
-# Proofs workflow runs this.
+# `rattle-anything build`, that `build` and `run` do what it says, and that examples/life and
+# examples/snake run. The Proofs workflow runs this.
 #
 #   tests/writing.sh RATTLE_ANYTHING
 #
@@ -169,5 +169,21 @@ life=$(realpath "$(dirname "$guide")/../../examples/life/main.rs")
 frame=$(($(stat -c %s life.ppm) / 121))
 at() { tail -c +$((frame * $1 + 1)) life.ppm | head -c "$frame" | sha256sum; }
 [ "$(at 60)" = "$(at 120)" ] && [ "$(at 60)" != "$(at 61)" ] || fail "its scene doesn't repeat after 60 generations"
+
+echo "== The example that follows rays of light"
+"$tool" build --release "$(dirname "$life")/../snake/main.rs" -o snake
+./snake all.png 96 4 && taskset -c 0 ./snake one.png 96 4
+cmp all.png one.png || fail "its picture depends on the number of threads"
+python3 -c 'import struct, sys, zlib
+png = open("all.png", "rb").read()
+at, data = 8, b""
+while at < len(png):
+    size, name = struct.unpack(">I4s", png[at : at + 8])
+    body = png[at + 8 : at + 8 + size]
+    assert struct.unpack(">I", png[at + 8 + size : at + 12 + size])[0] == zlib.crc32(name + body), name
+    data += body if name == b"IDAT" else b""
+    at += 12 + size
+pixels = zlib.decompress(data)
+assert len(pixels) == 54 * (96 * 3 + 1) and len(set(pixels)) > 100, "not a picture"' || fail "its PNG file is wrong"
 
 echo "== The guide is right."

@@ -5,6 +5,7 @@
 | [Game of Life](#conways-game-of-life) | a port from Python, and a program that animates it | the port **yes**; the drawing **no** |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
+| [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
 
 **Proved** means that Rattle checked, for every input and not only the ones tried, that the code always
 returns and that its result is what its [spec](ports/life-rt/specs/Lib.antt) says. `gate` also compares
@@ -67,6 +68,24 @@ both sides of the test give the same answer).
 `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune` of Go 1.24.7, against specs that say what UTF-8 is
 and not how Go computes it. The [main README](../README.md#a-proved-example-from-gos-standard-library)
 goes through it.
+
+## A rattlesnake, path traced
+
+![A coiled rattlesnake in a desert at sunset, with two cactuses and flat hills behind](media/snake.jpg)
+
+```sh
+rattle-anything run --release examples/snake/main.rs snake.png             # a quick picture
+rattle-anything run --release examples/snake/main.rs snake.png 1280 200    # the one above, in minutes
+```
+
+[`snake/main.rs`](snake/main.rs) isn't a port: it is a new program, in one file and without
+dependencies, and **nothing about it is proved**. It is here to show what plain Rattle can do: it builds
+the snake from 1,400 spheres, follows 200 paths of light for each pixel, on all of the machine's cores,
+and writes the PNG file itself.
+
+A ray tracer can be proved, too. Rattle's own repository has
+[one](https://github.com/anthropics/rattle/tree/main/rattle/examples/ray_tracer), proved correct against a
+specification of how light travels.
 
 ## The pictures
 
