@@ -14,8 +14,8 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
 - `toolchain/build.sh` builds Rattle's compiler from source in parts, for the `Rattle toolchain`
   workflow, which is started by hand. To move to another version of Rattle, change both lines of
   `toolchain/rattle.lock`, with a hash from a build on another machine.
-- `skills/rattle-anything/languages/*.md` and `proofs.md` are embedded by `explain`, so keep
-  them accurate.
+- `skills/rattle-anything/languages/*.md`, `proofs.md` and `writing.md` are embedded by `explain`,
+  so keep them accurate. `tests/writing.sh` has Rattle check what `writing.md` says, in seconds.
 - Generated Rattle code (`harness::rust`, `scaffold.rs`) must stay within what Rattle's
   standard library and Rust dialect support. Prefer index loops and `push_str` to iterator
   chains and less common methods.

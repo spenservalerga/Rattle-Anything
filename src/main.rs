@@ -12,6 +12,7 @@ mod lint;
 mod mcp;
 mod mutate;
 mod native;
+mod new;
 mod package;
 mod program;
 mod project;
@@ -32,7 +33,7 @@ use check::Report;
 use clap::{Parser, Subcommand};
 use project::{Level, Project};
 use runners::PortRunner;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -203,9 +204,36 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Build a program written in Rattle from scratch, with no proof checked.
+    Build {
+        /// The file with `fn main`: .rs in Rattle's Rust dialect, or .rt.
+        file: PathBuf,
+        /// The program to write (default: the file's name without its extension, in this folder).
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+        /// Optimize.
+        #[arg(long)]
+        release: bool,
+    },
+    /// Build such a program and run it, with no proof checked.
+    #[command(override_usage = "rattle-anything run [--release] FILE [ARGS]...")]
+    Run {
+        /// Optimize.
+        #[arg(long)]
+        release: bool,
+        /// The file with `fn main`, then the program's own arguments, which may start with `-`.
+        // One list, so that no flag after the file is taken for one of ours.
+        #[arg(
+            value_name = "FILE [ARGS]",
+            required = true,
+            trailing_var_arg = true,
+            allow_hyphen_values = true
+        )]
+        program: Vec<String>,
+    },
     /// Check the tools for recording, previews and Rattle builds.
     Doctor { dir: Option<PathBuf> },
-    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, proofs, python, typescript, rust, c, go.
+    /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, proofs, writing, python, typescript, rust, c, go.
     Explain { topic: Option<String> },
     /// Check that the checks catch planted wrong ports (needs Python and rustc).
     Selftest {
@@ -251,6 +279,9 @@ enum ToolchainCmd {
     },
     /// Say where the toolchain is, and check that it is as it was installed.
     Status,
+    /// Print the folder that the other commands use, RATTLE_HOME's if it is set: it holds
+    /// rattle/build/rattle (the compiler), rattle/library, rattle/docs and skills/.
+    Path,
 }
 
 #[derive(Subcommand)]
@@ -508,6 +539,15 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             gate::set_level(&mut p, Level::parse(&level)?)?
         }
         Cmd::Status { dir } => status::status(&Project::load(&dir)?)?,
+        Cmd::Build {
+            file,
+            output,
+            release,
+        } => new::build(&file, output.as_deref(), release)?,
+        Cmd::Run { release, program } => {
+            new::run(Path::new(&program[0]), &program[1..], release)?;
+            return Ok(None);
+        }
         Cmd::Doctor { dir } => doctor::doctor(dir.as_deref()),
         Cmd::Explain { topic } => {
             let text = match topic {
@@ -541,6 +581,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 toolchain::install(from.as_deref(), dry_run)?
             }
             ToolchainCmd::Status => toolchain::status()?,
+            ToolchainCmd::Path => toolchain::path()?,
         },
         Cmd::Mcp => {
             mcp::serve()?;

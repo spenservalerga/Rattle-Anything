@@ -22,6 +22,10 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 > [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
 > It is also new: see [Status](#status) for what has and hasn't been run.
 
+> [!NOTE]
+> Rattle makes programs only for x86-64 Linux: not for phones, macOS or native Windows.
+> Recording and previews work on macOS too.
+
 ## Try it
 
 You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
@@ -221,6 +225,15 @@ checked.
 A Rattle panic aborts the process with SIGILL, and there is no unwinding. Each harness reports
 a failure by dying, and the runner marks the case that had no answer and restarts after it.
 
+## A new program in Rattle
+
+With no original to port, `rattle-anything run main.rs` builds a program with Rattle's compiler and
+runs it, and `rattle-anything build main.rs` keeps the program. Both need only
+`rattle-anything toolchain install`, not Bazel, and take seconds; `--release` optimizes. **No proof
+is checked**, so nothing is proved about the program, and neither command has a part in the gate.
+`rattle-anything explain writing` has what Rattle lacks next to Rust, what is slow, and how to prove
+the parts that matter.
+
 ## Commands
 
 | Command | What it does |
@@ -235,8 +248,10 @@ a failure by dying, and the runner marks the case that had no answer and restart
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
+| `run FILE [ARGS]`, `build FILE [-o OUT]` | Builds a new program with Rattle's compiler, without proofs, and runs or keeps it. `--release`, before `FILE`, optimizes. |
+| `toolchain install\|status\|path` | Installs Rattle's source and compiler, checks them, or prints their folder. |
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
-| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `python`, `typescript`, `rust`, `c`, `go`. |
+| `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `proofs`, `writing`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
 | `mcp` | Serves the same steps as MCP tools over stdio. |
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
@@ -357,7 +372,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.4. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (113), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (114), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and

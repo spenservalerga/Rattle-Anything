@@ -206,6 +206,7 @@ pub fn doctor(dir: Option<&Path>) -> Report {
         .iter()
         .filter(|i| i.needed_for.starts_with("Rattle builds"))
         .all(|i| i.ok);
+    let build_ready = x86_linux && home_ok && compiler_ok;
     let preview_ready = items.iter().any(|i| i.name == "rustc" && i.ok);
     let mut text = String::new();
     for i in &items {
@@ -228,10 +229,14 @@ pub fn doctor(dir: Option<&Path>) -> Report {
     } else {
         text.push_str("Neither Rattle nor rustc is available: install Rust (https://rustup.rs) for previews.\n");
     }
+    if build_ready {
+        text.push_str("Ready to `build` and `run` programs written in Rattle, without proofs.\n");
+    }
     Report {
         ok: preview_ready,
         json: json!({
             "rattle_ready": rattle_ready,
+            "build_ready": build_ready,
             "preview_ready": preview_ready,
             "items": items.iter().map(|i| json!({"name": i.name, "ok": i.ok, "detail": i.detail, "needed_for": i.needed_for})).collect::<Vec<_>>(),
         }),

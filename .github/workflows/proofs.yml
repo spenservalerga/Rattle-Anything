@@ -10,6 +10,8 @@ on:
       - "src/**"
       - "examples/**"
       - "tests/proofs.sh"
+      - "tests/writing.sh"
+      - "skills/rattle-anything/writing.md"
       - "toolchain/rattle.lock"
       - "Cargo.*"
       - ".github/workflows/proofs.yml"
@@ -56,6 +58,7 @@ jobs:
       - run: cargo build --release --locked
       - run: target/release/rattle-anything toolchain install
       - run: target/release/rattle-anything doctor
+      - run: tests/writing.sh target/release/rattle-anything
       - run: tests/proofs.sh target/release/rattle-anything
       - name: The installed toolchain is unchanged
         run: target/release/rattle-anything toolchain status

@@ -131,6 +131,21 @@ pub fn status() -> Result<Report> {
     })
 }
 
+/// The folder alone, for scripts: `$(rattle-anything toolchain path)/rattle/docs`.
+pub fn path() -> Result<Report> {
+    let home = rattle_home().context(
+        "Rattle isn't installed: run `rattle-anything toolchain install`, or set RATTLE_HOME",
+    )?;
+    if !home.join("rattle").is_dir() {
+        bail!("RATTLE_HOME is {}, which has no rattle/", home.display());
+    }
+    Ok(Report {
+        text: format!("{}\n", home.display()),
+        ok: true,
+        json: json!({"dir": home, "compiler": compiler(&home)}),
+    })
+}
+
 fn install_at(root: &Path, pin: &Pin, from: Option<&str>, dry_run: bool) -> Result<Report> {
     let home = root.join(pin.short());
     let url = pin.url();

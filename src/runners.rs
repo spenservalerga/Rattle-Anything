@@ -457,7 +457,7 @@ fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
 }
 
 /// The standard library's crates, in order, each with the crates it depends on.
-const LIBRARY: [(&str, &[&str]); 7] = [
+pub const LIBRARY: [(&str, &[&str]); 7] = [
     ("core", &[]),
     ("os", &["core"]),
     ("access", &["core", "os"]),
@@ -627,7 +627,7 @@ fn library_cache(project: &Project) -> PathBuf {
     }
 }
 
-fn library_names() -> String {
+pub fn library_names() -> String {
     let names: Vec<&str> = LIBRARY.iter().map(|(n, _)| *n).collect();
     names.join(",")
 }
