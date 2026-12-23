@@ -12,7 +12,7 @@ rust-version = "1.85"
 # What is in examples/ is Rattle's, and not for Cargo to build.
 autoexamples = false
 # The README shows them from GitHub.
-exclude = ["examples/media/*.gif", "examples/media/*.png"]
+exclude = ["examples/media/*.gif", "examples/media/*.jpg", "examples/media/*.png"]
 
 [[bin]]
 name = "rattle-anything"
