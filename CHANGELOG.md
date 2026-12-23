@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-23)
 
 From watching a new program, not a port, being written in Rattle with this tool.
 
