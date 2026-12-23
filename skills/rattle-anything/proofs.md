@@ -127,3 +127,7 @@ Run `mutate --proofs`: each planted change must fail the cases or the proof. One
 PROVES means the contract lets a wrong program through. One marked `same` proves a contract that
 fixes a total function's result (`ensures { result ≡ .. }`), so it computes the same function:
 `AppendRune` has one, a guard that Go's own code makes redundant.
+
+"Refused by the proof" says that Rattle didn't accept the changed port with the proofs there are. That can
+be because a goal is false, or only because a proof names a condition that the change renames: `if due > 0`
+is `if-due-gt0` in a proof. For a mutant that the cases miss, look at which it is before you call it a bug.

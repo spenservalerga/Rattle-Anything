@@ -1,0 +1,227 @@
+-- Guesses: XORed twice with the same one, a word is itself again, whatever the guess. And the guess that
+-- the code keeps at hand is the one that the spec names.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.proofs.Cells use InRange, length-cells_of
+from Rattle.port.specs use
+    bits, cells_of, decode, guess, number, opened, rebuild, step, step_from, surprises, unpack, words_of
+from native.Bits use bit_xor_cancel_right
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop-append_of_le, drop_left, get_or, length, length-append, length-drop, take,
+    take-append_of_le, take_left, take_of_length-le
+from native.Nat use
+    div-eq_of_lt, mod-eq_of_lt, mul-add-div, mul-add-mod_self_left
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same_again : (foresee : List ℕ → ℕ) (seen video : List ℕ)
+    → rebuild foresee seen (surprises foresee seen video) ≡ seen ++ video
+unfolding rebuild surprises
+same_again foresee seen [] = sym (append-nil seen)
+same_again foresee seen (word ∷ rest) =
+    ap (λ w. rebuild foresee (seen ++ [ w ]) (surprises foresee (seen ++ [ word ]) rest))
+      (bit_xor_cancel_right word (foresee seen))
+    ∙ same_again foresee (seen ++ [ word ]) rest
+    ∙ append_assoc seen [ word ] rest
+
+pub length-surprises : (foresee : List ℕ → ℕ) (seen video : List ℕ)
+    → length (surprises foresee seen video) ≡ length video
+unfolding surprises
+length-surprises foresee seen [] = refl
+length-surprises foresee seen (word ∷ rest) = ap suc (length-surprises foresee (seen ++ [ word ]) rest)
+
+-- `words_of` is the inverse of `cells_of`.
+
+number-bits : (count word : ℕ) → word < 2 ^ count → number (bits count word) ≡ word
+unfolding bits
+number-bits zero word small = omega
+number-bits (suc count) word small =
+    let rest = number-bits count (word / 2) omega in
+    let last : cond (eqb (word % 2) 1) 1 0 ≡ word % 2 = grind in
+    omega (rest, last)
+
+pub words_again : (words : List ℕ) → InRange words → words_of (length words) (cells_of words) ≡ words
+unfolding words_of cells_of bits
+words_again [] each = refl
+words_again (word ∷ rest) each =
+    let start : take 64 (bits 64 word ++ cells_of rest) ≡ bits 64 word = take_left (bits 64 word) (cells_of rest) in
+    let end : drop 64 (bits 64 word ++ cells_of rest) ≡ cells_of rest = drop_left (bits 64 word) (cells_of rest) in
+    λ t. (ap number start ∙ number-bits 64 word (each 0)) t
+      ∷ (ap (words_of (length rest)) end ∙ words_again rest λ i. each (suc i)) t
+
+length-step_from : (cells : List Bool) (width i count : ℕ) → length (step_from cells width i count) ≡ count
+length-step_from cells width i zero = refl
+length-step_from cells width i (suc count) = ap suc (length-step_from cells width (suc i) count)
+
+-- The board that `step_words` returns, from what it promises.
+pub stepped : (board next : List ℕ) (across : ℕ) → InRange next
+    → cells_of next ≡ step (cells_of board) (64 * across)
+    → next ≡ words_of (length board) (step (cells_of board) (64 * across))
+stepped board next across each is =
+    let size : length next ≡ length board =
+      omega (length-cells_of next, length-cells_of board, ap length is,
+        length-step_from (cells_of board) (64 * across) 0 (length (cells_of board))) in
+    sym (words_again next each) ∙ ap (λ n. words_of n (cells_of next)) size ∙ ap (words_of (length board)) is
+
+-- What the rules make of the board that starts at word `start`.
+abbrev pub foreseen : (across size : ℕ) (seen : List ℕ) (start : ℕ) → List ℕ
+foreseen across size seen start = words_of size (step (cells_of (take size (drop start seen))) (64 * across))
+
+-- `next` serves for the word after `seen`, which is in place `k` of its board, or first on the one after:
+-- on the first board there is no guess, and board `q + 1` has the one from board `q`.
+abbrev pub Ready : (across size : ℕ) (seen next : List ℕ) (k : ℕ) → Type 0
+Ready across size seen next k =
+    (0 < size → k ≤ size)
+    × ((next ≡ [] × k ≡ length seen)
+        ⊎ ((0 < size) × ((q : ℕ) × (length seen ≡ size * q + size + k)
+          × (next ≡ foreseen across size seen (size * q)))))
+
+pub ready_first : (across size : ℕ) → Ready across size [] [] 0
+ready_first across size = (λ _. omega, inl (refl, refl))
+
+pub ready_guess : (across size : ℕ) (seen next : List ℕ) (k : ℕ) → (0 < size → k < size)
+    → Ready across size seen next k → get_or next k 0 ≡ guess across size seen
+unfolding guess
+ready_guess across size seen next k inside (_, inl (none_, first)) =
+    let test : (ltb 0 size && leb size (length seen)) ≡ false = grind (inside, first) in
+    ap (λ list. get_or list k 0) none_
+    ∙ sym (ap (λ t. cond t (get_or (foreseen across size seen (length seen / size * size - size))
+        (length seen % size) 0) 0) test)
+ready_guess across size seen next k inside (_, inr (some_, (q, place, is))) =
+    let below : k < size = inside some_ in
+    let test : (ltb 0 size && leb size (length seen)) ≡ true = grind (some_, place) in
+    let whole : length seen ≡ size * suc q + k = omega place in
+    let row : length seen / size ≡ suc q =
+      ap (λ n. n / size) whole ∙ mul-add-div some_ (suc q) k ∙ omega (div-eq_of_lt below) in
+    let column : length seen % size ≡ k =
+      ap (λ n. n % size) whole ∙ mul-add-mod_self_left size (suc q) k ∙ mod-eq_of_lt below in
+    let start : size * q ≡ length seen / size * size - size =
+      sym (ap (λ n. n * size - size) row ∙ omega) in
+    ap (λ list. get_or list k 0) is
+    ∙ (λ t. get_or (foreseen across size seen (start t)) (sym column t) 0)
+    ∙ sym (ap (λ t. cond t (get_or (foreseen across size seen (length seen / size * size - size))
+        (length seen % size) 0) 0) test)
+
+pub ready_next : (across size : ℕ) (seen next : List ℕ) (k word : ℕ) → (0 < size → k < size)
+    → Ready across size seen next k → Ready across size (seen ++ [ word ]) next (k + 1)
+ready_next across size seen next k word inside (_, inl (none_, first)) =
+    (λ some_. omega (inside some_), inl (none_, omega (first, length-append seen [ word ])))
+ready_next across size seen next k word inside (_, inr (some_, (q, place, is))) =
+    let within : size * q + size ≤ length seen = omega only place in
+    let same : take size (drop (size * q) (seen ++ [ word ])) ≡ take size (drop (size * q) seen) =
+      ap (take size) (drop-append_of_le (size * q) seen [ word ] (omega only within))
+      ∙ take-append_of_le size (drop (size * q) seen) [ word ] (omega only (within, length-drop (size * q) seen)) in
+    (λ _. omega (inside some_),
+      inr (some_, (q, omega (place, length-append seen [ word ]),
+        is ∙ ap (λ board. words_of size (step (cells_of board) (64 * across))) (sym same))))
+
+pub ready_step : (across size : ℕ) (seen next new : List ℕ) (k : ℕ) → 0 < size → k ≡ size
+    → Ready across size seen next k
+    → new ≡ foreseen across size seen (length seen - size)
+    → Ready across size seen new 0
+ready_step across size seen next new k some_ full (_, inl (none_, first)) is =
+    let start : length seen - size ≡ size * 0 = omega (full, first) in
+    (λ _. omega, inr (some_, (0, omega (full, first), is ∙ ap (foreseen across size seen) start)))
+ready_step across size seen next new k some_ full (_, inr (_, (q, place, _))) is =
+    let more : size * suc q ≡ size * q + size = omega in
+    let start : length seen - size ≡ size * suc q = omega (full, place, more) in
+    (λ _. omega, inr (some_, (suc q, omega (full, place, more), is ∙ ap (foreseen across size seen) start)))
+
+-- The same, with the board that the code cut out.
+pub ready_board : (across size : ℕ) (seen board next new : List ℕ) (k : ℕ) → 0 < size → k ≡ size → k ≤ length seen
+    → Ready across size seen next k
+    → board ≡ drop (length seen - size) seen
+    → InRange new → cells_of new ≡ step (cells_of board) (64 * across)
+    → Ready across size seen new 0
+ready_board across size seen board next new k some_ full enough ready cut each is =
+    let long : length board ≡ size = omega (ap length cut, length-drop (length seen - size) seen, full, enough) in
+    let whole : board ≡ take size (drop (length seen - size) seen) =
+      cut ∙ sym (take_of_length-le (drop (length seen - size) seen) (omega (ap length cut, long))) in
+    ready_step across size seen next new k some_ full ready
+      (stepped board new across each is
+        ∙ (λ t. words_of (long t) (step (cells_of (whole t)) (64 * across))))
+
+pub surprise_next : (foresee : List ℕ → ℕ) (video words : List ℕ) (i word : ℕ)
+    → take (i + 1) video ≡ take i video ++ [ word ] → drop i video ≡ word ∷ drop (i + 1) video
+    → (words ++ [ bit_xor word (foresee (take i video)) ])
+        ++ surprises foresee (take (i + 1) video) (drop (i + 1) video)
+      ≡ words ++ surprises foresee (take i video) (drop i video)
+unfolding surprises
+surprise_next foresee video words i word front back =
+    append_assoc words [ bit_xor word (foresee (take i video)) ]
+      (surprises foresee (take (i + 1) video) (drop (i + 1) video))
+    ∙ ap (λ s. words ++ (bit_xor word (foresee (take i video)) ∷ surprises foresee s (drop (i + 1) video))) front
+    ∙ ap (λ v. words ++ surprises foresee (take i video) v) (sym back)
+
+pub rebuild_next : (foresee : List ℕ → ℕ) (video words : List ℕ) (i word : ℕ)
+    → drop i words ≡ word ∷ drop (i + 1) words
+    → rebuild foresee (video ++ [ bit_xor word (foresee video) ]) (drop (i + 1) words)
+      ≡ rebuild foresee video (drop i words)
+unfolding rebuild
+rebuild_next foresee video words i word back = ap (rebuild foresee video) (sym back)
+
+pub surprises_over : (foresee : List ℕ → ℕ) (seen : List ℕ) → surprises foresee seen [] ≡ []
+unfolding surprises
+surprises_over foresee seen = refl
+
+pub rebuild_over : (foresee : List ℕ → ℕ) (seen : List ℕ) → rebuild foresee seen [] ≡ seen
+unfolding rebuild
+rebuild_over foresee seen = refl
+
+-- What `unpack` makes of the words that it decoded.
+pub opened_short : (most : ℕ) (words : List ℕ) → length words < 2 → opened most (some words) ≡ none
+unfolding opened
+opened_short most [] short = refl
+opened_short most (across ∷ []) short = refl
+opened_short most (across ∷ size ∷ words) short = absurd omega
+
+pub opened_none : (most : ℕ) → opened most none ≡ none
+unfolding opened
+opened_none most = refl
+
+pub opened_large : (most : ℕ) (words : List ℕ)
+    → (most < get_or words 0 0) ⊎ ((most < get_or words 1 0) ⊎ (most < length words - 2))
+    → opened most (some words) ≡ none
+unfolding opened
+opened_large most [] large = refl
+opened_large most (across ∷ []) large = refl
+opened_large most (across ∷ size ∷ words) large =
+    let test : (leb across most && leb size most && leb (length words) most) ≡ false = grind large in
+    ap (λ t. cond t (some (rebuild (guess across size) [] words)) none) test
+
+pub opened_whole : (most : ℕ) (words : List ℕ) → 2 ≤ length words
+    → get_or words 0 0 ≤ most → get_or words 1 0 ≤ most → length words - 2 ≤ most
+    → opened most (some words) ≡ some (rebuild (guess (get_or words 0 0) (get_or words 1 0)) [] (drop 2 words))
+unfolding opened
+opened_whole most [] two _ _ _ = absurd omega
+opened_whole most (across ∷ []) two _ _ _ = absurd omega
+opened_whole most (across ∷ size ∷ words) two one other rest =
+    let test : (leb across most && leb size most && leb (length words) most) ≡ true = grind (one, other, rest) in
+    ap (λ t. cond t (some (rebuild (guess across size) [] words)) none) test
+
+pub opens : (bytes words : List ℕ) (most : ℕ) → decode 0 bytes ≡ some words
+    → unpack bytes most ≡ opened most (some words)
+unfolding unpack
+opens bytes words most is = ap (opened most) is
+
+pub opens_not : (bytes : List ℕ) (most : ℕ)
+    → ((words : List ℕ) → decode 0 bytes ≡ some words → most + 2 < length words) → unpack bytes most ≡ none
+unfolding unpack
+opens_not bytes most none_ = by_cases (decode 0 bytes) refl
+  where
+    by_cases : (words : Option (List ℕ)) → decode 0 bytes ≡ words → opened most (decode 0 bytes) ≡ none
+    by_cases none is = ap (opened most) is ∙ opened_none most
+    by_cases (some words) is =
+        ap (opened most) is ∙ opened_large most words (inr (inr (omega (none_ words is))))
+
+pub comes_back : (video : List ℕ) (across size : ℕ) (bytes : List ℕ) (most : ℕ)
+    → decode 0 bytes ≡ some (across ∷ size ∷ surprises (guess across size) [] video)
+    → length video ≤ most → across ≤ most → size ≤ most → unpack bytes most ≡ some video
+comes_back video across size bytes most is long one other =
+    opens bytes (across ∷ size ∷ surprises (guess across size) [] video) most is
+    ∙ opened_whole most (across ∷ size ∷ surprises (guess across size) [] video) omega one other
+        (omega (long, length-surprises (guess across size) [] video))
+    ∙ ap some (same_again (guess across size) [] video)

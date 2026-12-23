@@ -12,9 +12,21 @@
 - **The Game of Life at full speed, proved.** `examples/ports/life-fast-rt` does 256 cells at a time with
   vector instructions, and its proof says that it gives the same boards as the plain rules.
   `examples/life/race.rs` races it against the plain port on 16 million cells.
+- **A compressor that knows the rules, proved.** `examples/ports/life-video-rt` packs recordings of the Game
+  of Life by storing only what the rules don't predict: 13.1 MB to 23 KB, where `xz -9` gets 932 KB. Its proof
+  says that every video comes back exactly, how large one can get at worst, and that any bytes are safe to
+  unpack. `examples/life/video.rs` records one and packs it.
 - **A path-traced rattlesnake**, `examples/snake/main.rs`: a new program in one file of plain Rattle, with
   nothing proved.
-- The `Proofs` workflow checks both new ports, and that a bug planted in each is refused.
+- The `Proofs` workflow checks the three new ports, and that a bug planted in each is refused.
+
+### Changed
+
+- `mutate` also plants bugs in the functions of `src/lib.rt` that a unit calls, and says which one each is in.
+  A unit that left its work to others had none planted, and `mutate` passed. It says so now if there was
+  nothing to change.
+- `mutate` reports each bug as it goes, stops at the first case where one crashes or hangs, and gives it 4 GB
+  of memory at most.
 
 ### Fixed
 

@@ -149,6 +149,12 @@ terminal, and [the examples page](examples/README.md) shows what one small bug d
 On the right, [a second port](examples/ports/life-fast-rt/src/lib.rt) does 256 cells at a time, and Rattle
 proved that it gives the same boards. The clip is in real time.
 
+[![A recording of a board that somebody draws on, and the little of it that has to be stored](examples/media/packed.gif)](examples/README.md#a-compressor-that-knows-the-rules)
+
+[A third](examples/ports/life-video-rt/src/lib.rt) packs recordings by storing only what the rules don't
+predict: 13.1 MB to 23 KB here, where `xz -9` gets 932 KB. It is no use for other files, but Rattle proved
+that every recording comes back exactly, whatever is in it.
+
 ### A proved example from Go's standard library
 
 [`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
@@ -209,7 +215,8 @@ turns those warnings into checks:
   seems. For each recorded input that the original answers, the gate has Rattle prove that the
   port may be called with it, and fails unless you accepted the ones that don't prove
   (`contract lock --accept-refused N`).
-- **Mutants.** `mutate` swaps operators and literals in a copy of the port. Each mutant must
+- **Mutants.** `mutate` swaps operators and literals in a copy of the port. It does so in each
+  ported function and the functions of `src/lib.rt` that it calls. Each mutant must
   fail the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves**
   means the contract lets a wrong program through.
 
@@ -264,7 +271,7 @@ the parts that matter.
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
-| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
+| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
@@ -392,7 +399,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.5. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (115), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (117), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
@@ -439,6 +446,11 @@ Version 0.5. What has been run:
     `examples/ports/life-fast-rt`, against the same spec as the plain port. Its proof is some 750 lines.
     `mutate --runner rattle --proofs` plants 35 mutants; all but six are refused, and those six only
     choose the slower of two paths that give the same board.
+  - `pack` and `unpack` for recordings of the game, shipped as `examples/ports/life-video-rt`: every
+    recording comes back exactly, with a limit on the packed size that some recordings reach. Its proof
+    adds some 1,000 lines to those of the fast port, which it uses. `mutate --runner rattle --proofs`
+    plants all 89 mutants there are in the two functions and what they call. The cases catch 84. Rattle
+    also refuses the proof for those and for three more, one doesn't compile, and one is the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -453,9 +465,9 @@ Version 0.5. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Fifteen functions have been proved end to end at L3, four of them from
-  Go's standard library (one builds a byte list), three that make up the Game of Life and a fast
-  version of it, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
+- **Larger proofs.** Seventeen functions have been proved end to end at L3, four of them from
+  Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
+  version of it, two that pack and unpack recordings of it, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

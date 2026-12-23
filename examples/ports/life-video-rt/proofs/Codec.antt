@@ -1,0 +1,152 @@
+-- Words as bytes: what each step of `encode` adds, `decode` reads back.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.port.specs use after, decode
+from native.Bool use ltb
+from native.List use drop, get_or, length, length-append, replicate, replicate-append-replicate, take, take-suc
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub after-after : (a b : List ℕ) (rest : Option (List ℕ)) → after a (after b rest) ≡ after (a ++ b) rest
+after-after a b none = refl
+after-after a b (some rest) = ap some (sym (append_assoc a b rest))
+
+pub after-nil : (rest : Option (List ℕ)) → after [] rest ≡ rest
+after-nil none = refl
+after-nil (some rest) = refl
+
+pub at_least : (a : List ℕ) (rest : Option (List ℕ)) (all : List ℕ) → after a rest ≡ some all
+    → length a ≤ length all
+at_least a none all is = grind (is)
+at_least a (some rest) all is = grind (is, length-append a rest)
+
+-- `out` is whole up to here: read, it gives `words`, and then `due` words that are still to come.
+abbrev pub Reads : (out : List ℕ) (due : ℕ) (words : List ℕ) → Type 0
+Reads out due words = (rest : List ℕ) → decode 0 (out ++ rest) ≡ after words (decode due rest)
+
+pub reads_nothing : Reads [] 0 []
+reads_nothing rest = sym (after-nil (decode 0 rest))
+
+pub reads_all : (out words : List ℕ) → Reads out 0 words → decode 0 out ≡ some words
+unfolding decode
+reads_all out words so_far =
+    ap (decode 0) (sym (append-nil out)) ∙ so_far [] ∙ ap some (append-nil words)
+
+pub reads_zeros : (out words : List ℕ) (k : ℕ) → k < 64 → Reads out 0 words
+    → Reads (out ++ [ k ]) 0 (words ++ replicate (2 ^ k) 0)
+unfolding decode
+reads_zeros out words k small so_far rest =
+    let test : ltb k 64 ≡ true = grind in
+    ap (decode 0) (append_assoc out [ k ] rest)
+    ∙ so_far (k ∷ rest)
+    ∙ ap (after words) (ap (λ t. cond t (after (replicate (2 ^ k) 0) (decode 0 rest)) (decode (k - 63) rest)) test)
+    ∙ after-after words (replicate (2 ^ k) 0) (decode 0 rest)
+
+pub reads_head : (out words : List ℕ) (n : ℕ) → 0 < n → Reads out 0 words → Reads (out ++ [ 63 + n ]) n words
+unfolding decode
+reads_head out words n some_ so_far rest =
+    let test : ltb (63 + n) 64 ≡ false = grind in
+    let count : 63 + n - 63 ≡ n = omega in
+    ap (decode 0) (append_assoc out [ 63 + n ] rest)
+    ∙ so_far ((63 + n) ∷ rest)
+    ∙ ap (after words)
+        (ap (λ t. cond t (after (replicate (2 ^ (63 + n)) 0) (decode 0 rest)) (decode (63 + n - 63) rest)) test
+          ∙ ap (λ m. decode m rest) count)
+
+joined_again : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+joined_again zero n small = omega
+joined_again (suc count) n small = omega (joined_again count (n / 256) omega)
+
+pub number_again : (word : ℕ) → word < 2 ^ 64 → of_little_endian (little_endian 8 word) ≡ word
+number_again word small = joined_again 8 word omega
+
+pub reads_word : (out words : List ℕ) (due word : ℕ) → word < 2 ^ 64 → Reads out (suc due) words
+    → Reads (out ++ little_endian 8 word) due (words ++ [ word ])
+unfolding decode
+reads_word out words due word small so_far rest =
+    ap (decode 0) (append_assoc out (little_endian 8 word) rest)
+    ∙ so_far (little_endian 8 word ++ rest)
+    ∙ ap (λ w. after words (after [ w ] (decode due rest))) (number_again word small)
+    ∙ after-after words [ word ] (decode due rest)
+
+-- `count` zeros in a row are a `replicate`.
+pub zeros : (words : List ℕ) (i count : ℕ) → i + count ≤ length words
+    → ((j : ℕ) → i ≤ j → j < i + count → get_or words j 0 ≡ 0)
+    → take (i + count) words ≡ take i words ++ replicate count 0
+unfolding replicate
+zeros words i zero inside each = ap (λ n. take n words) omega ∙ sym (append-nil (take i words))
+zeros words i (suc count) inside each =
+    let here : get_or words i 0 ≡ 0 = each i omega omega in
+    ap (λ n. take n words) omega
+    ∙ zeros words (suc i) count omega (λ j from_ below. each j omega omega)
+    ∙ ap (λ front. front ++ replicate count 0)
+        (take-suc words i 0 (omega only inside) ∙ ap (λ w. take i words ++ [ w ]) here)
+    ∙ append_assoc (take i words) [ 0 ] (replicate count 0)
+
+-- What `decode` meets as it reads.
+pub too_short : (due : ℕ) (bytes : List ℕ) → length bytes < 8 → decode (suc due) bytes ≡ none
+unfolding decode
+too_short due [] short = refl
+too_short due (a ∷ []) short = refl
+too_short due (a ∷ b ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ d ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ d ∷ e ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) short = refl
+too_short due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) short = absurd omega
+
+pub next_word : (due : ℕ) (bytes : List ℕ) → 8 ≤ length bytes
+    → decode (suc due) bytes ≡ after [ of_little_endian (take 8 bytes) ] (decode due (drop 8 bytes))
+unfolding decode
+next_word due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) enough = refl
+next_word due [] enough = absurd omega
+next_word due (a ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ c ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ c ∷ d ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ c ∷ d ∷ e ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) enough = absurd omega
+next_word due (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ []) enough = absurd omega
+
+pub cut_short : (words : List ℕ) (due : ℕ) (bytes : List ℕ) → 0 < due → length bytes < 8
+    → after words (decode due bytes) ≡ none
+cut_short words zero bytes some_ short = absurd omega
+cut_short words (suc due) bytes some_ short = ap (after words) (too_short due bytes short)
+
+pub word_step : (words : List ℕ) (due : ℕ) (bytes : List ℕ) → 0 < due → 8 ≤ length bytes
+    → after words (decode due bytes)
+      ≡ after (words ++ [ of_little_endian (take 8 bytes) ]) (decode (due - 1) (drop 8 bytes))
+word_step words zero bytes some_ enough = absurd omega
+word_step words (suc due) bytes some_ enough =
+    let less : suc due - 1 ≡ due = omega in
+    ap (after words) (next_word due bytes enough)
+    ∙ after-after words [ of_little_endian (take 8 bytes) ] (decode due (drop 8 bytes))
+    ∙ ap (λ n. after (words ++ [ of_little_endian (take 8 bytes) ]) (decode n (drop 8 bytes))) (sym less)
+
+pub zeros_step : (words : List ℕ) (head : ℕ) (rest : List ℕ) → head < 64
+    → after words (decode 0 (head ∷ rest)) ≡ after (words ++ replicate (2 ^ head) 0) (decode 0 rest)
+unfolding decode
+zeros_step words head rest small =
+    let test : ltb head 64 ≡ true = grind in
+    ap (λ t. after words (cond t (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest))) test
+    ∙ after-after words (replicate (2 ^ head) 0) (decode 0 rest)
+
+pub head_step : (words : List ℕ) (head : ℕ) (rest : List ℕ) → 64 ≤ head
+    → after words (decode 0 (head ∷ rest)) ≡ after words (decode (head - 63) rest)
+unfolding decode
+head_step words head rest large =
+    let test : ltb head 64 ≡ false = grind in
+    ap (λ t. after words (cond t (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest))) test
+
+pub one_zero_more : (words : List ℕ) (n : ℕ)
+    → (words ++ replicate n 0) ++ [ 0 ] ≡ words ++ replicate (n + 1) 0
+unfolding replicate
+one_zero_more words n =
+    append_assoc words (replicate n 0) [ 0 ] ∙ ap (λ more. words ++ more) (replicate-append-replicate n 1 0)
+
+pub nothing_more : (words : List ℕ) → after words (decode 0 []) ≡ some words
+unfolding decode
+nothing_more words = ap some (append-nil words)

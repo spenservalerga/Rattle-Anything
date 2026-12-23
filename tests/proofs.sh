@@ -48,6 +48,8 @@ check() {
   grep -q '^FAIL  proofs' "$work/wrong.log" || fail "the gate didn't refuse the proof"
   # Not for another reason, such as a build that broke.
   grep -q "$3" "$work/wrong.log" || fail "the proof failed for another reason than the bug"
+  # Another port may link to this one's files.
+  cp "$examples/ports/$1/src/lib.rt" "$port/src/lib.rt"
   (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 }
 
@@ -58,5 +60,8 @@ grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that o
 # 256 cells at a time, up to one place too far: on some boards it reads past the last word. Two of the
 # recorded cases show it too.
 check life-fast-rt 's/across < left - 4 {$/across <= left - 4 {/' 'goal four_words-next-requires'
+# A file that lost its last 8 bytes would open as if it were whole.
+check life-video-rt 's/^    if due > 0 { None } else/    if due == 1 { return Some(words); }\n&/' 'goal returns-then-due-eq1'
+grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
 echo "== All are as they should be."

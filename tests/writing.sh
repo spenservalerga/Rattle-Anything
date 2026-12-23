@@ -175,6 +175,11 @@ echo "== The example that races two proved ports"
 ./race 1 > /dev/null 2> race.log || { cat race.log; fail "the race's two boards differ"; }
 grep -q 'the boards are the same' race.log || { cat race.log; fail "the race doesn't compare its boards"; }
 
+echo "== The example that packs a recording"
+"$tool" run --release "$(dirname "$life")/video.rs" life.bin > video.log || { cat video.log; fail "the recording doesn't come back"; }
+grep -q 'came back is the same' video.log || fail "the recording isn't compared"
+[ $(($(stat -c %s life.bin.packed) * 500)) -lt "$(stat -c %s life.bin)" ] || fail "the recording isn't packed 500 times smaller"
+
 echo "== The example that follows rays of light"
 "$tool" build --release "$(dirname "$life")/../snake/main.rs" -o snake
 ./snake all.png 96 4 && taskset -c 0 ./snake one.png 96 4

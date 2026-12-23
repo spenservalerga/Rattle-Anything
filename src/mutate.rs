@@ -7,16 +7,19 @@
 use crate::check::{self, Report, Verdict};
 use crate::lint;
 use crate::project::{Level, Project};
-use crate::runner;
+use crate::runner::Outcome;
 use crate::runners::{self, PortRunner};
 use crate::source::{self, is_ident_byte, mask};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
+use std::collections::HashSet;
 use std::fmt::Write;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Mutant {
+    /// The function it is in: the unit, or one that the unit calls.
+    pub function: String,
     pub at: usize,
     pub line: usize,
     pub from: String,
@@ -49,14 +52,52 @@ const SWAPS: &[(&str, &str)] = &[
     (".checked_sub(", ".checked_add("),
 ];
 
-/// Mutation sites in the body of `unit`, outside strings, comments, `prove!` and `ghost` blocks.
+/// Mutation sites in `unit` and in the free functions of the same file that it calls, directly or not:
+/// a unit may leave all of its work to them.
 pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
-    let Some(f) = source::find_unit(src, unit).ok() else {
-        return vec![];
-    };
     let code = mask(src);
-    let (lo, hi) = (f.body_open + 1, f.body_close);
-    let skip = ghost_ranges(&code, lo, hi);
+    let mut names = vec![unit.to_string()];
+    let mut starts = Vec::new();
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < names.len() {
+        let name = names[k].clone();
+        k += 1;
+        let Ok(f) = source::find_unit(src, &name) else {
+            continue;
+        };
+        if starts.contains(&f.fn_start) {
+            continue;
+        }
+        starts.push(f.fn_start);
+        let (lo, hi) = (f.body_open + 1, f.body_close);
+        out.extend(sites(src, &code, &name, lo, hi));
+        names.extend(calls(&code, lo, hi));
+    }
+    out.sort_by_key(|m| m.at);
+    out
+}
+
+/// The free functions that the code from `lo` to `hi` calls as `f(..)`, without those of other modules
+/// and methods.
+fn calls(code: &str, lo: usize, hi: usize) -> Vec<String> {
+    let b = code.as_bytes();
+    let mut out = Vec::new();
+    for open in (lo..hi).filter(|i| b[*i] == b'(') {
+        let mut start = open;
+        while start > lo && is_ident_byte(b[start - 1]) {
+            start -= 1;
+        }
+        if start < open && !code[lo..start].ends_with(['.', ':']) {
+            out.push(code[start..open].to_string());
+        }
+    }
+    out
+}
+
+/// Mutation sites from `lo` to `hi`, outside strings, comments, `prove!` and `ghost` blocks.
+fn sites(src: &str, code: &str, function: &str, lo: usize, hi: usize) -> Vec<Mutant> {
+    let skip = ghost_ranges(code, lo, hi);
     let inside_skip = |i: usize| skip.iter().any(|(a, b)| i >= *a && i < *b);
     let line = |i: usize| src[..i].matches('\n').count() + 1;
     let mut out = Vec::new();
@@ -69,6 +110,7 @@ pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
                 continue;
             }
             out.push(Mutant {
+                function: function.into(),
                 at,
                 line: line(at),
                 from: from.to_string(),
@@ -90,6 +132,7 @@ pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
                 if word == "true" || word == "false" {
                     let to = if word == "true" { "false" } else { "true" };
                     out.push(Mutant {
+                        function: function.into(),
                         at: i,
                         line: line(i),
                         from: word.into(),
@@ -98,6 +141,7 @@ pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
                 } else if word.chars().all(|c| c.is_ascii_digit()) && word.len() < 10 {
                     let n: u64 = word.parse().unwrap_or(0);
                     out.push(Mutant {
+                        function: function.into(),
                         at: i,
                         line: line(i),
                         from: word.into(),
@@ -110,7 +154,6 @@ pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
             i += 1;
         }
     }
-    out.sort_by_key(|m| m.at);
     out
 }
 
@@ -193,7 +236,7 @@ impl Drop for Copy {
 }
 
 #[derive(Serialize)]
-struct Outcome {
+struct Tried {
     mutant: Mutant,
     /// None: the mutant doesn't compile, so it says nothing.
     cases: Option<bool>,
@@ -224,24 +267,34 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     let total_sites = all.len();
     let picked = sample(all, max);
     let sig = project.sig()?;
-    let recs = check::load_cases(project)?;
+    let mut recs = check::load_cases(project)?;
+    // One that the original gave no answer to tells nothing, and might take a mutant as long.
+    recs.retain(|r| !matches!(r.expect, Outcome::Timeout(_)));
+    let answered: HashSet<u64> = recs
+        .iter()
+        .filter(|r| matches!(r.expect, Outcome::Ok(_)))
+        .map(|r| r.id)
+        .collect();
     let level = project.manifest.level;
     let check_proofs = proofs && runners::rattle_available(project);
     let fixed = result_fixed(&original, &project.manifest.unit, &sig);
     let copy = Copy::new(project)?;
     let root = copy.project.port_root()?;
     let mut results = Vec::new();
-    for m in &picked {
+    for (k, m) in picked.iter().enumerate() {
+        let start = std::time::Instant::now();
         std::fs::write(&root, apply(&original, m))?;
         let cases = match runners::port(&copy.project, runner) {
-            Ok(h) => {
+            Ok(mut h) => {
+                h.must_answer = answered.clone();
+                if !matches!(runner, PortRunner::Cmd(_)) {
+                    h = h.with_little_memory();
+                }
                 let got = check::run_port(&copy.project, &h, &sig, &recs)?;
                 Some(recs.iter().any(|r| {
-                    let g = got
-                        .get(&r.id)
-                        .cloned()
-                        .unwrap_or(runner::Outcome::Timeout("none".into()));
-                    check::compare(&sig, level, &r.expect, &g) == Verdict::Mismatch
+                    got.get(&r.id).is_some_and(|g| {
+                        check::compare(&sig, level, &r.expect, g) == Verdict::Mismatch
+                    })
                 }))
             }
             Err(_) => None,
@@ -253,7 +306,27 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         } else {
             None
         };
-        results.push(Outcome {
+        // As it goes, since each may take a proof's time and a run that is stopped prints no report.
+        eprintln!(
+            "{} of {}, {}s: line {}, `{}` → `{}`{}{}",
+            k + 1,
+            picked.len(),
+            start.elapsed().as_secs(),
+            m.line,
+            m.from.trim(),
+            m.to.trim(),
+            match cases {
+                Some(true) => ", caught by cases",
+                Some(false) => ", missed by cases",
+                None => ", doesn't compile",
+            },
+            match proof {
+                Some(true) => ", refused by the proof",
+                Some(false) => ", still proves",
+                None => "",
+            }
+        );
+        results.push(Tried {
             mutant: m.clone(),
             cases,
             proof,
@@ -270,6 +343,9 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         project.manifest.unit,
         runner.label()
     );
+    if picked.is_empty() {
+        text.push_str("There was no operator or number to change in it or in what it calls in src/lib.rt, so this says nothing about the cases or the contract.\n");
+    }
     let mut survivors = 0;
     let mut equivalent = 0;
     let invalid = results.iter().filter(|r| r.cases.is_none()).count();
@@ -299,7 +375,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         }
         let _ = writeln!(
             text,
-            "{} line {}: `{}` → `{}`: {c}{p}",
+            "{} line {}{}: `{}` → `{}`: {c}{p}",
             if same {
                 "same    "
             } else if survived {
@@ -310,6 +386,11 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
                 "killed  "
             },
             r.mutant.line,
+            if r.mutant.function == project.manifest.unit {
+                String::new()
+            } else {
+                format!(" in `{}`", r.mutant.function)
+            },
             r.mutant.from.trim(),
             r.mutant.to.trim()
         );
@@ -384,6 +465,17 @@ mod tests {
     }
 
     #[test]
+    fn follows_calls_in_the_same_file() {
+        let src = "mod life;\n\nfn far(x: u32) -> u32 {\n    if x < 7 { far(x) } else { x }\n}\n\nfn unused(x: u32) -> u32 {\n    x + x\n}\n\nfn near(x: u32) -> u32 {\n    far(x) * x\n}\n\npub fn all(x: u32) -> u32 {\n    life::unused(near(x))\n}\n";
+        let ms = mutants(src, "all");
+        let at: Vec<(&str, &str)> = ms
+            .iter()
+            .map(|m| (m.function.as_str(), m.from.as_str()))
+            .collect();
+        assert_eq!(at, vec![("far", " < "), ("far", "7"), ("near", " * ")]);
+    }
+
+    #[test]
     fn swaps_methods_of_the_same_type() {
         let src = "pub fn left(c: &C) -> u32 {\n    c.limit.saturating_sub(c.count).min(9)\n}\n";
         let ms = mutants(src, "left");
@@ -396,6 +488,7 @@ mod tests {
     fn samples_evenly() {
         let ms: Vec<Mutant> = (0..10)
             .map(|i| Mutant {
+                function: "f".into(),
                 at: i,
                 line: 1,
                 from: "a".into(),
