@@ -5,6 +5,7 @@
 | [Game of Life](#conways-game-of-life) | a port from Python, and a program that animates it | the port **yes**; the drawing **no** |
 | [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
+| [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -141,6 +142,56 @@ What it took:
   [life at full speed](#life-at-full-speed), through links to its files.
 - What isn't proved is how small a recording gets: the table is a measurement. The program that draws and
   times it isn't proved either.
+
+## A world in 13 bytes
+
+![A landscape rises from the sea, and a castle, a village and a lighthouse are built on it, while the file grows from 13 bytes to 5,297](media/world.gif)
+
+```sh
+rattle-anything run --release examples/world/main.rs      # grows, builds, packs, unpacks and compares
+```
+
+The hills, the coast and the snow aren't in the file. They grow from a number, the seed, and the file has
+the seed and what somebody built. [`world-rt`](ports/world-rt/src/lib.rt) grows the land again and puts the
+castle back on it. The world here is 2,048 by 2,048 blocks, and the clip shows one corner.
+
+| this world, 4,194,304 bytes | packed |
+| --- | --- |
+| `gzip -9` | 1,152,047 |
+| `zstd -19` | 889,505 |
+| `xz -9` | 804,352 |
+| `bzip2 -9` | 793,139 |
+| `world-rt` | **5,297** |
+| `world-rt`, before anybody built | **13** |
+
+As with the recordings above, that isn't a fair fight: this only works for land that this program grew. And
+games have kept worlds as a seed and changes for decades. The risk is the same too: if the land grows back one
+block different, everything built on it is wrong. So the land is worked out in whole numbers alone, and
+Rattle checked, for **every** seed and every world of heights:
+
+- **Nothing is lost.** `unpack` gives back exactly what `pack` was given, whatever was built.
+- **An untouched world takes at most 78 bytes, however large it is**, and each place that somebody changed
+  adds at most 68. Wherever the changes are, that is the limit; next to each other they take about one byte each.
+- **Nothing blows up.** A world with every block changed takes 13 bytes more than its blocks, and one more for
+  every 192, at most.
+- **Any file is safe to open.** `unpack` answers for any bytes at all, and refuses a world larger than the
+  limit you give it. That matters here: one byte can stand for more blocks than a computer has room for.
+- **The land is the one in the [spec](ports/world-rt/specs/Lib.antt)**, block for block: seven layers of hills,
+  the widest 256 blocks across.
+
+What it took:
+
+- **A bug that no test finds.** Count a run of untouched blocks in 32 bits and not in 64. All 926 recorded cases
+  pass, and so do 300 fresh ones. It goes wrong when over four billion blocks in a row are untouched, as in a
+  world of 65,536 by 65,536. The proof refuses it, and names the line.
+- **A promise that wasn't true.** Our first version wrote even a single untouched block as a run. The size limit
+  above was already in its contract, and couldn't be proved: a world with every second block changed came out
+  half as large again. No test had shown it. Now a run is two blocks or more.
+- Some 1,000 lines of [proofs](ports/world-rt/proofs) with the comments. `mutate --proofs`
+  planted every small bug it knows, 110 that compile, and the proof refused them all. The cases missed two. One
+  of those reads a byte past the end of the world, and still gives the right answer when you try it.
+- What isn't proved: that the land is pretty, the program that builds and draws, and the sizes in the table,
+  which are measured. Change how land grows, and files from before no longer open as they were.
 
 ## UTF-8, from Go's standard library
 

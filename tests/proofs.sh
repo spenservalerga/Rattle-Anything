@@ -63,5 +63,8 @@ check life-fast-rt 's/across < left - 4 {$/across <= left - 4 {/' 'goal four_wor
 # A file that lost its last 8 bytes would open as if it were whole.
 check life-video-rt 's/^    if due > 0 { None } else/    if due == 1 { return Some(words); }\n&/' 'goal returns-then-due-eq1'
 grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# Fails on more than four billion untouched blocks in a row.
+check world-rt 's/((end - i) as u64).ilog2()/((end - i) as u32).ilog2()/' 'goal cast-k'
+grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
 echo "== All are as they should be."

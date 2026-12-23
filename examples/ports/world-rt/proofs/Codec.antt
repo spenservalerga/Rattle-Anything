@@ -1,0 +1,160 @@
+-- Changes as bytes: what each step of `encode` adds, `decode` reads back, and what it costs.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.port.specs use after, decode, others
+from native.Bool use eqb, ltb
+from native.List use drop, get_or, length, length-append, replicate, replicate-append-replicate, take, take-suc
+from std.Bool use cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub after-after : (a b : List ℕ) (rest : Option (List ℕ)) → after a (after b rest) ≡ after (a ++ b) rest
+after-after a b none = refl
+after-after a b (some rest) = ap some (sym (append_assoc a b rest))
+
+pub after-nil : (rest : Option (List ℕ)) → after [] rest ≡ rest
+after-nil none = refl
+after-nil (some rest) = refl
+
+pub at_least : (a : List ℕ) (rest : Option (List ℕ)) (all : List ℕ) → after a rest ≡ some all
+    → length a ≤ length all
+at_least a none all is = grind (is)
+at_least a (some rest) all is = grind (is, length-append a rest)
+
+-- `out` is whole up to here: read, it gives `changes`, and then `due` changes that are still to come.
+abbrev pub Reads : (out : List ℕ) (due : ℕ) (changes : List ℕ) → Type 0
+Reads out due changes = (rest : List ℕ) → decode 0 (out ++ rest) ≡ after changes (decode due rest)
+
+pub reads_nothing : Reads [] 0 []
+reads_nothing rest = sym (after-nil (decode 0 rest))
+
+pub reads_all : (out changes : List ℕ) → Reads out 0 changes → decode 0 out ≡ some changes
+unfolding decode
+reads_all out changes so_far =
+    ap (decode 0) (sym (append-nil out)) ∙ so_far [] ∙ ap some (append-nil changes)
+
+pub reads_zeros : (out changes : List ℕ) (k : ℕ) → k < 64 → Reads out 0 changes
+    → Reads (out ++ [ k ]) 0 (changes ++ replicate (2 ^ k) 0)
+unfolding decode
+reads_zeros out changes k small so_far rest =
+    let test : ltb k 64 ≡ true = grind in
+    ap (decode 0) (append_assoc out [ k ] rest)
+    ∙ so_far (k ∷ rest)
+    ∙ ap (after changes) (ap (λ t. cond t (after (replicate (2 ^ k) 0) (decode 0 rest)) (decode (k - 63) rest)) test)
+    ∙ after-after changes (replicate (2 ^ k) 0) (decode 0 rest)
+
+pub reads_head : (out changes : List ℕ) (n : ℕ) → 0 < n → Reads out 0 changes → Reads (out ++ [ 63 + n ]) n changes
+unfolding decode
+reads_head out changes n some_ so_far rest =
+    let test : ltb (63 + n) 64 ≡ false = grind in
+    let count : 63 + n - 63 ≡ n = omega in
+    ap (decode 0) (append_assoc out [ 63 + n ] rest)
+    ∙ so_far ((63 + n) ∷ rest)
+    ∙ ap (after changes)
+        (ap (λ t. cond t (after (replicate (2 ^ (63 + n)) 0) (decode 0 rest)) (decode (63 + n - 63) rest)) test
+          ∙ ap (λ m. decode m rest) count)
+
+pub little_again : (count n : ℕ) → n < 256 ^ count → of_little_endian (little_endian count n) ≡ n
+little_again zero n small = omega
+little_again (suc count) n small = omega (little_again count (n / 256) omega)
+
+pub reads_change : (out changes : List ℕ) (due change : ℕ) → Reads out (suc due) changes
+    → Reads (out ++ [ change ]) due (changes ++ [ change ])
+unfolding decode
+reads_change out changes due change so_far rest =
+    ap (decode 0) (append_assoc out [ change ] rest)
+    ∙ so_far (change ∷ rest)
+    ∙ after-after changes [ change ] (decode due rest)
+
+-- `count` zeros in a row are a `replicate`.
+pub zeros : (changes : List ℕ) (i count : ℕ) → i + count ≤ length changes
+    → ((j : ℕ) → i ≤ j → j < i + count → get_or changes j 0 ≡ 0)
+    → take (i + count) changes ≡ take i changes ++ replicate count 0
+unfolding replicate
+zeros changes i zero inside each = ap (λ n. take n changes) omega ∙ sym (append-nil (take i changes))
+zeros changes i (suc count) inside each =
+    let here : get_or changes i 0 ≡ 0 = each i omega omega in
+    ap (λ n. take n changes) omega
+    ∙ zeros changes (suc i) count omega (λ j from_ below. each j omega omega)
+    ∙ ap (λ front. front ++ replicate count 0)
+        (take-suc changes i 0 (omega only inside) ∙ ap (λ w. take i changes ++ [ w ]) here)
+    ∙ append_assoc (take i changes) [ 0 ] (replicate count 0)
+
+-- What `decode` meets as it reads.
+pub cut_short : (changes : List ℕ) (due : ℕ) → 0 < due → after changes (decode due []) ≡ none
+unfolding decode
+cut_short changes zero some_ = absurd omega
+cut_short changes (suc due) some_ = refl
+
+pub change_step : (changes : List ℕ) (due change : ℕ) (rest : List ℕ) → 0 < due
+    → after changes (decode due (change ∷ rest)) ≡ after (changes ++ [ change ]) (decode (due - 1) rest)
+unfolding decode
+change_step changes zero change rest some_ = absurd omega
+change_step changes (suc due) change rest some_ =
+    let less : due ≡ suc due - 1 = omega in
+    after-after changes [ change ] (decode due rest)
+    ∙ ap (λ n. after (changes ++ [ change ]) (decode n rest)) less
+
+pub zeros_step : (changes : List ℕ) (head : ℕ) (rest : List ℕ) → head < 64
+    → after changes (decode 0 (head ∷ rest)) ≡ after (changes ++ replicate (2 ^ head) 0) (decode 0 rest)
+unfolding decode
+zeros_step changes head rest small =
+    let test : ltb head 64 ≡ true = grind in
+    ap (λ t. after changes (cond t (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest))) test
+    ∙ after-after changes (replicate (2 ^ head) 0) (decode 0 rest)
+
+pub head_step : (changes : List ℕ) (head : ℕ) (rest : List ℕ) → 64 ≤ head
+    → after changes (decode 0 (head ∷ rest)) ≡ after changes (decode (head - 63) rest)
+unfolding decode
+head_step changes head rest large =
+    let test : ltb head 64 ≡ false = grind in
+    ap (λ t. after changes (cond t (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest))) test
+
+pub one_zero_more : (changes : List ℕ) (n : ℕ)
+    → (changes ++ replicate n 0) ++ [ 0 ] ≡ changes ++ replicate (n + 1) 0
+unfolding replicate
+one_zero_more changes n =
+    append_assoc changes (replicate n 0) [ 0 ] ∙ ap (λ more. changes ++ more) (replicate-append-replicate n 1 0)
+
+pub nothing_more : (changes : List ℕ) → after changes (decode 0 []) ≡ some changes
+unfolding decode
+nothing_more changes = ap some (append-nil changes)
+
+-- What the changes cost: only those that aren't 0 count.
+pub others-append : (a b : List ℕ) → others (a ++ b) ≡ others a + others b
+unfolding others
+others-append [] b = omega
+others-append (n ∷ rest) b = omega (others-append rest b)
+
+pub others-zeros : (count : ℕ) → others (replicate count 0) ≡ 0
+unfolding others replicate
+others-zeros zero = refl
+others-zeros (suc count) = omega (others-zeros count)
+
+pub others-one : (n : ℕ) → n ≢ 0 → others [ n ] ≡ 1
+unfolding others
+others-one n not_zero = grind
+
+pub others-none : (n : ℕ) → n ≡ 0 → others [ n ] ≡ 0
+unfolding others
+others-none n is = grind
+
+-- Two zeros in a row.
+abbrev pub Gap : (changes : List ℕ) (i : ℕ) → Type 0
+Gap changes i = (get_or changes i 1 ≡ 0) × (get_or changes (i + 1) 1 ≡ 0)
+
+-- A head of 1 byte comes before 192 changes, or before fewer that end at a gap or at the end of the list.
+abbrev pub Short : (out changes : List ℕ) (i : ℕ) → Type 0
+Short out changes i =
+    (192 * length out ≤ 193 * i)
+    ⊎ ((length changes ≤ i ⊎ Gap changes i) × (192 * length out ≤ 193 * i + 192))
+
+-- Each change pays for its own byte, for a zero after it, for a head, and for the 64 bytes that the zeros
+-- behind it can take. Zeros at the very start or the very end have nobody to pay for them.
+abbrev pub Few : (out changes : List ℕ) (i : ℕ) → Type 0
+Few out changes i =
+    (length out ≤ 68 * others (take i changes))
+    ⊎ ((i < length changes → get_or changes i 1 ≢ 0) × (length out ≤ 64 + 68 * others (take i changes)))
+    ⊎ ((length changes ≤ i) × (length out ≤ 66 + 68 * others (take i changes)))

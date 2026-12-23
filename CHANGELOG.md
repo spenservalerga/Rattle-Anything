@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A world in 13 bytes, proved.** `examples/ports/world-rt` keeps a landscape as the seed it grew from and what
+  somebody built on it: 4.2 MB to 5,297 bytes with a castle on it, where `xz -9` gets 804 KB. Its proof says
+  that every world comes back exactly, that an untouched one takes at most 78 bytes however large it is, and
+  that any bytes are safe to unpack. `examples/world/main.rs` grows one, builds in it and packs it.
+- The `Proofs` workflow checks it, and that a bug planted in it is refused.
+
 ## 0.6.0 (2026-12-23)
 
 ### Added

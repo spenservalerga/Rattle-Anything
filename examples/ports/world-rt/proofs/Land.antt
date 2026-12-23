@@ -1,0 +1,76 @@
+-- The land's numbers are small enough: nothing in them overflows, and a height fits in a byte.
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use ease, ground, land, layer, layers, mix
+from native.Bits use bit_and-two-pow-sub-one
+from native.Nat use div-zero, mod-lt, mod-zero, mul-add, mul-le-mul_right, mul_comm
+from native.Bool use leb
+from native.Numerals use unary_clauses
+from std.Bool use Bool, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- `t * t * (768 - 2 * t)` is at most `256 ^ 3` for every `t` up to 256: there are few enough to try them all.
+fine : ℕ → Bool
+fine zero = true
+fine (suc t) = leb (suc t * suc t * (768 - 2 * suc t)) 16777216 && fine t
+
+all_fine : fine 256 ≡ true
+unfolding fine
+all_fine = refl
+
+one_fine : (count t : ℕ) → fine count ≡ true → t ≤ count → t * t * (768 - 2 * t) ≤ 16777216
+unfolding fine
+one_fine zero t is low = let none : t ≡ 0 = omega in subst (λ n. n * n * (768 - 2 * n) ≤ 16777216) (sym none) omega
+one_fine (suc count) t is low = elim (last_or_not t count low) [
+  | inl same ↦ subst (λ n. n * n * (768 - 2 * n) ≤ 16777216) (sym same) grind
+  | inr less ↦ one_fine count t grind less
+]
+  where
+    last_or_not : (t count : ℕ) → t ≤ suc count → (t ≡ suc count) ⊎ (t ≤ count)
+    last_or_not t count low = omega
+
+pub ease-small : (t : ℕ) → t ≤ 256 → ease t ≤ 256
+unfolding ease
+ease-small t low = omega (one_fine 256 t all_fine low)
+
+pub mix-small : (a b t most : ℕ) → t ≤ 256 → a ≤ most → b ≤ most → mix a b t ≤ 256 * most
+unfolding mix
+mix-small a b t most low one other =
+    let whole : most * (256 - t) + most * t ≡ 256 * most =
+      sym (mul-add most (256 - t) t) ∙ ap (λ n. most * n) omega ∙ mul_comm most 256 in
+    omega (mul-le-mul_right (256 - t) one, mul-le-mul_right t other, whole)
+
+pub layers-next : (n seed x y : ℕ)
+    → layers (n + 1) seed x y ≡ (layers n seed x y + layer seed (2 ^ (n + 2)) x y) / 2
+unfolding layers
+layers-next n seed x y = simp unary_clauses refl
+
+-- `x & (2 ^ k - 1)`, moved up, is how many 256ths of the way `x` is.
+Part_way : (x k : ℕ) → Type 0
+Part_way x k = (bit_and x (2 ^ k - 1) * 2 ^ (8 - k)) % 2 ^ 64 ≡ x % 2 ^ k * (256 / 2 ^ k)
+
+pub part_way : (k x : ℕ) → k ≤ 8 → (bit_and x (2 ^ k - 1) * 2 ^ (8 - k)) % 2 ^ 64 ≡ x % 2 ^ k * (256 / 2 ^ k)
+unfolding Part_way
+part_way k x low = elim (which k low) [
+  | inl is ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 0 x))
+  | inr (inl is) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 1 x))
+  | inr (inr (inl is)) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 2 x))
+  | inr (inr (inr (inl is))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 3 x))
+  | inr (inr (inr (inr (inl is)))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 4 x))
+  | inr (inr (inr (inr (inr (inl is))))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 5 x))
+  | inr (inr (inr (inr (inr (inr (inl is)))))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 6 x))
+  | inr (inr (inr (inr (inr (inr (inr (inl is))))))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 7 x))
+  | inr (inr (inr (inr (inr (inr (inr (inr is))))))) ↦ subst (Part_way x) (sym is) (omega (bit_and-two-pow-sub-one 8 x))
+]
+  where
+    which : (k : ℕ) → k ≤ 8
+        → (k ≡ 0) ⊎ (k ≡ 1) ⊎ (k ≡ 2) ⊎ (k ≡ 3) ⊎ (k ≡ 4) ⊎ (k ≡ 5) ⊎ (k ≡ 6) ⊎ (k ≡ 7) ⊎ (k ≡ 8)
+    which k low = omega
+
+-- Without rows, a world is one long row.
+pub one_row : (seed across i : ℕ) → across ≤ 0 → ground seed i 0 ≡ land seed across i
+unfolding land
+one_row seed across i none =
+    let is : across ≡ 0 = omega none in
+    λ t. ground seed ((sym (mod-zero i) ∙ ap (λ n. i % n) (sym is)) t)
+      ((sym (div-zero i) ∙ ap (λ n. i / n) (sym is)) t)

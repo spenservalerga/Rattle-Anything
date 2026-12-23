@@ -8,7 +8,7 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   skips steps whose tools (python3, node, rustc) are missing. `cargo run -- selftest` checks
   that the checks catch planted wrong ports.
 - Before a commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- `tests/proofs.sh` has Rattle check the proofs of two examples and refuse a planted bug in each, in the `Proofs`
+- `tests/proofs.sh` has Rattle check the proofs of the examples and refuse a planted bug in each, in the `Proofs`
   workflow. It runs for changes to `src/`, `examples/` and the like, and weekly. Locally it takes
   about 12 minutes and 16 GB of disk the first time.
 - `toolchain/build.sh` builds Rattle's compiler from source in parts, for the `Rattle toolchain`

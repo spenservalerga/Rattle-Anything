@@ -1,0 +1,224 @@
+//! Keeps a world of blocks in few bytes, at L3 correct: the seed that its land grows from, and what somebody
+//! built on it. `unpack` gives back every world that `pack` was given, block for block.
+//!
+//! A world is one long list of heights, row after row, with `across` heights in a row. `built` XORs each
+//! height with the land's own, so a place that nobody touched becomes 0, and `encode` counts the zeros.
+//! The land is worked out in whole numbers alone, so there is nothing in it for a machine to round.
+
+/// A number below 65536 for a corner of a grid, scattered by the seed: the same one every time.
+#[total]
+#[inline]
+fn corner(seed: u64, size: u64, x: u64, y: u64) -> u64
+    ensures is { result ≡ specs.corner seed size x y }
+    ensures small { result < 65536 }
+{
+    let a = seed.wrapping_add(size) ^ x.wrapping_mul(0x9E3779B97F4A7C15) ^ y.wrapping_mul(0xC2B2AE3D27D4EB4F);
+    let b = (a ^ (a >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    let c = (b ^ (b >> 27)).wrapping_mul(0x94D049BB133111EB);
+    c >> 48
+}
+
+/// How much of the next corner to mix in, `t` 256ths of the way to it: slow to start and slow to end.
+#[total]
+#[inline]
+fn ease(t: u64) -> u64
+    requires { t ≤ 256 }
+    ensures is { result ≡ specs.ease t }
+    ensures small { result ≤ 256 }
+{
+    t * t * (768 - 2 * t) / 65536
+}
+
+/// `a` and `b`, mixed with `t` 256ths of `b`.
+#[total]
+#[inline]
+fn mix(a: u64, b: u64, t: u64) -> u64
+    requires { (a < 2 ^ 24) × (b < 2 ^ 24) × (t ≤ 256) }
+    ensures is { result ≡ specs.mix a b t }
+    ensures small { (most : ℕ) → a ≤ most → b ≤ most → result ≤ 256 * most }
+{
+    a * (256 - t) + b * t
+}
+
+/// Hills `2^k` wide: a smooth mix of the four corners around a place.
+#[total]
+#[inline]
+fn layer(seed: u64, k: u32, x: u64, y: u64) -> u64
+    requires { (2 ≤ k) × (k ≤ 8) }
+    ensures is { result ≡ specs.layer seed (2 ^ k) x y }
+    ensures small { result < 2 ^ 32 }
+{
+    let size = 1u64 << k;
+    let left = x >> k;
+    let top = y >> k;
+    let right = ease((x & (size - 1)) << (8 - k));
+    let down = ease((y & (size - 1)) << (8 - k));
+    let above = mix(corner(seed, size, left, top), corner(seed, size, left + 1, top), right);
+    let below = mix(corner(seed, size, left, top + 1), corner(seed, size, left + 1, top + 1), right);
+    mix(above, below, down)
+}
+
+/// The height of the land that grows from a seed, at one place: seven layers, the widest counting most.
+#[total]
+pub fn ground(seed: u64, x: u64, y: u64) -> u8
+    ensures { result ≡ specs.ground seed x y }
+{
+    let mut total: u64 = 0;
+    let mut n: u32 = 0;
+    while n < 7 {
+        total = (total + layer(seed, n + 2, x, y)) / 2;
+        n += 1;
+    }
+    (total >> 24) as u8
+}
+
+/// Each height XORed with the land's own: 0 wherever nobody built. Doing it twice undoes it.
+#[total]
+fn built(world: &[u8], seed: u64, across: u32) -> Vec<u8>
+    ensures { result ≡ specs.built seed across 0 world.now }
+{
+    let mut out: Vec<u8> = Vec::with_capacity(world.len());
+    let mut i: usize = 0;
+    while i < world.len() {
+        let place = i as u64;
+        let row = across as u64;
+        let land = if row > 0 { ground(seed, place % row, place / row) } else { ground(seed, place, 0) };
+        out.push(world[i] ^ land);
+        i += 1;
+    }
+    out
+}
+
+/// Whether two zeros or more start here. A single one is no longer among the changes than it is alone.
+#[total]
+fn gap(changes: &[u8], i: usize) -> bool
+    requires { i < length changes.now }
+    ensures { result ≡ specs.gap changes.now i }
+{
+    changes.len() - i > 1 && changes[i] == 0 && changes[i + 1] == 0
+}
+
+/// Changes as bytes. A byte `k` below 64 stands for `2^k` zeros, and `63 + n` has `n` changes after it.
+#[total]
+fn encode(changes: &[u8]) -> Vec<u8>
+    ensures decodes { specs.decode 0 result ≡ Some changes.now }
+    ensures short { 192 * length result ≤ 193 * length changes.now + 192 }
+    ensures few { length result ≤ 66 + 68 * specs.others changes.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < changes.len() {
+        let mut end = i;
+        if gap(changes, i) {
+            while end < changes.len() && changes[end] == 0 {
+                end += 1;
+            }
+            while i < end {
+                let k = ((end - i) as u64).ilog2();
+                out.push(k as u8);
+                i += (1u64 << k) as usize;
+            }
+        } else {
+            while end < changes.len() && !gap(changes, end) && end - i < 192 {
+                end += 1;
+            }
+            out.push((63 + (end - i)) as u8);
+            while i < end {
+                out.push(changes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The changes in bytes that `encode` could have written, unless there are more than `most`.
+#[total]
+fn decode(data: &[u8], most: usize) -> Option<Vec<u8>>
+    ensures {
+        elim result [
+          | Some changes ↦ specs.decode 0 data.now ≡ Some changes
+          | None ↦ (changes : List ℕ) → specs.decode 0 data.now ≡ Some changes → most < length changes
+        ]
+    }
+{
+    let mut changes: Vec<u8> = Vec::new();
+    let mut at: usize = 0;
+    // How many changes are still to come of those after a byte `63 + n`.
+    let mut due: usize = 0;
+    while at < data.len() {
+        let head = data[at];
+        at += 1;
+        if due > 0 {
+            changes.push(head);
+            due -= 1;
+        } else if head < 64 {
+            let zeros = 1u64 << head;
+            if changes.len() as u128 + zeros as u128 > most as u128 {
+                return None;
+            }
+            let mut left = zeros;
+            while left > 0 {
+                changes.push(0);
+                left -= 1;
+            }
+        } else {
+            due = (head - 63) as usize;
+        }
+    }
+    if due > 0 { None } else { Some(changes) }
+}
+
+/// A file: 8 bytes for the seed, 4 for `across`, both the lowest first, and the changes.
+#[total]
+fn file(seed: u64, across: u32, changes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.file seed across changes.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&seed.to_le_bytes());
+    out.extend_from_slice(&across.to_le_bytes());
+    out.extend_from_slice(changes);
+    out
+}
+
+/// The bytes that hold a world. They are few if few of its heights aren't the land's own, and never many
+/// more than the heights themselves.
+#[total]
+pub fn pack(world: &[u8], seed: u64, across: u32) -> Vec<u8>
+    ensures few { length result ≤ 78 + 68 * specs.changed seed across 0 world.now }
+    ensures short { length result ≤ length world.now + length world.now / 192 + 13 }
+    ensures unpacks { (most : ℕ) → length world.now ≤ most → specs.unpack result most ≡ Some world.now }
+{
+    file(seed, across, &encode(&built(world, seed, across)))
+}
+
+/// The world that some bytes hold, if they are one and it has at most `most` heights.
+#[total]
+pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.unpack data.now most }
+{
+    let Some(seed) = data.first_chunk::<8>() else { return None };
+    let Some(across) = data[8..].first_chunk::<4>() else { return None };
+    let changes = decode(&data[12..], most)?;
+    if changes.len() > most {
+        return None;
+    }
+    Some(built(&changes, u64::from_le_bytes(*seed), u32::from_le_bytes(*across)))
+}
+
+/// `unpack` with a small limit, for trying it on any bytes: a few can stand for more zeros than a
+/// machine has room for.
+#[total]
+pub fn unpack_short(data: &[u8], most: u16) -> Option<Vec<u8>>
+    ensures { result ≡ specs.unpack data.now most }
+{
+    unpack(data, most as usize)
+}
+
+/// What the two contracts come to: whatever the world, it comes back.
+#[total]
+pub fn round_trip(world: &[u8], seed: u64, across: u32) -> Option<Vec<u8>>
+    ensures { result ≡ Some world.now }
+{
+    unpack(&pack(world, seed, across), usize::MAX)
+}

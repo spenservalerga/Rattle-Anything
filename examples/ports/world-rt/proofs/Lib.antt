@@ -1,0 +1,666 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Codec
+pub mod Land
+pub mod World
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.port.crate.needs use
+    built-loop-i-preserved-goal,
+    built-returns-goal,
+    corner-returns-clause-is-goal,
+    decode-loop-at-preserved-goal,
+    decode-loop-left-init-goal,
+    decode-loop-left-preserved-goal,
+    decode-returns-goal,
+    decode-returns-then-len-most-goal,
+    ease-returns-clause-is-goal,
+    ease-returns-clause-small-goal,
+    encode-cast-k-then-gap-goal,
+    encode-loop-i-else-gap-init-goal,
+    encode-loop-i-else-gap-preserved-goal,
+    encode-loop-i-then-gap-preserved-goal,
+    encode-overflow_shl-i-goal,
+    encode-returns-clause-decodes-goal,
+    encode-returns-clause-few-goal,
+    file-returns-goal,
+    ground-loop-n-init-goal,
+    ground-loop-n-preserved-goal,
+    ground-returns-goal,
+    layer-returns-clause-is-goal,
+    mix-returns-clause-is-goal,
+    mix-returns-clause-small-goal,
+    pack-returns-clause-few-goal,
+    pack-returns-clause-short-goal,
+    pack-returns-clause-unpacks-goal,
+    unpack-returns-else-first_chunk-goal,
+    unpack-returns-else-first_chunk-2-goal,
+    unpack-returns-goal,
+    unpack-returns-in_err-changes-goal,
+    unpack-returns-then-len-most-goal
+from Rattle.port.crate.proofs.Land use ease-small, layers-next, mix-small, one_row, part_way
+from Rattle.port.crate.proofs.World use
+    built-next, built-over, length-built, opened-large, opened-not, opened-whole, others-built, same_again,
+    unpack-long, unpack-short
+from Rattle.port.crate.proofs.Codec use
+    Gap, Reads, at_least, change_step, cut_short, head_step, little_again, nothing_more, one_zero_more, others-append,
+    others-none, others-one, others-zeros, reads_all, reads_change, reads_head, reads_zeros, zeros, zeros_step
+from Rattle.port.specs use after, corner, ease, file, ground, land, layer, layers, mix, others
+use Rattle.port.specs as specs
+from native.Bits use two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.List use
+    drop-drop, drop_left, drop_of_length-le, get_or-eq_default, length-append, length-drop, length-replicate, length-take_of_le,
+    take_left, take_of_length-le
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Traits.Clone use all_equal
+
+pub ruleset default_tactic = (auto, with_elements, append-nil, append_assoc)
+
+
+-- The land
+
+pub corner-returns-clause-is {𝓁} : corner-returns-clause-is-goal {𝓁}
+unfolding corner
+corner-returns-clause-is known = grind_qf
+
+pub ease-returns-clause-is {𝓁} : ease-returns-clause-is-goal {𝓁}
+unfolding ease
+ease-returns-clause-is known = refl
+
+pub ease-returns-clause-small {𝓁} : ease-returns-clause-small-goal {𝓁}
+unfolding ease
+ease-returns-clause-small known = ease-small known.args.t known.requires
+
+pub mix-returns-clause-is {𝓁} : mix-returns-clause-is-goal {𝓁}
+unfolding mix
+mix-returns-clause-is known = refl
+
+pub mix-returns-clause-small {𝓁} : mix-returns-clause-small-goal {𝓁}
+unfolding mix
+mix-returns-clause-small known most one other =
+    mix-small known.args.a known.args.b known.args.t most known.requires.2 one other
+
+pub layer-returns-clause-is {𝓁} : layer-returns-clause-is-goal {𝓁}
+unfolding layer
+layer-returns-clause-is known =
+    let k = known.args.k in
+    let low = known.requires.1 in
+    let size : known.size.result ≡ 2 ^ k = omega (known.size.is, two-pow-lt-two-pow k 64 (omega low)) in
+    let way : (x : ℕ) → (bit_and x (known.size.result - 1) * 2 ^ (8 - k)) % 2 ^ 64 ≡ x % 2 ^ k * (256 / 2 ^ k) =
+      λ x. ap (λ n. (bit_and x (n - 1) * 2 ^ (8 - k)) % 2 ^ 64) size ∙ part_way k x low in
+    let right = known.ease-right.ensures.is ∙ ap ease (way known.args.x) in
+    let down = known.ease-down.ensures.is ∙ ap ease (way known.args.y) in
+    let left = known.left.is in
+    let top = known.top.is in
+    let seed = known.args.seed in
+    known.mix.ensures.is
+    ∙ λ t. mix
+        ((known.mix-above.ensures.is ∙ λ s. mix
+          ((known.corner.ensures.is ∙ λ r. corner seed (size r) (left r) (top r)) s)
+          ((known.corner-2.ensures.is ∙ λ r. corner seed (size r) (left r + 1) (top r)) s) (right s)) t)
+        ((known.mix-below.ensures.is ∙ λ s. mix
+          ((known.corner-3.ensures.is ∙ λ r. corner seed (size r) (left r) (top r + 1)) s)
+          ((known.corner-4.ensures.is ∙ λ r. corner seed (size r) (left r + 1) (top r + 1)) s) (right s)) t)
+        (down t)
+
+pub ground-loop-n-init {𝓁} : ground-loop-n-init-goal {𝓁}
+unfolding layers
+ground-loop-n-init known = (omega, refl, omega)
+
+pub ground-loop-n-preserved {𝓁} : ground-loop-n-preserved-goal {𝓁}
+ground-loop-n-preserved known =
+    let (inside, so_far, small) = known.loop-n.invariant in
+    let args = known.args in
+    (omega (known.loop-n-test.is, known.n.is),
+      known.total.is
+      ∙ (λ t. (so_far t + known.layer.ensures.is t) / 2)
+      ∙ sym (layers-next known.loop-n.n args.seed args.x args.y)
+      ∙ ap (λ n. layers n args.seed args.x args.y) (sym known.n.is),
+      omega (small, known.layer.ensures.small, known.total.is))
+
+pub ground-returns {𝓁} : ground-returns-goal {𝓁}
+unfolding ground
+ground-returns known =
+    let (inside, so_far, small) = known.loop-n.invariant in
+    let all_ : known.loop-n.n ≡ 7 = omega (inside, known.loop-n-test.is) in
+    ap (λ total. total / 2 ^ 24)
+      (so_far ∙ ap (λ n. layers n known.args.seed known.args.x known.args.y) all_)
+
+pub built-loop-i-preserved {𝓁} : built-loop-i-preserved-goal {𝓁}
+unfolding land
+built-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let world = known.args.world.now in
+    let seed = known.args.seed in
+    let across = known.args.across in
+    let i = known.loop-i.i in
+    let height = known.element-world.value in
+    let there : i < length world = at_bound world i known.element-world.is in
+    let place : known.i.result ≡ i + 1 = known.i.is in
+    let own : known.if-row-gt0.land ≡ land seed across i =
+      elim known.if-row-gt0.branch [
+        | inl way ↦
+          way.land-is ∙ way.ground-land.ensures.value
+          ∙ λ t. ground seed (known.place.is t % known.row.is t) (known.place.is t / known.row.is t)
+        | inr way ↦
+          way.land-is ∙ way.ground-land-else-row-gt0.ensures.value
+          ∙ ap (λ n. ground seed n 0) known.place.is
+          ∙ one_row seed across i (omega (way.if-row-gt0.is, known.row.is))
+      ] in
+    let rest = specs.built seed across (i + 1) (drop (i + 1) world) in
+    (omega (there, place),
+      (λ t. known.push.ensures.value t ++ specs.built seed across (place t) (drop (place t) world))
+      ∙ append_assoc known.loop-i.out [ bit_xor height known.if-row-gt0.land ] rest
+      ∙ ap (λ own. known.loop-i.out ++ (bit_xor height own ∷ rest)) own
+      ∙ ap (λ list. known.loop-i.out ++ list)
+          (sym (built-next seed across i height (drop (i + 1) world))
+            ∙ ap (specs.built seed across i) (sym (drop_next world i known.element-world.is)))
+      ∙ so_far)
+
+pub built-returns {𝓁} : built-returns-goal {𝓁}
+built-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let world = known.args.world.now in
+    let i = known.loop-i.i in
+    let over : drop i world ≡ [] =
+      drop_of_length-le world (omega (known.loop-i-test.is, known.len-2.ensures.value)) in
+    sym (append-nil known.loop-i.out)
+    ∙ ap (λ rest. known.loop-i.out ++ rest)
+        (sym (built-over known.args.seed known.args.across i)
+          ∙ ap (specs.built known.args.seed known.args.across i) (sym over))
+    ∙ so_far
+
+-- Bytes
+
+below_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below_or_not a b = omega
+
+found : (list : List ℕ) (other k value : ℕ) → get_elem? list k ≡ Some value → get_or list k other ≡ value
+found list other k value is =
+    let there : k < length list = at_bound list k is in
+    grind_qf (is, get_elem?-eq-get_or list other there)
+
+gap_there : (changes : List ℕ) (i : ℕ) → specs.gap changes i ≡ true → Gap changes i
+gap_there changes i is = grind
+
+gap_not_there : (changes : List ℕ) (i : ℕ) → specs.gap changes i ≡ false → Gap changes i → ⊥
+gap_not_there changes i is (one, other) = grind
+
+-- Past the end, there is no 0.
+on_the_list : (changes : List ℕ) (i : ℕ) → get_or changes i 1 ≡ 0 → i < length changes
+on_the_list changes i is = elim (below_or_not i (length changes)) [
+  | inl there ↦ there
+  | inr past ↦ absurd (one_not_zero (sym (get_or-eq_default changes 1 past) ∙ is))
+]
+  where
+    one_not_zero : Path ℕ 1 0 → ⊥
+    one_not_zero is = omega is
+
+small_power : (k : ℕ) → 2 ^ k < 2 ^ 64 → k < 64
+small_power k small = elim (below_or_not k 64) [
+  | inl is ↦ is
+  | inr more ↦ omega (small, two-pow-le-two-pow 64 k more)
+]
+
+-- With `spent` heads of zeros written, `left` zeros fit in the bytes that remain of 64, and still do after one more.
+room : (k left spent : ℕ) → 2 ^ k ≤ left → left < 2 ^ k * 2 → spent ≤ 64 → left < 2 ^ (64 - spent)
+    → (spent < 64) × (left - 2 ^ k < 2 ^ (64 - (spent + 1)))
+room k left spent low high some_ fits =
+    let below : k < 64 - spent = elim (below_or_not k (64 - spent)) [
+      | inl is ↦ is
+      | inr more ↦ omega (low, fits, two-pow-le-two-pow (64 - spent) k more)
+    ] in
+    (omega below,
+      omega (low, high, two-pow-le-two-pow k (64 - (spent + 1)) (omega below)))
+
+pub encode-cast-k-then-gap {𝓁} : encode-cast-k-then-gap-goal {𝓁}
+encode-cast-k-then-gap known =
+    let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+    let small : known.ilog2-k.result < 64 =
+      small_power known.ilog2-k.result (omega (known.ilog2-k.ensures.value.1, end)) in
+    omega small
+
+pub encode-overflow_shl-i {𝓁} : encode-overflow_shl-i-goal {𝓁}
+encode-overflow_shl-i known =
+    let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+    small_power known.ilog2-k.result (omega (known.ilog2-k.ensures.value.1, end))
+
+pub encode-loop-i-then-gap-preserved {𝓁} : encode-loop-i-then-gap-preserved-goal {𝓁}
+encode-loop-i-then-gap-preserved known =
+    let (inside, ends, from_, each, so_far, short, same, grown, most, fits) = known.loop-i-then-gap.invariant in
+    let changes = known.args.changes.now in
+    let i = known.loop-i-then-gap.i in
+    let start = known.loop-i.i in
+    let end = known.loop-end.end in
+    let out = known.loop-i-then-gap.out in
+    let k = known.ilog2-k.result in
+    let (_, low, high) = known.ilog2-k.ensures.value in
+    let end_small : end < 2 ^ 64 = grind_qf in
+    let small : k < 64 = small_power k (omega (low, end_small)) in
+    let place : known.i.result ≡ i + 2 ^ k =
+      let whole : (1 * 2 ^ k) % 2 ^ 64 ≡ 2 ^ k = omega (low, end_small) in
+      omega (known.i.is, whole) in
+    let run : take (i + 2 ^ k) changes ≡ take i changes ++ replicate (2 ^ k) 0 =
+      zeros changes i (2 ^ k) (omega (low, ends, inside)) (λ j low_ high_. each j low_ (omega (high_, low, inside))) in
+    let run_there : take known.i.result changes ≡ take i changes ++ replicate (2 ^ k) 0 =
+      ap (λ n. take n changes) place ∙ run in
+    let longer : length known.borrow-push.new ≡ length out + 1 =
+      omega (ap length known.push.ensures.value, length-append out [ k ]) in
+    -- The first of them is at a gap, so there are two at least.
+    let (first, second) : Gap changes start = gap_there changes start (sym known.gap.ensures.value ∙ known.if-gap.is) in
+    let two : start + 2 ≤ end =
+      let (from_start, _, _) = known.loop-end.invariant in
+      elim known.not-then-end-len.branch [
+        | inl past ↦ omega (past.if-end-len.is, known.len-then-gap.ensures.value, on_the_list changes (start + 1) second)
+        | inr way ↦
+          let value : get_or changes end 1 ≡ way.element-changes.value =
+            found changes 1 end way.element-changes.value way.element-changes.is in
+          elim (which start end from_start) [
+            | inl is ↦ absurd (way.if-changes-eq0.is (sym value ∙ ap (λ n. get_or changes n 1) is ∙ first))
+            | inr (inl is) ↦ absurd (way.if-changes-eq0.is (sym value ∙ ap (λ n. get_or changes n 1) is ∙ second))
+            | inr (inr is) ↦ is
+          ]
+      ] in
+    let (more, fits_after) = room k (end - i) (length out - length known.loop-i.out) low high (omega most) fits in
+    let spent : length out - length known.loop-i.out + 1 ≡ length known.borrow-push.new - length known.loop-i.out =
+      omega (longer, grown) in
+    (omega (place, low, inside), ends, omega (place, from_), (λ j low_ high_. each j (omega (low_, place)) high_),
+      subst (λ list. Reads list 0 (take known.i.result changes)) (sym known.push.ensures.value)
+        (subst (Reads (out ++ [ k ]) 0) (sym run_there) (reads_zeros out (take i changes) k small so_far)),
+      inl (elim short [
+        | inl is ↦ omega (is, place, two-pow-pos k, longer)
+        | inr (at_start, is) ↦ omega (is, at_start, place, two, high, longer)
+      ]),
+      ap others run_there
+        ∙ omega (others-append (take i changes) (replicate (2 ^ k) 0), others-zeros (2 ^ k), same),
+      omega (grown, longer), omega (more, longer, grown),
+      subst (λ n. end - known.i.result < 2 ^ (64 - n)) spent (omega (fits_after, place)))
+  where
+    which : (start end : ℕ) → start ≤ end → (end ≡ start) ⊎ (end ≡ start + 1) ⊎ (start + 2 ≤ end)
+    which start end from_ = omega
+
+pub encode-loop-i-else-gap-init {𝓁} : encode-loop-i-else-gap-init-goal {𝓁}
+encode-loop-i-else-gap-init known =
+    let (inside, so_far, _, _) = known.loop-i.invariant in
+    let (low, high, few, _) = known.loop-end-else-gap.invariant in
+    let changes = known.args.changes.now in
+    let i = known.loop-i.i in
+    let end = known.loop-end-else-gap.end in
+    let count = end - i in
+    let some_ : 0 < count =
+      elim known.not-then-end-len-else-gap.branch [
+        | inl past ↦ omega (past.if-end-len-else-gap.is, known.len-else-gap.ensures.value, known.loop-i-test.is,
+            known.len.ensures.value)
+        | inr (inl gap) ↦ elim (below_or_not i end) [
+          | inl is ↦ omega is
+          | inr same ↦
+            let there : end ≡ i = omega (low, same) in
+            absurd (true_not_false (sym gap.if-not-gap.is ∙ gap.gap-then-end-len.ensures.value
+              ∙ ap (specs.gap changes) there ∙ sym known.gap.ensures.value ∙ known.if-gap.is))
+        ]
+        | inr (inr full) ↦ omega full.if-end-lt192.is
+      ] in
+    (low, high, omega,
+      subst (λ out. Reads out count (take i changes)) (sym known.push-else-gap.ensures.value)
+        (reads_head known.loop-i.out (take i changes) count some_ so_far),
+      omega, inl omega)
+  where
+    true_not_false : Path Bool true false → ⊥
+    true_not_false is = grind is
+
+pub encode-loop-i-else-gap-preserved {𝓁} : encode-loop-i-else-gap-preserved-goal {𝓁}
+encode-loop-i-else-gap-preserved known =
+    let (inside, ends, from_, so_far, long, paid) = known.loop-i-else-gap.invariant in
+    let (_, _, _, no_gap) = known.loop-end-else-gap.invariant in
+    let changes = known.args.changes.now in
+    let i = known.loop-i-else-gap.i in
+    let end = known.loop-end-else-gap.end in
+    let out = known.loop-i-else-gap.out in
+    let change = known.element-changes.value in
+    let below = known.loop-i-else-gap-test.is in
+    let place = known.i.is in
+    let due : end - i ≡ suc (end - known.i.result) = omega (place, below) in
+    let grown : take known.i.result changes ≡ take i changes ++ [ change ] =
+      ap (λ n. take n changes) place ∙ take_next changes i known.element-changes.is in
+    let read : Reads (out ++ [ change ]) (end - known.i.result) (take i changes ++ [ change ]) =
+      reads_change out (take i changes) (end - known.i.result) change
+        (subst (λ n. Reads out n (take i changes)) due so_far) in
+    let count : others (take known.i.result changes) ≡ others (take i changes) + others [ change ] =
+      ap others grown ∙ others-append (take i changes) [ change ] in
+    let here : get_or changes i 1 ≡ change = found changes 1 i change known.element-changes.is in
+    (omega (place, below), ends, omega (place, from_),
+      subst (λ list. Reads list (end - known.i.result) (take known.i.result changes)) (sym known.push-else-gap-2.ensures.value)
+        (subst (Reads (out ++ [ change ]) (end - known.i.result)) (sym grown) read),
+      omega (long, place, from_, ap length known.push-else-gap-2.ensures.value, length-append out [ change ]),
+      elim (zero_or_not change) [
+        | inr some_ ↦ inl (elim paid [
+          | inl is ↦ omega (is, place, from_, count, others-one change some_)
+          | inr (_, _, is) ↦ omega (is, place, from_, count, others-one change some_)
+        ])
+        | inl none_ ↦ elim paid [
+          | inl is ↦ inr (omega (from_, place),
+              ap (λ n. get_or changes n 1) (omega place) ∙ here ∙ none_,
+              omega (is, place, from_, count, others-none change none_))
+          | inr (after_start, before, _) ↦ absurd (no_gap (i - 1) (omega after_start) (omega below)
+              (before, ap (λ n. get_or changes n 1) (omega after_start) ∙ here ∙ none_))
+        ]
+      ])
+  where
+    zero_or_not : (n : ℕ) → (n ≡ 0) ⊎ (n ≢ 0)
+    zero_or_not zero = inl refl
+    zero_or_not (suc n) = inr (λ is. omega is)
+
+pub encode-returns-clause-decodes {𝓁} : encode-returns-clause-decodes-goal {𝓁}
+encode-returns-clause-decodes known =
+    let (inside, so_far, _, _) = known.loop-i.invariant in
+    let whole : take known.loop-i.i known.args.changes.now ≡ known.args.changes.now =
+      take_of_length-le known.args.changes.now (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    reads_all known.loop-i.out (take known.loop-i.i known.args.changes.now) so_far ∙ ap Some whole
+
+pub encode-returns-clause-few {𝓁} : encode-returns-clause-few-goal {𝓁}
+encode-returns-clause-few known =
+    let (inside, _, _, few) = known.loop-i.invariant in
+    let whole : take known.loop-i.i known.args.changes.now ≡ known.args.changes.now =
+      take_of_length-le known.args.changes.now (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    elim few [
+      | inl is ↦ omega (is, ap others whole)
+      | inr (inl (_, is)) ↦ omega (is, ap others whole)
+      | inr (inr (_, is)) ↦ omega (is, ap others whole)
+    ]
+
+-- What `decode` says of its answer.
+abbrev Decoded : (bytes : List ℕ) (most : ℕ) → Option (List ℕ) → Type 0
+Decoded bytes most (Some changes) = specs.decode 0 bytes ≡ Some changes
+Decoded bytes most None = (changes : List ℕ) → specs.decode 0 bytes ≡ Some changes → most < length changes
+
+none_not_some : {changes : List ℕ} → Path (Option (List ℕ)) None (Some changes) → ⊥
+none_not_some is = grind is
+
+pub decode-returns {𝓁} : decode-returns-goal {𝓁}
+decode-returns known =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let changes = known.loop-at.changes in
+    let over : drop known.loop-at.at bytes ≡ [] =
+      drop_of_length-le bytes (omega (known.loop-at-test.is, known.len.ensures.value)) in
+    let is : specs.decode 0 bytes ≡ after changes (specs.decode known.loop-at.due []) =
+      so_far ∙ ap (λ rest. after changes (specs.decode known.loop-at.due rest)) over in
+    elim known.if-due-gt0-2.branch [
+      | inl way ↦ subst (Decoded bytes known.args.most) (sym way.value-is)
+          (λ all found_. absurd (none_not_some
+            (sym (is ∙ cut_short changes known.loop-at.due way.if-due-gt0-2.is) ∙ found_)))
+      | inr way ↦ subst (Decoded bytes known.args.most) (sym way.value-is)
+          (is ∙ ap (λ n. after changes (specs.decode n [])) (omega way.if-due-gt0-2.is) ∙ nothing_more changes)
+    ]
+
+two_power : (head zeros : ℕ) → head < 64 → zeros ≡ (1 * 2 ^ head) % 2 ^ 64 → zeros ≡ 2 ^ head
+two_power head shifted small is = omega (is, two-pow-lt-two-pow head 64 small)
+
+-- At a byte that isn't among the changes after a head.
+at_head : (bytes changes : List ℕ) (at due head : ℕ)
+    → specs.decode 0 bytes ≡ after changes (specs.decode due (drop at bytes)) → due ≤ 0
+    → get_elem? bytes at ≡ Some head
+    → specs.decode 0 bytes ≡ after changes (specs.decode 0 (head ∷ drop (at + 1) bytes))
+at_head bytes changes at due head so_far none_ is =
+    let zero_ : due ≡ 0 = omega none_ in
+    so_far ∙ λ t. after changes (specs.decode (zero_ t) (drop_next bytes at is t))
+
+pub decode-returns-then-len-most {𝓁} : decode-returns-then-len-most-goal {𝓁}
+decode-returns-then-len-most known all found_ =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let changes = known.loop-at.changes in
+    let head = known.element-data.value in
+    let rest = drop (known.loop-at.at + 1) bytes in
+    let is : after (changes ++ replicate (2 ^ head) 0) (specs.decode 0 rest) ≡ Some all =
+      sym (at_head bytes changes known.loop-at.at known.loop-at.due head so_far known.if-due-gt0.is known.element-data.is
+        ∙ zeros_step changes head rest known.if-head-lt64.is) ∙ found_ in
+    omega (at_least (changes ++ replicate (2 ^ head) 0) (specs.decode 0 rest) all is,
+      length-append changes (replicate (2 ^ head) 0), length-replicate {A = ℕ} (2 ^ head) 0,
+      two_power head known.zeros.result known.if-head-lt64.is known.zeros.is,
+      known.len-then-head-lt64.ensures.value, known.if-len-most.is)
+
+pub decode-loop-left-init {𝓁} : decode-loop-left-init-goal {𝓁}
+unfolding replicate
+decode-loop-left-init known =
+    let zeros = known.zeros.result in
+    let is : zeros ≡ 2 ^ known.element-data.value =
+      two_power known.element-data.value zeros known.if-head-lt64.is known.zeros.is in
+    let nothing : 0 ≡ 2 ^ known.element-data.value - zeros = omega is in
+    (omega is,
+      sym (append-nil known.loop-at.changes) ∙ ap (λ n. known.loop-at.changes ++ replicate n 0) nothing)
+
+pub decode-loop-left-preserved {𝓁} : decode-loop-left-preserved-goal {𝓁}
+decode-loop-left-preserved known =
+    let (few, so_far) = known.loop-left.invariant in
+    let all_ = 2 ^ known.element-data.value in
+    let more : all_ - known.loop-left.left + 1 ≡ all_ - known.left.result =
+      omega (few, known.loop-left-test.is, known.left.is) in
+    (omega (few, known.left.is),
+      known.push-then-head-lt64.ensures.value
+      ∙ ap (λ list. list ++ [ 0 ]) so_far
+      ∙ one_zero_more known.loop-at.changes (all_ - known.loop-left.left)
+      ∙ ap (λ n. known.loop-at.changes ++ replicate n 0) more)
+
+pub decode-loop-at-preserved {𝓁} : decode-loop-at-preserved-goal {𝓁}
+decode-loop-at-preserved known =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let changes = known.loop-at.changes in
+    let at = known.loop-at.at in
+    let due = known.loop-at.due in
+    let head = known.element-data.value in
+    let rest = drop (at + 1) bytes in
+    let place : at + 1 ≡ known.at.result = sym known.at.is in
+    let there : at < length bytes = at_bound bytes at known.element-data.is in
+    (omega (place, there),
+      elim known.if-due-gt0.branch [
+        | inl way ↦
+          so_far
+          ∙ ap (λ list. after changes (specs.decode due list)) (drop_next bytes at known.element-data.is)
+          ∙ change_step changes due head rest way.if-due-gt0.is
+          ∙ λ t. after (sym (way.changes-is ∙ way.push.ensures.value) t)
+              (specs.decode (sym (way.due-is ∙ way.due.is) t) (drop (place t) bytes))
+        | inr way ↦
+          let now : specs.decode 0 bytes ≡ after changes (specs.decode 0 (head ∷ rest)) =
+            at_head bytes changes at due head so_far way.if-due-gt0.is known.element-data.is in
+          elim way.if-head-lt64.branch [
+            | inl low ↦
+              let (few, is) = low.loop-left.invariant in
+              let none_due : due ≡ 0 = omega way.if-due-gt0.is in
+              let left : 2 ^ head - low.loop-left.left ≡ 2 ^ head = omega low.loop-left-test.is in
+              now
+              ∙ zeros_step changes head rest low.if-head-lt64.is
+              ∙ λ t. after
+                  (sym (way.changes-is ∙ low.changes-is ∙ is ∙ ap (λ n. changes ++ replicate n 0) left) t)
+                  (specs.decode (sym (way.due-is ∙ low.due-is ∙ none_due) t) (drop (place t) bytes))
+            | inr high ↦
+              now
+              ∙ head_step changes head rest high.if-head-lt64.is
+              ∙ λ t. after (sym (way.changes-is ∙ high.changes-is) t)
+                  (specs.decode (sym (way.due-is ∙ high.due-is) t) (drop (place t) bytes))
+          ]
+      ])
+
+-- Both ways
+
+length-little : (count n : ℕ) → length (little_endian count n) ≡ count
+length-little zero n = refl
+length-little (suc count) n = ap suc (length-little count (n / 256))
+
+length-file : (seed across : ℕ) (changes : List ℕ) → length (file seed across changes) ≡ 12 + length changes
+unfolding file
+length-file seed across changes =
+    omega (length-append (little_endian 8 seed) (little_endian 4 across ++ changes),
+      length-append (little_endian 4 across) changes, length-little 8 seed, length-little 4 across)
+
+front : (count : ℕ) (a b : List ℕ) → length a ≡ count → take count (a ++ b) ≡ a
+front count a b is = ap (λ n. take n (a ++ b)) (sym is) ∙ take_left a b
+
+behind : (count : ℕ) (a b : List ℕ) → length a ≡ count → drop count (a ++ b) ≡ b
+behind count a b is = ap (λ n. drop n (a ++ b)) (sym is) ∙ drop_left a b
+
+opens : (seed across most : ℕ) (changes : List ℕ) → seed < 2 ^ 64 → across < 2 ^ 32
+    → specs.unpack (file seed across changes) most ≡ specs.opened seed across most (specs.decode 0 changes)
+unfolding file
+opens seed across most changes one other =
+    let head = little_endian 8 seed in
+    let next = little_endian 4 across in
+    let past : drop 8 (file seed across changes) ≡ next ++ changes =
+      behind 8 head (next ++ changes) (length-little 8 seed) in
+    unpack-long (file seed across changes) most (omega (length-file seed across changes))
+    ∙ λ t. specs.opened
+        ((ap of_little_endian (front 8 head (next ++ changes) (length-little 8 seed)) ∙ little_again 8 seed (omega one)) t)
+        ((ap of_little_endian (ap (take 4) past ∙ front 4 next changes (length-little 4 across))
+          ∙ little_again 4 across (omega other)) t)
+        most
+        (specs.decode 0 ((sym (drop-drop 4 8 (file seed across changes)) ∙ ap (drop 4) past
+          ∙ behind 4 next changes (length-little 4 across)) t))
+
+pub file-returns {𝓁} : file-returns-goal {𝓁}
+unfolding file
+file-returns known =
+    let (clones, are, is) = known.extend_from_slice.ensures.value in
+    let (clones-2, are-2, is-2) = known.extend_from_slice-2.ensures.value in
+    let (clones-3, are-3, is-3) = known.extend_from_slice-3.ensures.value in
+    let one = known.to_le_bytes.result in
+    let other = known.to_le_bytes-2.result in
+    let changes = known.args.changes.now in
+    let first : known.borrow-extend_from_slice.new ≡ one =
+      is ∙ (λ t. known.new-out.ensures.value t ++ clones) ∙ all_equal (λ _ _ path. path) one clones are in
+    let second : known.borrow-extend_from_slice-2.new ≡ one ++ other =
+      is-2 ∙ (λ t. first t ++ all_equal (λ _ _ path. path) other clones-2 are-2 t) in
+    is-3
+    ∙ (λ t. second t ++ all_equal (λ _ _ path. path) changes clones-3 are-3 t)
+    ∙ append_assoc one other changes
+    ∙ λ t. known.to_le_bytes.ensures.value t ++ (known.to_le_bytes-2.ensures.value t ++ changes)
+
+pub pack-returns-clause-few {𝓁} : pack-returns-clause-few-goal {𝓁}
+pack-returns-clause-few known =
+    let args = known.args in
+    let changes = known.deref.ensures.value ∙ known.built.ensures.value in
+    omega (ap length known.file.ensures.value, length-file args.seed args.across known.deref-2.result.now,
+      ap length known.deref-2.ensures.value, known.encode.ensures.few, ap specs.others changes,
+      others-built args.seed args.across 0 args.world.now)
+
+pub pack-returns-clause-short {𝓁} : pack-returns-clause-short-goal {𝓁}
+pack-returns-clause-short known =
+    let args = known.args in
+    let changes = known.deref.ensures.value ∙ known.built.ensures.value in
+    omega (ap length known.file.ensures.value, length-file args.seed args.across known.deref-2.result.now,
+      ap length known.deref-2.ensures.value, known.encode.ensures.short, ap length changes,
+      length-built args.seed args.across 0 args.world.now)
+
+pub pack-returns-clause-unpacks {𝓁} : pack-returns-clause-unpacks-goal {𝓁}
+pack-returns-clause-unpacks known most fits =
+    let world = known.args.world.now in
+    let seed = known.args.seed in
+    let across = known.args.across in
+    let changes = specs.built seed across 0 world in
+    let is : specs.decode 0 known.deref-2.result.now ≡ Some changes =
+      ap (specs.decode 0) known.deref-2.ensures.value ∙ known.encode.ensures.decodes
+      ∙ ap Some (known.deref.ensures.value ∙ known.built.ensures.value) in
+    ap (λ bytes. specs.unpack bytes most) known.file.ensures.value
+    ∙ opens seed across most known.deref-2.result.now known.ranges.seed known.ranges.across
+    ∙ ap (specs.opened seed across most) is
+    ∙ opened-whole seed across most changes (omega (fits, length-built seed across 0 world))
+    ∙ ap Some (same_again seed across 0 world)
+
+pub unpack-returns-else-first_chunk {𝓁} : unpack-returns-else-first_chunk-goal {𝓁}
+unpack-returns-else-first_chunk known =
+    let bytes = known.args.data.now in
+    let short : 8 ≤ length bytes → ⊥ =
+      subst (Gets (8 ≤ length bytes) (λ it. it.now ≡ take 8 bytes)) known.in-None.is
+        known.first_chunk-seed.ensures.value in
+    sym (unpack-short bytes known.args.most (elim (below_or_not (length bytes) 12) [
+      | inl is ↦ is
+      | inr is ↦ absurd (short (omega is))
+    ]))
+
+pub unpack-returns-else-first_chunk-2 {𝓁} : unpack-returns-else-first_chunk-2-goal {𝓁}
+unpack-returns-else-first_chunk-2 known =
+    let bytes = known.args.data.now in
+    let part = known.index.result.now in
+    let short : 4 ≤ length part → ⊥ =
+      subst (Gets (4 ≤ length part) (λ it. it.now ≡ take 4 part)) known.in-None-first_chunk.is
+        known.first_chunk-across.ensures.value in
+    sym (unpack-short bytes known.args.most (elim (below_or_not (length bytes) 12) [
+      | inl is ↦ is
+      | inr is ↦ absurd (short (omega (is, ap length known.index.ensures.value, length-drop 8 bytes)))
+    ]))
+
+pub unpack-returns-in_err-changes {𝓁} : unpack-returns-in_err-changes-goal {𝓁}
+unpack-returns-in_err-changes known =
+    let bytes = known.args.data.now in
+    let most = known.args.most in
+    let part = known.index.result.now in
+    let rest = known.index-2.result.now in
+    let (enough, _) : (4 ≤ length part) × (known.in-Some-first_chunk.field-0.now ≡ take 4 part) =
+      subst (Gets (4 ≤ length part) (λ it. it.now ≡ take 4 part)) known.in-Some-first_chunk.is
+        known.first_chunk-across.ensures.value in
+    let not_one : Decoded rest most None = subst (Decoded rest most) known.in_err-changes.is known.decode-changes.ensures.value in
+    sym (unpack-long bytes most (omega (enough, ap length known.index.ensures.value, length-drop 8 bytes))
+      ∙ opened-not (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most
+          (specs.decode 0 (drop 12 bytes))
+          (λ all is. not_one all (ap (specs.decode 0) known.index-2.ensures.value ∙ is)))
+
+pub unpack-returns-then-len-most {𝓁} : unpack-returns-then-len-most-goal {𝓁}
+unpack-returns-then-len-most known =
+    let bytes = known.args.data.now in
+    let most = known.args.most in
+    let part = known.index.result.now in
+    let rest = known.index-2.result.now in
+    let changes = known.in_ok-changes.field-0 in
+    let (enough, _) : (4 ≤ length part) × (known.in-Some-first_chunk.field-0.now ≡ take 4 part) =
+      subst (Gets (4 ≤ length part) (λ it. it.now ≡ take 4 part)) known.in-Some-first_chunk.is
+        known.first_chunk-across.ensures.value in
+    let is : specs.decode 0 rest ≡ Some changes =
+      subst (Decoded rest most) known.in_ok-changes.is known.decode-changes.ensures.value in
+    let seed = of_little_endian (take 8 bytes) in
+    let across = of_little_endian (take 4 (drop 8 bytes)) in
+    sym (unpack-long bytes most (omega (enough, ap length known.index.ensures.value, length-drop 8 bytes))
+      ∙ ap (specs.opened seed across most) (ap (specs.decode 0) (sym known.index-2.ensures.value) ∙ is)
+      ∙ opened-large seed across most changes (omega (known.if-len-most.is, known.len.ensures.value)))
+
+pub unpack-returns {𝓁} : unpack-returns-goal {𝓁}
+unpack-returns known =
+    let bytes = known.args.data.now in
+    let most = known.args.most in
+    let part = known.index.result.now in
+    let rest = known.index-2.result.now in
+    let changes = known.in_ok-changes.field-0 in
+    let (_, first) : (8 ≤ length bytes) × (known.in-Some.field-0.now ≡ take 8 bytes) =
+      subst (Gets (8 ≤ length bytes) (λ it. it.now ≡ take 8 bytes)) known.in-Some.is
+        known.first_chunk-seed.ensures.value in
+    let (enough, second) : (4 ≤ length part) × (known.in-Some-first_chunk.field-0.now ≡ take 4 part) =
+      subst (Gets (4 ≤ length part) (λ it. it.now ≡ take 4 part)) known.in-Some-first_chunk.is
+        known.first_chunk-across.ensures.value in
+    let is : specs.decode 0 rest ≡ Some changes =
+      subst (Decoded rest most) known.in_ok-changes.is known.decode-changes.ensures.value in
+    let seed = of_little_endian (take 8 bytes) in
+    let across = of_little_endian (take 4 (drop 8 bytes)) in
+    let one : known.from_le_bytes.result ≡ seed = known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian first in
+    let other : known.from_le_bytes-2.result ≡ across =
+      known.from_le_bytes-2.ensures.value.0
+      ∙ ap of_little_endian (second ∙ ap (take 4) known.index.ensures.value) in
+    ap Some (known.built.ensures.value
+      ∙ λ t. specs.built (one t) (other t) 0 (known.deref.ensures.value t))
+    ∙ sym (unpack-long bytes most (omega (enough, ap length known.index.ensures.value, length-drop 8 bytes))
+      ∙ ap (specs.opened seed across most) (ap (specs.decode 0) (sym known.index-2.ensures.value) ∙ is)
+      ∙ opened-whole seed across most changes (omega (known.if-len-most.is, known.len.ensures.value)))

@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or, replicate
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use built-given, decode-given, encode-given, ground-given
+from Rattle.port.crate.proofs.Codec use Few, Gap, Reads, Short
+from Rattle.port.specs use after, others
+use Rattle.port.specs as specs
+
+abbrev pub ground {𝓁} : ground-given {𝓁, _}
+ground = record {
+  loop-n = λ now. (now.n ≤ 7) × (now.total ≡ specs.layers now.n now.seed now.x now.y) × (now.total < 2 ^ 32);
+  loop-n-measure = λ now. 7 - now.n;
+}
+
+-- What is done, and what is left, is all of it.
+abbrev pub built {𝓁} : built-given {𝓁, _}
+built = record {
+  loop-i = λ now. (now.i ≤ length now.world.now)
+    × (now.out ++ specs.built now.seed now.across now.i (drop now.i now.world.now)
+        ≡ specs.built now.seed now.across 0 now.world.now);
+  loop-i-measure = λ now. length now.world - now.i;
+}
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-i = λ now. (now.i ≤ length now.changes.now) × Reads now.out 0 (take now.i now.changes.now)
+    × Short now.out now.changes.now now.i × Few now.out now.changes.now now.i;
+  loop-i-measure = λ now. length now.changes - now.i;
+  -- Changes `i` to `end` are 0.
+  loop-end = λ now. (now.i ≤ now.end) × (now.end ≤ length now.changes.now)
+    × ((j : ℕ) → now.i ≤ j → j < now.end → get_or now.changes.now j 0 ≡ 0);
+  loop-end-measure = λ now. length now.changes - now.end;
+  loop-i-then-gap = λ now. (now.i ≤ now.end) × (now.end ≤ length now.changes.now)
+    × (now.i-initial ≤ now.i)
+    × ((j : ℕ) → now.i ≤ j → j < now.end → get_or now.changes.now j 0 ≡ 0)
+    × Reads now.out 0 (take now.i now.changes.now)
+    × ((192 * length now.out ≤ 193 * now.i)
+      ⊎ ((now.i ≡ now.i-initial) × (192 * length now.out ≤ 193 * now.i + 192)))
+    × (others (take now.i now.changes.now) ≡ others (take now.i-initial now.changes.now))
+    × (length now.out-initial ≤ length now.out) × (length now.out ≤ length now.out-initial + 64)
+    × (now.end - now.i < 2 ^ (64 - (length now.out - length now.out-initial)));
+  loop-i-then-gap-measure = λ now. now.end - now.i;
+  -- None of the changes `i` to `end` starts a gap.
+  loop-end-else-gap = λ now. (now.i ≤ now.end) × (now.end ≤ length now.changes.now) × (now.end - now.i ≤ 192)
+    × ((j : ℕ) → now.i ≤ j → j < now.end → Gap now.changes.now j → ⊥);
+  loop-end-else-gap-measure = λ now. length now.changes - now.end;
+  loop-i-else-gap = λ now. (now.i ≤ now.end) × (now.end ≤ length now.changes.now)
+    × (now.i-initial ≤ now.i)
+    × Reads now.out (now.end - now.i) (take now.i now.changes.now)
+    × (length now.out ≡ length now.out-initial + (now.i - now.i-initial))
+    × ((now.i - now.i-initial + 2 * others (take now.i-initial now.changes.now)
+          ≤ 2 * others (take now.i now.changes.now))
+      ⊎ ((now.i-initial < now.i) × (get_or now.changes.now (now.i - 1) 1 ≡ 0)
+        × (now.i - now.i-initial + 2 * others (take now.i-initial now.changes.now)
+          ≤ 2 * others (take now.i now.changes.now) + 1)));
+  loop-i-else-gap-measure = λ now. now.end - now.i;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-at = λ now. (now.at ≤ length now.data.now)
+    × (specs.decode 0 now.data.now ≡ after now.changes (specs.decode now.due (drop now.at now.data.now)));
+  loop-at-measure = λ now. length now.data - now.at;
+  loop-left = λ now. (now.left ≤ 2 ^ now.head)
+    × (now.changes ≡ now.changes-initial ++ replicate (2 ^ now.head - now.left) 0);
+  loop-left-measure = λ now. now.left;
+}
