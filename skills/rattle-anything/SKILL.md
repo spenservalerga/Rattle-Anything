@@ -39,7 +39,7 @@ rattle-anything record rattle/FN-rt            # ground truth: generated inputs 
 # write the port in rattle/FN-rt/src/lib.rt (or lib.rs at L0)
 rattle-anything diff rattle/FN-rt --runner preview   # seconds: behavior only, contracts stripped
 rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear types, BUILD cheats
-(cd rattle/FN-rt && bazel run //:port.dev)     # open goals with the facts each may use (Rattle's loop)
+rattle-anything goals rattle/FN-rt             # what Rattle can't prove yet; --function NAME shows the facts
 rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything gate rattle/FN-rt              # done only when this passes

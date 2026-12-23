@@ -16,7 +16,7 @@ Each command below works on every unit; add `--unit NAME` for one.
 rattle-anything record .            # once: ground truth from the original
 rattle-anything diff . --runner preview   # seconds: behavior only, contracts stripped
 rattle-anything lint .              # Rattle traps in the port, specs and BUILD files
-bazel run //:port.dev               # open goals, with the facts each one may use
+rattle-anything goals .             # what Rattle can't prove yet; --function NAME shows the facts
 rattle-anything diff .              # through Rattle's own build
 rattle-anything contract lock .     # the user reviews the contract and the original, then locks them
 rattle-anything mutate .            # planted bugs: each must fail the cases or the proof

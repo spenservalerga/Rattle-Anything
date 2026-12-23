@@ -41,6 +41,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner}, "required": ["dir"]}},
         {"name": "lint", "description": "Find Rattle traps in the port, its specs and BUILD file.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
+        {"name": "goals", "description": "List what Rattle can't prove yet in the port, in seconds. With `function`, that function's goals whole, with the facts they may use and how to answer them. Not a verdict: only the gate is.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "function": {"type": "string"}}, "required": ["dir"]}},
         {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking is the user's decision and has no tool.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "mutate", "description": "Plant small bugs in the port; each must fail the recorded cases or, with proofs, the proof.",
@@ -178,6 +180,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             check::each_unit(&p, s(args, "unit"), |v| check::diff(v, &r))
         }
         "lint" => lint::report(&project(args)?),
+        "goals" => crate::goals::goals(&project(args)?, s(args, "function")),
         "contract" => gate::show(&project(args)?),
         "mutate" => {
             let p = project(args)?;

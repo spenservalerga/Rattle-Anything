@@ -108,7 +108,7 @@ The loop for one unit:
   (write the port in DIR/src/lib.rt)
   rattle-anything diff DIR --runner preview          seconds: behavior only
   rattle-anything lint DIR                           Rattle traps
-  (cd DIR && bazel run //:port.dev)                  open proof goals, with their facts
+  rattle-anything goals DIR                          open proof goals; --function NAME for the facts
   rattle-anything diff DIR                           through Rattle's own build
   rattle-anything contract lock DIR                  L1 up: the user reviews and locks
   rattle-anything mutate DIR --proofs                planted bugs must fail

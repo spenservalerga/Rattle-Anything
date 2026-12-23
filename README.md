@@ -102,7 +102,7 @@ rattle-anything record rattle/clamp-rt                 # ground truth from the o
 #   ...write the port in rattle/clamp-rt/src/lib.rt...
 rattle-anything diff rattle/clamp-rt --runner preview  # seconds: behavior only
 rattle-anything lint rattle/clamp-rt                   # Rattle traps
-(cd rattle/clamp-rt && bazel run //:port.dev)          # Rattle's open goals, with their facts
+rattle-anything goals rattle/clamp-rt                  # what Rattle can't prove yet
 rattle-anything contract lock rattle/clamp-rt          # you review the contract; the gate holds it fixed
 rattle-anything mutate rattle/clamp-rt --proofs        # planted bugs must fail the cases or the proof
 rattle-anything gate rattle/clamp-rt                   # done only when this passes

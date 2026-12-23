@@ -6,6 +6,7 @@ mod doctor;
 mod domain;
 mod explain;
 mod gate;
+mod goals;
 mod harness;
 mod inputs;
 mod lint;
@@ -165,6 +166,14 @@ enum Cmd {
     Lint {
         #[arg(default_value = ".")]
         dir: PathBuf,
+    },
+    /// List what Rattle can't prove yet, in seconds. Not a verdict: the gate's build is.
+    Goals {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Show one function's goals whole, with the facts they may use and how to answer them.
+        #[arg(long, value_name = "NAME")]
+        function: Option<String>,
     },
     /// Show, lock or check the port's contract.
     Contract {
@@ -485,6 +494,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             check::each_unit(&p, unit.as_deref(), |v| check::diff(v, &r))?
         }
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
+        Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,
         Cmd::Contract { action } => match action {
             ContractCmd::Show { dir } => gate::show(&Project::load(&dir)?)?,
             ContractCmd::Lock {

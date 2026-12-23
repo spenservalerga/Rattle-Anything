@@ -241,6 +241,9 @@ struct Tried {
     /// None: the mutant doesn't compile, so it says nothing.
     cases: Option<bool>,
     proof: Option<bool>,
+    /// What stopped a build that failed for another reason than the mutant, such as a full disk.
+    /// Nothing is known about such a mutant.
+    trouble: Option<String>,
 }
 
 /// Whether the unit's contract decides its result: it is `#[total]`, has no `&mut` parameter,
@@ -284,7 +287,8 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     for (k, m) in picked.iter().enumerate() {
         let start = std::time::Instant::now();
         std::fs::write(&root, apply(&original, m))?;
-        let cases = match runners::port(&copy.project, runner) {
+        let mut trouble = None;
+        let mut cases = match runners::port(&copy.project, runner) {
             Ok(mut h) => {
                 h.must_answer = answered.clone();
                 if !matches!(runner, PortRunner::Cmd(_)) {
@@ -297,12 +301,25 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
                     })
                 }))
             }
-            Err(_) => None,
+            Err(e) => {
+                let log = format!("{e:#}");
+                if !runners::blames_the_source(&log) {
+                    trouble = Some(crate::runner::tail(&log, 5));
+                }
+                None
+            }
         };
         // One that doesn't compile can't prove either, which says nothing about the contract.
         let proof = if check_proofs && cases.is_some() {
             let dir = &copy.project.dir;
-            Some(!runners::bazel_build(dir, &runners::port_label(dir))?.0)
+            let (proves, log) = runners::bazel_build(dir, &runners::port_label(dir))?;
+            if !proves && !runners::blames_the_source(&log) {
+                trouble = Some(crate::runner::tail(&log, 5));
+                cases = None;
+                None
+            } else {
+                Some(!proves)
+            }
         } else {
             None
         };
@@ -318,6 +335,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             match cases {
                 Some(true) => ", caught by cases",
                 Some(false) => ", missed by cases",
+                None if trouble.is_some() => ", not tested: the build broke",
                 None => ", doesn't compile",
             },
             match proof {
@@ -330,6 +348,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
             mutant: m.clone(),
             cases,
             proof,
+            trouble,
         });
     }
     drop(copy);
@@ -348,11 +367,13 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     }
     let mut survivors = 0;
     let mut equivalent = 0;
-    let invalid = results.iter().filter(|r| r.cases.is_none()).count();
+    let broken = results.iter().filter(|r| r.trouble.is_some()).count();
+    let invalid = results.iter().filter(|r| r.cases.is_none()).count() - broken;
     for r in &results {
         let c = match r.cases {
             Some(true) => "caught by cases",
             Some(false) => "missed by cases",
+            None if r.trouble.is_some() => "the build broke",
             None => "doesn't compile",
         };
         let p = match r.proof {
@@ -380,6 +401,8 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
                 "same    "
             } else if survived {
                 "SURVIVED"
+            } else if r.trouble.is_some() {
+                "UNTESTED"
             } else if r.cases.is_none() {
                 "invalid "
             } else {
@@ -399,6 +422,12 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         let _ = writeln!(
             text,
             "\n{invalid} marked `invalid` don't compile, so they test nothing."
+        );
+    }
+    if let Some(why) = results.iter().rev().find_map(|r| r.trouble.as_ref()) {
+        let _ = writeln!(
+            text,
+            "\n{broken} marked `UNTESTED`: the build broke with no error in the source, so this says nothing about them. Fix what stopped it and run this again. The last said:\n{why}"
         );
     }
     let tested = picked.is_empty() || invalid < results.len();
@@ -425,8 +454,8 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         text.push_str("\nProofs weren't checked: Rattle's toolchain isn't available here.\n");
     }
     Ok(Report {
-        ok: survivors == 0 && tested,
-        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "invalid": invalid, "results": results}),
+        ok: survivors == 0 && tested && broken == 0,
+        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "invalid": invalid, "untested": broken, "results": results}),
         text,
     })
 }
