@@ -155,6 +155,12 @@ proved that it gives the same boards. The clip is in real time.
 predict: 13.1 MB to 23 KB here, where `xz -9` gets 932 KB. It is no use for other files, but Rattle proved
 that every recording comes back exactly, whatever is in it.
 
+[![A landscape rises from the sea and a castle is built on it, while its file grows from 13 bytes to 5,297](examples/media/world.gif)](examples/README.md#a-world-in-13-bytes)
+
+[This one](examples/ports/world-rt/src/lib.rt) keeps a world of four million blocks as the seed it grew from
+and what somebody built: 13 bytes for the land, 5,297 with the castle. Rattle proved that every world comes
+back block for block, and that an untouched one never takes more than 78 bytes, however large it is.
+
 ### A proved example from Go's standard library
 
 [`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
@@ -451,6 +457,11 @@ Version 0.6. What has been run:
     adds some 1,000 lines to those of the fast port, which it uses. `mutate --runner rattle --proofs`
     plants all 89 mutants there are in the two functions and what they call. The cases catch 84. Rattle
     also refuses the proof for those and for three more, one doesn't compile, and one is the same function.
+  - `pack`, `unpack` and the land's `ground` for worlds that grow from a seed, shipped as
+    `examples/ports/world-rt`: every world comes back exactly, with limits on the packed size for a world with
+    few changes and for any world. Its proof is some 1,000 lines.
+    `mutate --runner rattle --proofs` plants all 112 mutants there are. Two don't compile, the proofs refuse
+    the other 110, and the cases catch 108 of those.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -465,9 +476,10 @@ Version 0.6. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Seventeen functions have been proved end to end at L3, four of them from
+- **Larger proofs.** Twenty functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
-  version of it, two that pack and unpack recordings of it, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
+  version of it, two that pack and unpack recordings of it, three
+  that keep a world as its seed and changes, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

@@ -1,0 +1,111 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The land. All of it is whole numbers, and `/` rounds down.
+
+-- A number below 65536 for a corner of a grid, scattered by the seed.
+unfoldable pub corner : (seed size x y : ℕ) → ℕ
+corner seed size x y =
+    let a = bit_xor (bit_xor ((seed + size) % 2 ^ 64) (x * 0x9E3779B97F4A7C15 % 2 ^ 64))
+        (y * 0xC2B2AE3D27D4EB4F % 2 ^ 64) in
+    let b = bit_xor a (a / 2 ^ 30) * 0xBF58476D1CE4E5B9 % 2 ^ 64 in
+    let c = bit_xor b (b / 2 ^ 27) * 0x94D049BB133111EB % 2 ^ 64 in
+    c / 2 ^ 48
+
+-- How much of the next corner to mix in, `t` 256ths of the way to it: slow to start and slow to end.
+unfoldable pub ease : ℕ → ℕ
+ease t = t * t * (768 - 2 * t) / 65536
+
+unfoldable pub mix : (a b t : ℕ) → ℕ
+mix a b t = a * (256 - t) + b * t
+
+-- Hills as wide as `size`: a smooth mix of the four corners around a place.
+unfoldable pub layer : (seed size x y : ℕ) → ℕ
+layer seed size x y =
+    let left = x / size in
+    let top = y / size in
+    let right = ease (x % size * (256 / size)) in
+    let down = ease (y % size * (256 / size)) in
+    mix (mix (corner seed size left top) (corner seed size (left + 1) top) right)
+        (mix (corner seed size left (top + 1)) (corner seed size (left + 1) (top + 1)) right)
+        down
+
+-- The first `count` layers, 4 wide, 8 wide and so on. Each one halves what those before it count.
+unfoldable pub layers : (count seed x y : ℕ) → ℕ
+layers zero seed x y = 0
+layers (suc count) seed x y = (layers count seed x y + layer seed (2 ^ (count + 2)) x y) / 2
+
+-- The height of the land that grows from a seed, at one place.
+unfoldable pub ground : (seed x y : ℕ) → ℕ
+ground seed x y = layers 7 seed x y / 2 ^ 24
+
+-- The land's height at place `i` of a world with `across` heights in a row. (Without rows, `i % 0` is `i`
+-- and `i / 0` is 0: one long row.)
+unfoldable pub land : (seed across i : ℕ) → ℕ
+land seed across i = ground seed (i % across) (i / across)
+
+-- Each height from place `i` on, XORed with the land's own.
+unfoldable pub built : (seed across i : ℕ) (world : List ℕ) → List ℕ
+built seed across i [] = []
+built seed across i (height ∷ rest) = bit_xor height (land seed across i) ∷ built seed across (i + 1) rest
+
+-- How many heights from place `i` on aren't the land's own.
+unfoldable pub changed : (seed across i : ℕ) (world : List ℕ) → ℕ
+changed seed across i [] = 0
+changed seed across i (height ∷ rest) =
+    cond (eqb height (land seed across i)) 0 1 + changed seed across (i + 1) rest
+
+-- How many numbers aren't 0.
+unfoldable pub others : List ℕ → ℕ
+others [] = 0
+others (n ∷ rest) = cond (eqb n 0) 0 1 + others rest
+
+-- The bytes.
+
+-- Whether places `i` and `i + 1` are both there and both 0.
+abbrev pub gap : (changes : List ℕ) (i : ℕ) → Bool
+gap changes i = eqb (get_or changes i 1) 0 && eqb (get_or changes (i + 1) 1) 0
+
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after first None = None
+after first (Some rest) = Some (first ++ rest)
+
+-- A byte `head` below 64 stands for `2 ^ head` zeros, and one from 64 on for the `head - 63` bytes after
+-- it. `due` of those are still to come.
+unfoldable pub decode : (due : ℕ) (bytes : List ℕ) → Option (List ℕ)
+decode zero [] = Some []
+decode zero (head ∷ rest) =
+    cond (ltb head 64) (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest)
+decode (suc due) [] = None
+decode (suc due) (change ∷ rest) = after [ change ] (decode due rest)
+
+unfoldable pub opened : (seed across most : ℕ) → Option (List ℕ) → Option (List ℕ)
+opened seed across most None = None
+opened seed across most (Some changes) =
+    cond (leb (length changes) most) (Some (built seed across 0 changes)) None
+
+-- A file: 8 bytes for the seed, 4 for `across`, both the lowest first, and the changes.
+unfoldable pub file : (seed across : ℕ) (changes : List ℕ) → List ℕ
+file seed across changes = little_endian 8 seed ++ (little_endian 4 across ++ changes)
+
+-- The world that some bytes hold: 8 for the seed and 4 for `across`, the lowest first, and the changes.
+-- None for bytes that aren't one, or that hold more than `most` heights.
+unfoldable pub unpack : (bytes : List ℕ) (most : ℕ) → Option (List ℕ)
+unpack bytes most =
+    cond (leb 12 (length bytes))
+        (opened (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most
+            (decode 0 (drop 12 bytes)))
+        None

@@ -180,6 +180,11 @@ echo "== The example that packs a recording"
 grep -q 'came back is the same' video.log || fail "the recording isn't compared"
 [ $(($(stat -c %s life.bin.packed) * 500)) -lt "$(stat -c %s life.bin)" ] || fail "the recording isn't packed 500 times smaller"
 
+echo "== The example that keeps a world as its seed"
+"$tool" run --release "$(dirname "$life")/../world/main.rs" world.bin > world.log || { cat world.log; fail "the world doesn't come back"; }
+grep -q 'came back is the same' world.log || fail "the world isn't compared"
+[ $(($(stat -c %s world.bin.packed) * 500)) -lt "$(stat -c %s world.bin)" ] || fail "the world isn't packed 500 times smaller"
+
 echo "== The example that follows rays of light"
 "$tool" build --release "$(dirname "$life")/../snake/main.rs" -o snake
 ./snake all.png 96 4 && taskset -c 0 ./snake one.png 96 4

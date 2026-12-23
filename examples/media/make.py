@@ -183,6 +183,29 @@ def packed(tool, work):
     save_gif(HERE / "packed.gif", frames, [90] * (len(frames) - 1) + [3000], scene_palette(frames))
 
 
+def seed(tool, work):
+    program = work / "grow"
+    run(tool, "build", "--release", EXAMPLES / "world/main.rs", "-o", program)
+    p = subprocess.run([program, "--ppm", "90"], check=True, capture_output=True)
+    sizes = [int(line) for line in p.stderr.split()]
+    run(program, work / "world.bin")
+    raw = (work / "world.bin").read_bytes()
+    best = len(lzma.compress(raw, preset=9))
+    big, label = font(22, bold=True), font(14)
+    frames = []
+    for picture, size in zip(ppm(p.stdout), sizes):
+        f = picture.resize((picture.width * 5 // 8, picture.height * 5 // 8), Image.Resampling.LANCZOS)
+        d = ImageDraw.Draw(f)
+        d.text((14, 12), "The file", DIM, label)
+        d.text((14, 30), f"{size:,} bytes", YELLOW, big)
+        frames.append(f)
+    # What the whole world takes, on the last picture.
+    d.text((14, 398), f"the world: {len(raw):,} bytes", INK, label)
+    d.text((14, 418), f"with xz: {best:,}", DIM, label)
+    print(f"{len(raw)} bytes, packed {sizes[0]} untouched and {sizes[-1]} built on, xz -9 {best}")
+    save_gif(HERE / "world.gif", frames, [70] * (len(frames) - 1) + [3500], scene_palette([frames[0], *frames[-2:]]))
+
+
 # The terminal.
 
 
@@ -315,6 +338,7 @@ PICTURES = {
     "edge-bug": edge_bug,
     "race": race,
     "packed": packed,
+    "world": seed,
     "gate": gate,
     "utf8": utf8,
     "snake": snake,

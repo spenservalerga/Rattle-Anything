@@ -43,12 +43,16 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Without Bazel's `bazel-*` links, which lead to gigabytes once a port was built where it is.
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap() {
         let e = e.unwrap();
         let p = e.path();
         let name = e.file_name();
+        if name.to_string_lossy().starts_with("bazel-") {
+            continue;
+        }
         if p.is_dir() {
             copy_dir(&p, &to.join(name));
         } else {

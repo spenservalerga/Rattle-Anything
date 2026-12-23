@@ -1,0 +1,78 @@
+-- Built twice, a world is itself again, whatever the land. And only what differs from the land is a change.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.port.specs use built, changed, decode, land, opened, others, unpack
+from native.Bits use bit_xor-eq-zero_iff, bit_xor_cancel_right
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub same_again : (seed across i : ℕ) (world : List ℕ)
+    → built seed across i (built seed across i world) ≡ world
+unfolding built
+same_again seed across i [] = refl
+same_again seed across i (height ∷ rest) =
+    λ t. bit_xor_cancel_right height (land seed across i) t ∷ same_again seed across (i + 1) rest t
+
+pub length-built : (seed across i : ℕ) (world : List ℕ) → length (built seed across i world) ≡ length world
+unfolding built
+length-built seed across i [] = refl
+length-built seed across i (height ∷ rest) = ap suc (length-built seed across (i + 1) rest)
+
+same_test : (height own : ℕ) → eqb (bit_xor height own) 0 ≡ eqb height own
+same_test height own = grind (bit_xor-eq-zero_iff height own)
+
+pub others-built : (seed across i : ℕ) (world : List ℕ)
+    → others (built seed across i world) ≡ changed seed across i world
+unfolding built changed others
+others-built seed across i [] = refl
+others-built seed across i (height ∷ rest) =
+    λ t. cond (same_test height (land seed across i) t) 0 1 + others-built seed across (i + 1) rest t
+
+pub built-next : (seed across i height : ℕ) (rest : List ℕ)
+    → built seed across i (height ∷ rest) ≡ bit_xor height (land seed across i) ∷ built seed across (i + 1) rest
+unfolding built
+built-next seed across i height rest = refl
+
+pub built-over : (seed across i : ℕ) → built seed across i [] ≡ []
+unfolding built
+built-over seed across i = refl
+
+pub opened-whole : (seed across most : ℕ) (changes : List ℕ) → length changes ≤ most
+    → opened seed across most (some changes) ≡ some (built seed across 0 changes)
+unfolding opened
+opened-whole seed across most changes fits =
+    let test : leb (length changes) most ≡ true = grind in
+    ap (λ t. cond t (some (built seed across 0 changes)) none) test
+
+pub opened-large : (seed across most : ℕ) (changes : List ℕ) → most < length changes
+    → opened seed across most (some changes) ≡ none
+unfolding opened
+opened-large seed across most changes large =
+    let test : leb (length changes) most ≡ false = grind in
+    ap (λ t. cond t (some (built seed across 0 changes)) none) test
+
+pub unpack-short : (bytes : List ℕ) (most : ℕ) → length bytes < 12 → unpack bytes most ≡ none
+unfolding unpack
+unpack-short bytes most short =
+    let test : leb 12 (length bytes) ≡ false = grind in
+    ap (λ t. cond t (opened (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most
+      (decode 0 (drop 12 bytes))) none) test
+
+pub unpack-long : (bytes : List ℕ) (most : ℕ) → 12 ≤ length bytes → unpack bytes most
+    ≡ opened (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most (decode 0 (drop 12 bytes))
+unfolding unpack
+unpack-long bytes most long =
+    let test : leb 12 (length bytes) ≡ true = grind in
+    ap (λ t. cond t (opened (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most
+      (decode 0 (drop 12 bytes))) none) test
+
+-- Whatever is too long to open, or isn't there at all, opens as nothing.
+pub opened-not : (seed across most : ℕ) (changes : Option (List ℕ))
+    → ((all : List ℕ) → changes ≡ some all → most < length all) → opened seed across most changes ≡ none
+unfolding opened
+opened-not seed across most none long = refl
+opened-not seed across most (some all) long = opened-large seed across most all (long all refl)

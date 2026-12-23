@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "unit": "pack",
+  "signature": "fn pack(world: &[u8], seed: u64, across: u32) -> Vec<u8>",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/world.py",
+    "function": "pack"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "b5ac3c6f9a86ae6b49fb52690d82bfe1c790569f4be6b0c03eea200ae6f1fe25",
+    "contract": "#[total]\nfn pack(world: &[u8], seed: u64, across: u32) -> Vec<u8>\n    ensures few { length result ≤ 78 + 68 * specs.changed seed across 0 world.now }\n    ensures short { length result ≤ length world.now + length world.now / 192 + 13 }\n    ensures unpacks { (most : ℕ) → length world.now ≤ most → specs.unpack result most ≡ Some world.now }\n\n#[total]\nfn unpack_short(data: &[u8], most: u16) -> Option<Vec<u8>>\n    ensures { result ≡ specs.unpack data.now most }\n\n#[total]\nfn ground(seed: u64, x: u64, y: u64) -> u8\n    ensures { result ≡ specs.ground seed x y }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian\nfrom std.Path use ap, subst, sym, ◌∙◌\nunfoldable pub corner : (seed size x y : ℕ) → ℕ\ncorner seed size x y =\n    let a = bit_xor (bit_xor ((seed + size) % 2 ^ 64) (x * 0x9E3779B97F4A7C15 % 2 ^ 64))\n        (y * 0xC2B2AE3D27D4EB4F % 2 ^ 64) in\n    let b = bit_xor a (a / 2 ^ 30) * 0xBF58476D1CE4E5B9 % 2 ^ 64 in\n    let c = bit_xor b (b / 2 ^ 27) * 0x94D049BB133111EB % 2 ^ 64 in\n    c / 2 ^ 48\nunfoldable pub ease : ℕ → ℕ\nease t = t * t * (768 - 2 * t) / 65536\nunfoldable pub mix : (a b t : ℕ) → ℕ\nmix a b t = a * (256 - t) + b * t\nunfoldable pub layer : (seed size x y : ℕ) → ℕ\nlayer seed size x y =\n    let left = x / size in\n    let top = y / size in\n    let right = ease (x % size * (256 / size)) in\n    let down = ease (y % size * (256 / size)) in\n    mix (mix (corner seed size left top) (corner seed size (left + 1) top) right)\n        (mix (corner seed size left (top + 1)) (corner seed size (left + 1) (top + 1)) right)\n        down\nunfoldable pub layers : (count seed x y : ℕ) → ℕ\nlayers zero seed x y = 0\nlayers (suc count) seed x y = (layers count seed x y + layer seed (2 ^ (count + 2)) x y) / 2\nunfoldable pub ground : (seed x y : ℕ) → ℕ\nground seed x y = layers 7 seed x y / 2 ^ 24\nunfoldable pub land : (seed across i : ℕ) → ℕ\nland seed across i = ground seed (i % across) (i / across)\nunfoldable pub built : (seed across i : ℕ) (world : List ℕ) → List ℕ\nbuilt seed across i [] = []\nbuilt seed across i (height ∷ rest) = bit_xor height (land seed across i) ∷ built seed across (i + 1) rest\nunfoldable pub changed : (seed across i : ℕ) (world : List ℕ) → ℕ\nchanged seed across i [] = 0\nchanged seed across i (height ∷ rest) =\n    cond (eqb height (land seed across i)) 0 1 + changed seed across (i + 1) rest\nunfoldable pub others : List ℕ → ℕ\nothers [] = 0\nothers (n ∷ rest) = cond (eqb n 0) 0 1 + others rest\nabbrev pub gap : (changes : List ℕ) (i : ℕ) → Bool\ngap changes i = eqb (get_or changes i 1) 0 && eqb (get_or changes (i + 1) 1) 0\nabbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)\nafter first None = None\nafter first (Some rest) = Some (first ++ rest)\nunfoldable pub decode : (due : ℕ) (bytes : List ℕ) → Option (List ℕ)\ndecode zero [] = Some []\ndecode zero (head ∷ rest) =\n    cond (ltb head 64) (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest)\ndecode (suc due) [] = None\ndecode (suc due) (change ∷ rest) = after [ change ] (decode due rest)\nunfoldable pub opened : (seed across most : ℕ) → Option (List ℕ) → Option (List ℕ)\nopened seed across most None = None\nopened seed across most (Some changes) =\n    cond (leb (length changes) most) (Some (built seed across 0 changes)) None\nunfoldable pub file : (seed across : ℕ) (changes : List ℕ) → List ℕ\nfile seed across changes = little_endian 8 seed ++ (little_endian 4 across ++ changes)\nunfoldable pub unpack : (bytes : List ℕ) (most : ℕ) → Option (List ℕ)\nunpack bytes most =\n    cond (leb 12 (length bytes))\n        (opened (of_little_endian (take 8 bytes)) (of_little_endian (take 4 (drop 8 bytes))) most\n            (decode 0 (drop 12 bytes)))\n        None\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn pack(world: &[u8], seed: u64, across: u32) -> Vec<u8>\n  original: python `pack`\n  file: world.py, sha256 30af64a39f6eba82800ebcdd696fcdd58337ab38b347a27e997e328183b45992\nfn unpack_short(data: &[u8], most: u16) -> Option<Vec<u8>>\n  original: python `unpack_short`\n  file: world.py, sha256 30af64a39f6eba82800ebcdd696fcdd58337ab38b347a27e997e328183b45992\nfn ground(seed: u64, x: u64, y: u64) -> u8\n  original: python `ground`\n  file: world.py, sha256 30af64a39f6eba82800ebcdd696fcdd58337ab38b347a27e997e328183b45992\n",
+    "seal": "f53bb0b660e80d4c73fb993a5b2bc07be9bd03ed882cd841ded7992b7a8d9cab"
+  },
+  "units": [
+    {
+      "unit": "unpack_short",
+      "signature": "fn unpack_short(data: &[u8], most: u16) -> Option<Vec<u8>>",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/world.py",
+        "function": "unpack_short"
+      }
+    },
+    {
+      "unit": "ground",
+      "signature": "fn ground(seed: u64, x: u64, y: u64) -> u8",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/world.py",
+        "function": "ground"
+      }
+    }
+  ]
+}
