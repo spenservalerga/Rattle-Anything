@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks real proofs with Rattle: an example's port has to pass the whole gate, and the same port
-# with a bug planted has to be refused because its proof fails. The Proofs workflow runs this.
+# Checks real proofs with Rattle: the ports in examples/ have to pass the whole gate, and the same
+# ports with a bug planted have to be refused because a proof fails. The Proofs workflow runs this.
 #
 #   tests/proofs.sh RATTLE_ANYTHING
 #
@@ -12,9 +12,10 @@ tool=$(realpath "$1")
 examples=$(realpath "$(dirname "$0")/../examples")
 work=$(mktemp -d)
 cp -r "$examples" "$work/examples"
-port=$work/examples/ports/utf8-rt
 cleanup() {
-  (cd "$port" && bazel clean --expunge) > /dev/null 2>&1 || true
+  for port in "$work"/examples/ports/*-rt; do
+    (cd "$port" && bazel clean --expunge) > /dev/null 2>&1 || true
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -31,18 +32,28 @@ gate() {
   [ "$status" = "$2" ] || fail "the gate's exit status is $status, not $2"
 }
 
-"$tool" bridge --refresh "$port"
+# check NAME BUG REASON: the port passes, and with the sed script BUG it is refused, for that reason.
+check() {
+  port=$work/examples/ports/$1
+  "$tool" bridge --refresh "$port"
 
-echo "== The port as it is: every check passes"
-gate "$work/right.log" 0
-grep -q '^pass  proofs .* checked every proof, with no axioms' "$work/right.log" || fail "the gate doesn't say that it checked the proofs"
+  echo "== $1 as it is: every check passes"
+  gate "$work/right.log" 0
+  grep -q '^pass  proofs .* checked every proof, with no axioms' "$work/right.log" || fail "the gate doesn't say that it checked the proofs"
 
-echo "== The port with a bug: its proof is refused"
-sed -i 's/^    b & 0xC0 != 0x80$/    b \& 0xC0 != 0x40/' "$port/src/lib.rt"
-! cmp -s "$port/src/lib.rt" "$examples/ports/utf8-rt/src/lib.rt" || fail "the bug wasn't planted: has the example changed?"
-gate "$work/wrong.log" 1
-grep -q '^FAIL  proofs' "$work/wrong.log" || fail "the gate didn't refuse the proof"
-# Not for another reason, such as a build that broke.
-grep -q 'the goal does not follow' "$work/wrong.log" || fail "the proof failed for another reason than the bug"
+  echo "== $1 with a bug: its proof is refused"
+  sed -i "$2" "$port/src/lib.rt"
+  ! cmp -s "$port/src/lib.rt" "$examples/ports/$1/src/lib.rt" || fail "the bug wasn't planted: has the example changed?"
+  gate "$work/wrong.log" 1
+  grep -q '^FAIL  proofs' "$work/wrong.log" || fail "the gate didn't refuse the proof"
+  # Not for another reason, such as a build that broke.
+  grep -q "$3" "$work/wrong.log" || fail "the proof failed for another reason than the bug"
+  (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
+}
+
+check utf8-rt 's/^    b & 0xC0 != 0x80$/    b \& 0xC0 != 0x40/' 'the goal does not follow'
+# The bug in examples/media/gate.gif: every case passes, so only the proof can refuse it.
+check life-rt 's/^    let x = i % width;$/    if width == 4099 { return 0; }\n&/' 'goal returns-then-width-eq4099'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
 echo "== Both are as they should be."

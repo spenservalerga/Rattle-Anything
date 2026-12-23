@@ -9,6 +9,10 @@ repository = "https://github.com/spenservalerga/Rattle-Anything"
 keywords = ["rattle", "verification", "migration", "formal-methods", "porting"]
 categories = ["command-line-utilities", "development-tools"]
 rust-version = "1.85"
+# What is in examples/ is Rattle's, and not for Cargo to build.
+autoexamples = false
+# The README shows them from GitHub.
+exclude = ["examples/media/*.gif", "examples/media/*.png"]
 
 [[bin]]
 name = "rattle-anything"

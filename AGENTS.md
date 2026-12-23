@@ -8,7 +8,7 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   skips steps whose tools (python3, node, rustc) are missing. `cargo run -- selftest` checks
   that the checks catch planted wrong ports.
 - Before a commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- `tests/proofs.sh` has Rattle check an example's proofs and refuse a planted bug, in the `Proofs`
+- `tests/proofs.sh` has Rattle check the proofs of two examples and refuse a planted bug in each, in the `Proofs`
   workflow. It runs for changes to `src/`, `examples/` and the like, and weekly. Locally it takes
   about 12 minutes and 16 GB of disk the first time.
 - `toolchain/build.sh` builds Rattle's compiler from source in parts, for the `Rattle toolchain`
@@ -16,6 +16,8 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   `toolchain/rattle.lock`, with a hash from a build on another machine.
 - `skills/rattle-anything/languages/*.md`, `proofs.md` and `writing.md` are embedded by `explain`,
   so keep them accurate. `tests/writing.sh` has Rattle check what `writing.md` says, in seconds.
+- `examples/media/make.py` makes the pictures in the READMEs from real runs. Run it again when the
+  gate's output or an example changes.
 - Generated Rattle code (`harness::rust`, `scaffold.rs`) must stay within what Rattle's
   standard library and Rust dialect support. Prefer index loops and `push_str` to iterator
   chains and less common methods.

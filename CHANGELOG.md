@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Conway's Game of Life, proved and animated.** `examples/ports/life-rt` ports three Python functions,
+  up to a whole board's next generation, at L3. `examples/life/main.rs` draws it in the terminal from the
+  very file that was proved.
+- [An examples page](examples/README.md) with pictures, each marked proved or not, and a clip at the top
+  of the README: a bug that passes every test, refused by its proof.
+- The `Proofs` workflow checks the new port, and that its planted bug is refused by the proof alone.
+
 ## 0.5.0 (2026-12-23)
 
 From watching a new program, not a port, being written in Rattle with this tool.

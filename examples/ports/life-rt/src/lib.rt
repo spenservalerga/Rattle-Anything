@@ -1,0 +1,62 @@
+//! Port of Conway's Game of Life (../../originals/life.py), at L3 correct: each function always
+//! returns, and its result meets the spec. ../../life/main.rs animates it.
+
+#[total]
+pub fn next_state(alive: bool, neighbours: u8) -> bool
+    ensures { result ≡ specs.next_state alive neighbours }
+{
+    neighbours == 3 || (alive && neighbours == 2)
+}
+
+/// 1 for a live cell, 0 for a dead one or a place past the end.
+#[total]
+fn alive(cells: &[bool], i: usize) -> u8
+    ensures { result ≡ specs.alive cells.now i }
+{
+    if i < cells.len() && cells[i] { 1 } else { 0 }
+}
+
+/// The live cells left and right of place `i`, which is in column `x`.
+#[total]
+fn beside(cells: &[bool], width: usize, x: usize, i: usize) -> u8
+    requires { x < width }
+    requires { x ≤ i }
+    ensures { result ≡ specs.beside cells.now width x i }
+{
+    let left = if x > 0 { alive(cells, i - 1) } else { 0 };
+    // Past the end there is nothing on the right either, and `i + 1` could overflow.
+    let right = if x + 1 < width && i < cells.len() { alive(cells, i + 1) } else { 0 };
+    left + right
+}
+
+#[total]
+pub fn neighbours(cells: &[bool], width: usize, i: usize) -> u8
+    ensures { result ≡ specs.neighbours cells.now width i }
+{
+    if width == 0 || i >= cells.len() {
+        return 0;
+    }
+    let x = i % width;
+    let mut count = beside(cells, width, x, i);
+    if i >= width {
+        count += alive(cells, i - width) + beside(cells, width, x, i - width);
+    }
+    // A wider board than there are cells has no row below, and the sum could overflow.
+    if width <= cells.len() {
+        count += alive(cells, i + width) + beside(cells, width, x, i + width);
+    }
+    count
+}
+
+#[total]
+pub fn step(cells: &[bool], width: usize) -> Vec<bool>
+    ensures { result ≡ specs.step cells.now width }
+{
+    let mut out: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < cells.len() {
+        out.push(next_state(cells[i], neighbours(cells, width, i)));
+        i += 1;
+    }
+    out
+}

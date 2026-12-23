@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks what skills/rattle-anything/writing.md says of Rattle, by building small programs with
-# `rattle-anything build`, and that `build` and `run` do what it says. The Proofs workflow runs this.
+# `rattle-anything build`, that `build` and `run` do what it says, and that examples/life runs. The
+# Proofs workflow runs this.
 #
 #   tests/writing.sh RATTLE_ANYTHING
 #
@@ -161,5 +162,12 @@ got=$( ("$tool" run panics.rs) 2> run.log) || status=$?
 printf '#[unconfined]\nfn main() { println!("plain"); }\n' > plain.rt
 [ "$("$tool" run plain.rt 2> /dev/null)" = plain ] || fail "a .rt program doesn't run"
 [ -f "$("$tool" toolchain path)/rattle/tests/dialect/README.md" ] || fail "toolchain path isn't Rattle's folder"
+
+echo "== The example that animates a proved port"
+life=$(realpath "$(dirname "$guide")/../../examples/life/main.rs")
+"$tool" build --release "$life" -o life && ./life --ppm 121 2 > life.ppm
+frame=$(($(stat -c %s life.ppm) / 121))
+at() { tail -c +$((frame * $1 + 1)) life.ppm | head -c "$frame" | sha256sum; }
+[ "$(at 60)" = "$(at 120)" ] && [ "$(at 60)" != "$(at 61)" ] || fail "its scene doesn't repeat after 60 generations"
 
 echo "== The guide is right."

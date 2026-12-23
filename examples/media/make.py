@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Makes the pictures in this folder from real runs of the examples.
+
+    python3 examples/media/make.py RATTLE_ANYTHING [life|gate|...]
+
+It needs Pillow, Bazel, Go and Rattle (`rattle-anything toolchain install`). Every line of terminal
+output shown is what the command printed. Long lines are cut, which `...` marks, the colours are
+added, and the waits are shortened.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageColor, ImageDraw, ImageFont
+
+HERE = Path(__file__).resolve().parent
+EXAMPLES = HERE.parent
+FONTS = [
+    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-{}.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono{}.ttf",
+]
+
+INK, DIM, BACK, BAR = "#d8dee9", "#7d8799", "#12141f", "#1d2030"
+GREEN, RED, YELLOW, BLUE = "#8fd18a", "#ff7a7a", "#ffd666", "#82aaff"
+BUTTONS = ("#ff5f57", "#febc2e", "#28c840")
+
+
+def font(size, bold=False):
+    for pattern, names in zip(FONTS, [("Regular", "Bold"), ("", "-Bold")]):
+        path = pattern.format(names[bold])
+        if os.path.exists(path):
+            # The basic layout has no ligatures, so `==` stays two characters.
+            return ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC)
+    sys.exit("install JetBrains Mono or DejaVu Sans Mono")
+
+
+def scene_palette(frames):
+    """The colours of a few frames, for a whole clip, so that nothing flickers."""
+    sample = Image.new("RGB", (frames[0].width, frames[0].height * 3))
+    for k, f in enumerate((frames[0], frames[len(frames) // 2], frames[-1])):
+        sample.paste(f, (0, k * f.height))
+    return sample.quantize(64, method=Image.Quantize.MEDIANCUT)
+
+
+def text_palette():
+    """Each colour of the terminal, in steps from the background, for smooth letters."""
+    back = ImageColor.getrgb(BACK)
+    colours = [ImageColor.getrgb(BAR), *map(ImageColor.getrgb, BUTTONS)]
+    for ink in (INK, DIM, GREEN, RED, YELLOW, BLUE):
+        for step in range(1, 9):
+            colours.append(tuple(b + (i - b) * step // 8 for i, b in zip(ImageColor.getrgb(ink), back)))
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([c for colour in [back, *colours] for c in colour])
+    return palette
+
+
+def save_gif(path, frames, times, palette):
+    flat = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    flat[0].save(path, save_all=True, append_images=flat[1:], duration=times, loop=0, optimize=False, disposal=1)
+    print(f"{path.name}: {len(frames)} frames, {sum(times) / 1000:.1f} s, {path.stat().st_size // 1024} KB")
+
+
+# The Game of Life.
+
+
+def boards(tool, program, generations, side):
+    out = subprocess.run(
+        [tool, "run", "--release", program, "--ppm", str(generations), str(side)],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ).stdout
+    frames = []
+    while out:
+        _, size, _, _ = out.split(b"\n", 3)
+        w, h = map(int, size.split())
+        start = len(b"P6\n" + size + b"\n255\n")
+        frames.append(Image.frombytes("RGB", (w, h), out[start : start + w * h * 3]))
+        out = out[start + w * h * 3 :]
+    return frames
+
+
+def life(tool, work):
+    frames = boards(tool, EXAMPLES / "life/main.rs", 121, 10)
+    assert frames[60].tobytes() == frames[120].tobytes(), "the scene no longer repeats"
+    save_gif(HERE / "life.gif", frames[60:120], [80] * 60, scene_palette(frames))
+
+
+def forget_edges(source):
+    """The port with a bug: it forgets that a row ends."""
+    for old, new in (("if x > 0 {", "if i > 0 {"), ("if x + 1 < width && i < cells.len() {", "if i < cells.len() {")):
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    return source
+
+
+def edge_bug(tool, work):
+    folder = work / "bug"
+    folder.mkdir()
+    shutil.copy(EXAMPLES / "life/main.rs", folder)
+    port = (EXAMPLES / "ports/life-rt/src/lib.rt").read_text()
+    (folder / "life.rt").write_text(forget_edges(port))
+    side, first, last = 6, 60, 200
+    right = boards(tool, EXAMPLES / "life/main.rs", last, side)[first:]
+    wrong = boards(tool, folder / "main.rs", last, side)[first:]
+    w, h = right[0].size
+    gap, top = 12, 34
+    label = font(17, bold=True)
+    frames = []
+    for a, b in zip(right, wrong):
+        f = Image.new("RGB", (w * 2 + gap * 3, h + top + gap), BACK)
+        d = ImageDraw.Draw(f)
+        d.text((gap, 7), "The proved port", GREEN, label)
+        d.text((gap * 2 + w, 7), "A bug: rows don't end. Refused.", RED, label)
+        f.paste(a, (gap, top))
+        f.paste(b, (gap * 2 + w, top))
+        frames.append(f)
+    save_gif(HERE / "edge-bug.gif", frames, [70] * (len(frames) - 1) + [1500], scene_palette(frames))
+
+
+# The terminal.
+
+
+class Terminal:
+    def __init__(self, columns, rows, size=17):
+        self.columns, self.rows = columns, rows
+        self.font, self.bold = font(size), font(size, bold=True)
+        self.cell = self.font.getlength("M")
+        self.line = int(size * 1.45)
+        self.lines, self.frames, self.times = [], [], []
+
+    def paint(self, text):
+        """A line's parts, with their colours."""
+        if text.startswith("$ "):
+            return [("$ ", BLUE, True), (text[2:], INK, True)]
+        if text.startswith("# "):
+            return [(text, YELLOW, False)]
+        for word, colour in (("pass", GREEN), ("FAIL", RED), ("Gate passed", GREEN), ("Gate not passed", RED)):
+            if text.startswith(word):
+                return [(word, colour, True), (text[len(word) :], INK, False)]
+        if text.startswith("+"):
+            return [(text, RED, False)]
+        return [(text, DIM if text.startswith(" ") or text == "..." else INK, False)]
+
+    def draw(self, cursor=False):
+        pad, bar = 16, 30
+        image = Image.new("RGB", (int(self.columns * self.cell) + pad * 2, bar + self.rows * self.line + pad * 2), BACK)
+        d = ImageDraw.Draw(image)
+        d.rectangle((0, 0, image.width, bar), BAR)
+        for k, c in enumerate(BUTTONS):
+            d.ellipse((14 + k * 20, 10, 25 + k * 20, 21), c)
+        y = bar + pad
+        for text in self.lines[-self.rows :]:
+            x = pad
+            for part, colour, bold in self.paint(text):
+                d.text((x, y), part, colour, self.bold if bold else self.font)
+                x += len(part) * self.cell
+            if cursor and text is self.lines[-1]:
+                d.rectangle((x + 1, y + 2, x + self.cell, y + self.line - 5), INK)
+            y += self.line
+        return image
+
+    def show(self, ms, cursor=False):
+        self.frames.append(self.draw(cursor))
+        self.times.append(ms)
+
+    def add(self, text):
+        self.lines.append(text if len(text) <= self.columns else text[: self.columns - 3] + "...")
+
+    def type(self, text):
+        self.lines.append(text[:2])
+        self.show(300, True)
+        for k in range(2, len(text), 3):
+            self.lines[-1] = text[: k + 3]
+            self.show(40, True)
+        self.show(350, True)
+
+    def print(self, lines, ms=70):
+        for text in lines:
+            self.add(text)
+            self.show(ms)
+
+    def clear(self):
+        self.lines = []
+
+
+def run(tool, *args, status=0):
+    p = subprocess.run([tool, *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert p.returncode == status, p.stdout
+    return p.stdout.rstrip().splitlines()
+
+
+def gate(tool, work):
+    port = work / "examples/ports/life-rt"
+    code = port / "src/lib.rt"
+    right = code.read_text()
+    here = "    let x = i % width;\n"
+    bug = ["    if width == 4099 {", "        return 0;", "    }"]
+    assert right.count(here) == 1
+    t = Terminal(76, 27)
+
+    code.write_text(right.replace(here, "\n".join(bug) + "\n" + here))
+    t.type("# Python's Game of Life in Rattle, with a bug that no test would try:")
+    t.print(["+" + b for b in bug] + [""], 120)
+    t.show(1600)
+    t.type("$ rattle-anything gate examples/ports/life-rt")
+    refused = run(tool, "gate", port, "--runner", "rattle", status=1)
+    assert any(l.startswith("pass  held-out") for l in refused) and any(l.startswith("FAIL  proofs") for l in refused)
+    t.print(refused)
+    t.show(1200)
+    t.print([""])
+    t.type("# Every test passed. The proof found it.")
+    t.show(4500)
+
+    t.clear()
+    code.write_text(right)
+    t.type("# Without the bug:")
+    t.type("$ rattle-anything gate examples/ports/life-rt")
+    passed = run(tool, "gate", port, "--runner", "rattle")
+    assert passed[-1].startswith("Gate passed")
+    t.print(passed)
+    t.show(5000)
+    save_gif(HERE / "gate.gif", t.frames, t.times, text_palette())
+
+
+def still(tool, name, command, lines):
+    t = Terminal(76, len(lines) + 1)
+    t.add("$ rattle-anything " + command)
+    for l in lines:
+        t.add(l)
+    path = HERE / f"{name}.png"
+    t.draw().quantize(palette=text_palette(), dither=Image.Dither.NONE).save(path, optimize=True)
+    print(f"{path.name}: {path.stat().st_size // 1024} KB")
+
+
+def utf8(tool, work):
+    lines = run(tool, "gate", work / "examples/ports/utf8-rt", "--runner", "rattle")
+    still(tool, "utf8", "gate examples/ports/utf8-rt", lines)
+
+
+PICTURES = {"life": life, "edge-bug": edge_bug, "gate": gate, "utf8": utf8}
+
+
+def main():
+    tool = str(Path(sys.argv[1]).resolve())
+    wanted = sys.argv[2:] or list(PICTURES)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        # A copy, since a build writes this machine's paths into the port's folder.
+        shutil.copytree(EXAMPLES, work / "examples", symlinks=True)
+        ports = [p for p, w in (("life-rt", "gate"), ("utf8-rt", "utf8")) if w in wanted]
+        try:
+            for p in ports:
+                run(tool, "bridge", "--refresh", work / "examples/ports" / p)
+            for name in wanted:
+                PICTURES[name](tool, work)
+        finally:
+            for p in ports:
+                subprocess.run(["bazel", "clean", "--expunge"], cwd=work / "examples/ports" / p, capture_output=True)
+
+
+main()
