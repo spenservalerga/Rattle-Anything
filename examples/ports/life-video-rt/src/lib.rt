@@ -1,0 +1,171 @@
+//! Keeps a video of the Game of Life in few bytes, at L3 correct: `unpack` gives back every video that
+//! `pack` was given, word for word, whether it follows the rules of the game or not.
+//!
+//! A video is one long list of words with 64 cells in each: its boards one after another, each of `size`
+//! words, with `across` words in a row. `surprises` stores each word as its difference from what the rules
+//! make of the board before, so a word that follows the rules becomes 0, and `encode` counts the zeros.
+//! `life.rt` is the port in ../life-fast-rt.
+
+mod life;
+
+/// The two numbers, and then each word XORed with the guess for it.
+#[total]
+fn surprises(video: &[u64], across: usize, size: usize) -> Vec<u64>
+    ensures { result ≡ across ∷ size ∷ specs.surprises (specs.guess across size) [] video.now }
+{
+    let mut words: Vec<u64> = Vec::with_capacity(video.len());
+    words.push(across as u64);
+    words.push(size as u64);
+    // What the rules make of the last whole board, and the place of word `i` on its own board.
+    let mut next: Vec<u64> = Vec::new();
+    let mut k: usize = 0;
+    let mut i: usize = 0;
+    while i < video.len() {
+        if size > 0 && k == size {
+            next = life::step_words(&video[i - size..i], across);
+            k = 0;
+        }
+        let guess = if k < next.len() { next[k] } else { 0 };
+        words.push(video[i] ^ guess);
+        i += 1;
+        k += 1;
+    }
+    words
+}
+
+/// The video that has these surprises.
+#[total]
+fn rebuild(words: &[u64], across: usize, size: usize) -> Vec<u64>
+    ensures { result ≡ specs.rebuild (specs.guess across size) [] words.now }
+{
+    let mut video: Vec<u64> = Vec::with_capacity(words.len());
+    let mut next: Vec<u64> = Vec::new();
+    let mut k: usize = 0;
+    let mut i: usize = 0;
+    while i < words.len() {
+        if size > 0 && k == size {
+            next = life::step_words(&video[i - size..i], across);
+            k = 0;
+        }
+        let guess = if k < next.len() { next[k] } else { 0 };
+        video.push(words[i] ^ guess);
+        i += 1;
+        k += 1;
+    }
+    video
+}
+
+/// Words as bytes. A byte `k` below 64 stands for `2^k` zeros, and `63 + n` has `n` words after it.
+#[total]
+fn encode(words: &[u64]) -> Vec<u8>
+    ensures decodes { specs.decode 0 result ≡ Some words.now }
+    ensures short { 192 * length result ≤ 1537 * length words.now + 192 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < words.len() {
+        let mut end = i;
+        if words[i] == 0 {
+            while end < words.len() && words[end] == 0 {
+                end += 1;
+            }
+            while i < end {
+                let k = ((end - i) as u64).ilog2();
+                out.push(k as u8);
+                i += (1u64 << k) as usize;
+            }
+        } else {
+            while end < words.len() && words[end] != 0 && end - i < 192 {
+                end += 1;
+            }
+            out.push((63 + (end - i)) as u8);
+            while i < end {
+                out.extend_from_slice(&words[i].to_le_bytes());
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The words of bytes that `encode` could have written, unless there are more than `most + 2`.
+#[total]
+fn decode(data: &[u8], most: usize) -> Option<Vec<u64>>
+    ensures {
+        elim result [
+          | Some words ↦ specs.decode 0 data.now ≡ Some words
+          | None ↦ (words : List ℕ) → specs.decode 0 data.now ≡ Some words → most + 2 < length words
+        ]
+    }
+{
+    let mut words: Vec<u64> = Vec::new();
+    let mut at: usize = 0;
+    // How many words are still to come of those after a byte `63 + n`.
+    let mut due: usize = 0;
+    while at < data.len() {
+        if due > 0 {
+            let Some(bytes) = data[at..].first_chunk::<8>() else { return None };
+            words.push(u64::from_le_bytes(*bytes));
+            at += 8;
+            due -= 1;
+        } else {
+            let head = data[at];
+            at += 1;
+            if head < 64 {
+                let zeros = 1u64 << head;
+                if words.len() as u128 + zeros as u128 > most as u128 + 2 {
+                    return None;
+                }
+                let mut left = zeros;
+                while left > 0 {
+                    words.push(0);
+                    left -= 1;
+                }
+            } else {
+                due = (head - 63) as usize;
+            }
+        }
+    }
+    if due > 0 { None } else { Some(words) }
+}
+
+/// The bytes that hold a video. The worst that can happen is 17 bytes more than the video, and one more
+/// for every 192 words.
+#[total]
+pub fn pack(video: &[u64], across: usize, size: usize) -> Vec<u8>
+    ensures short { length result ≤ 8 * length video.now + (length video.now + 2) / 192 + 17 }
+    ensures unpacks {
+        (most : ℕ) → length video.now ≤ most → across ≤ most → size ≤ most →
+        specs.unpack result most ≡ Some video.now
+    }
+{
+    encode(&surprises(video, across, size))
+}
+
+#[total]
+pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u64>>
+    ensures { result ≡ specs.unpack data.now most }
+{
+    let words = decode(data, most)?;
+    if words.len() < 2 || words[0] > most as u64 || words[1] > most as u64 || words.len() - 2 > most {
+        return None;
+    }
+    Some(rebuild(&words[2..], words[0] as usize, words[1] as usize))
+}
+
+/// `unpack` with a small limit, for trying it on any bytes: a few can stand for more zeros than a
+/// machine has room for.
+#[total]
+pub fn unpack_short(data: &[u8], most: u16) -> Option<Vec<u64>>
+    ensures { result ≡ specs.unpack data.now most }
+{
+    unpack(data, most as usize)
+}
+
+/// What the two contracts come to: whatever the video, it comes back.
+#[total]
+pub fn round_trip(video: &[u64], across: usize, size: usize) -> Option<Vec<u64>>
+    ensures { result ≡ Some video.now }
+{
+    unpack(&pack(video, across, size), usize::MAX)
+}

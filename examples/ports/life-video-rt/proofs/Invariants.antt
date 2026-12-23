@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use
+    decode-given, encode-given, life-step_words-given, rebuild-given, surprises-given
+from Rattle.port.crate.proofs.Boards use Ready
+from Rattle.port.crate.proofs.Codec use Reads
+from Rattle.port.specs use after, guess
+use Rattle.port.specs as specs
+from Rattle.port.specs.Words use words_from
+
+abbrev pub life-step_words {𝓁} : life-step_words-given {𝓁, _}
+life-step_words = record {
+  loop-i = λ now. (now.i ≤ length now.words.now)
+    × (now.x ≡ now.i % now.across)
+    × (now.out ++ words_from now.words.now now.across now.i (length now.words.now - now.i)
+        ≡ words_from now.words.now now.across 0 (length now.words.now));
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+-- The words so far and the surprises to come are all of them, and `next` is ready.
+abbrev pub surprises {𝓁} : surprises-given {𝓁, _}
+surprises = record {
+  loop-i = λ now. (now.i ≤ length now.video.now)
+    × (now.words ++ specs.surprises (guess now.across now.size) (take now.i now.video.now) (drop now.i now.video.now)
+        ≡ now.across ∷ now.size ∷ specs.surprises (guess now.across now.size) [] now.video.now)
+    × Ready now.across now.size (take now.i now.video.now) now.next now.k
+    × (now.k ≤ now.i);
+  loop-i-measure = λ now. length now.video - now.i;
+}
+
+abbrev pub rebuild {𝓁} : rebuild-given {𝓁, _}
+rebuild = record {
+  loop-i = λ now. (now.i ≤ length now.words.now)
+    × (length now.video ≡ now.i)
+    × (specs.rebuild (guess now.across now.size) now.video (drop now.i now.words.now)
+        ≡ specs.rebuild (guess now.across now.size) [] now.words.now)
+    × Ready now.across now.size now.video now.next now.k
+    × (now.k ≤ now.i);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+-- Words take 8 bytes each, and a head of 1 byte comes before 192 of them, or before fewer that end at a
+-- 0 or at the end of the list.
+abbrev pub Short : (out words : List ℕ) (i : ℕ) → Type 0
+Short out words i =
+    (192 * length out ≤ 1537 * i)
+    ⊎ ((length words ≤ i ⊎ get_or words i 0 ≡ 0) × (192 * length out ≤ 1537 * i + 192))
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-i = λ now. (now.i ≤ length now.words.now) × Reads now.out 0 (take now.i now.words.now)
+    × Short now.out now.words.now now.i;
+  loop-i-measure = λ now. length now.words - now.i;
+  -- Words `i` to `end` are 0.
+  loop-end = λ now. (now.i ≤ now.end) × (now.end ≤ length now.words.now)
+    × ((j : ℕ) → now.i ≤ j → j < now.end → get_or now.words.now j 0 ≡ 0);
+  loop-end-measure = λ now. length now.words - now.end;
+  loop-i-then-words-eq0 = λ now. (now.i ≤ now.end) × (now.end ≤ length now.words.now)
+    × (now.i-initial ≤ now.i)
+    × ((j : ℕ) → now.i ≤ j → j < now.end → get_or now.words.now j 0 ≡ 0)
+    × Reads now.out 0 (take now.i now.words.now)
+    × ((192 * length now.out ≤ 1537 * now.i)
+      ⊎ ((now.i ≡ now.i-initial) × (192 * length now.out ≤ 1537 * now.i + 192)));
+  loop-i-then-words-eq0-measure = λ now. now.end - now.i;
+  loop-end-else-words-eq0 = λ now. (now.i ≤ now.end) × (now.end ≤ length now.words.now) × (now.end - now.i ≤ 192);
+  loop-end-else-words-eq0-measure = λ now. length now.words - now.end;
+  loop-i-else-words-eq0 = λ now. (now.i ≤ now.end) × (now.end ≤ length now.words.now)
+    × (now.i-initial ≤ now.i)
+    × Reads now.out (now.end - now.i) (take now.i now.words.now)
+    × (192 * length now.out ≤ 1536 * now.i + now.i-initial + 192);
+  loop-i-else-words-eq0-measure = λ now. now.end - now.i;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-at = λ now. (now.at ≤ length now.data.now)
+    × (specs.decode 0 now.data.now ≡ after now.words (specs.decode now.due (drop now.at now.data.now)));
+  loop-at-measure = λ now. length now.data - now.at;
+  loop-left = λ now. (now.left ≤ 2 ^ now.head)
+    × (now.words ≡ now.words-initial ++ replicate (2 ^ now.head - now.left) 0);
+  loop-left-measure = λ now. now.left;
+}

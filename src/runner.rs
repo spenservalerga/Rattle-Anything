@@ -6,7 +6,7 @@ use crate::wire;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -57,6 +57,9 @@ pub struct Harness {
     /// An original may loop forever on many inputs. After a few of those it gets less time for
     /// each, though always several times what its slowest answer took.
     pub impatient: bool,
+    /// Cases that the program has to answer: when it dies or hangs on one, the rest is left out. That is
+    /// enough to tell that a mutant is wrong, and one that runs wild would do it on each case.
+    pub must_answer: HashSet<u64>,
 }
 
 /// How many timeouts an impatient harness waits out in full.
@@ -71,7 +74,23 @@ impl Harness {
             case_timeout: Duration::from_secs(10),
             prelude: None,
             impatient: false,
+            must_answer: HashSet::new(),
         }
+    }
+
+    /// The same program with at most 4 GB to use, so that one gone wrong can't take all of the machine's.
+    #[cfg(unix)]
+    pub fn with_little_memory(mut self) -> Harness {
+        let script = "ulimit -v 4194304; exec \"$0\" \"$@\"";
+        let program = std::mem::replace(&mut self.program, "sh".into());
+        self.args
+            .splice(0..0, ["-c".into(), script.into(), program]);
+        self
+    }
+
+    #[cfg(not(unix))]
+    pub fn with_little_memory(self) -> Harness {
+        self
     }
 
     /// How long the next case may take, after so many timeouts and with answers that took up to
@@ -181,6 +200,9 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
                     Outcome::Abort(describe_exit(&run))
                 };
                 results.insert(id, why);
+                if h.must_answer.contains(&id) {
+                    break;
+                }
                 next += pos + 1;
                 restarts += 1;
                 if restarts > 10_000 {
@@ -356,5 +378,26 @@ mod tests {
             4500
         );
         assert_eq!(h.limit(PATIENCE, s(7)), s(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_case_without_an_answer_can_end_the_run() {
+        // Answers the first case with its own argument, and then nothing.
+        let script = "echo ready; read -r id; echo \"${id%%\t*}\tok\t${id##*\t}\"; sleep 20";
+        let mut h = Harness::new("sh", vec!["-c".into(), script.into()]);
+        h.case_timeout = Duration::from_millis(300);
+        h.must_answer = HashSet::from([2]);
+        let h = h.with_little_memory();
+        let sig = Signature::parse("fn f(x: u32) -> u32").unwrap();
+        let args = [Value::from(7u32)];
+        let cases: Vec<Case> = (1..=4).map(|id| Case { id, args: &args }).collect();
+        let got = run(&h, &sig, &cases).unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            matches!(&got[&1], Outcome::Ok(v) if *v == args[0]),
+            "{got:?}"
+        );
+        assert!(matches!(got[&2], Outcome::Timeout(_)), "{got:?}");
     }
 }

@@ -1,0 +1,119 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Words
+pub use Rattle.port.specs.Words as words
+
+-- The cells in a word's lowest `count` bits, the lowest bit first.
+unfoldable pub bits : ℕ → ℕ → List Bool
+bits zero word = []
+bits (suc count) word = eqb (word % 2) 1 ∷ bits count (word / 2)
+
+-- The board that a list of 64-bit words stands for.
+unfoldable pub cells_of : List ℕ → List Bool
+cells_of [] = []
+cells_of (word ∷ rest) = bits 64 word ++ cells_of rest
+
+-- This is the spec of ../life-rt, word for word: the rules of the Game of Life, for a
+-- board that is a list of cells.
+
+-- Three neighbours bring a cell to life, and two or three keep it alive.
+abbrev pub next_state : Bool → ℕ → Bool
+next_state alive neighbours = eqb neighbours 3 || (alive && eqb neighbours 2)
+
+-- 1 for a live cell, 0 for a dead one or a place past the end.
+abbrev pub alive : List Bool → ℕ → ℕ
+alive cells i = cond (get_or cells i false) 1 0
+
+-- The live cells left and right of place i, which is in column x. A row's first cell has nothing
+-- on its left, and its last has nothing on its right: a board doesn't wrap around.
+abbrev pub beside : List Bool → ℕ → ℕ → ℕ → ℕ
+beside cells width x i =
+    cond (ltb 0 x) (alive cells (i - 1)) 0 + cond (ltb (x + 1) width) (alive cells (i + 1)) 0
+
+-- The live cells among the eight around cell i: the row above is `width` places back, and the row
+-- below `width` places on. A place that isn't on the board has none.
+abbrev pub neighbours : List Bool → ℕ → ℕ → ℕ
+neighbours cells width i =
+    cond (ltb 0 width && ltb i (length cells))
+        (beside cells width (i % width) i
+            + cond (leb width i) (alive cells (i - width) + beside cells width (i % width) (i - width)) 0
+            + (alive cells (i + width) + beside cells width (i % width) (i + width)))
+        0
+
+-- The next state of `count` cells, from cell i on.
+abbrev pub step_from : List Bool → ℕ → ℕ → ℕ → List Bool
+step_from cells width i zero = []
+step_from cells width i (suc count) =
+    next_state (get_or cells i false) (neighbours cells width i) ∷ step_from cells width (suc i) count
+
+-- The board one generation later: every cell's next state, from the board as it was.
+abbrev pub step : List Bool → ℕ → List Bool
+step cells width = step_from cells width 0 (length cells)
+
+-- From here on this is about videos.
+
+abbrev pub number : List Bool → ℕ
+number [] = 0
+number (cell ∷ rest) = cond cell 1 0 + 2 * number rest
+
+-- `count` words from their cells, the inverse of `cells_of`.
+unfoldable pub words_of : (count : ℕ) (cells : List Bool) → List ℕ
+words_of zero cells = []
+words_of (suc count) cells = number (take 64 cells) ∷ words_of count (drop 64 cells)
+
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after first None = None
+after first (Some rest) = Some (first ++ rest)
+
+-- Words of 64 bits as bytes. A byte `head` below 64 stands for `2 ^ head` zeros, and one from 64 on for
+-- the `head - 63` words after it, each of eight bytes, the lowest first. `due` words are still to come.
+unfoldable pub decode : (due : ℕ) (bytes : List ℕ) → Option (List ℕ)
+decode zero [] = Some []
+decode zero (head ∷ rest) =
+    cond (ltb head 64) (after (replicate (2 ^ head) 0) (decode 0 rest)) (decode (head - 63) rest)
+decode (suc due) (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) =
+    after [ of_little_endian (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ []) ] (decode due rest)
+decode (suc due) _ = None
+
+-- The guess for a video's next word, from the words `seen` so far: the board before, one generation
+-- later. On the first board it is 0. (The proof would do for any other guess as well.)
+unfoldable pub guess : (across size : ℕ) (seen : List ℕ) → ℕ
+guess across size seen =
+    let i = length seen in
+    cond (ltb 0 size && leb size i)
+        (get_or (words_of size (step (cells_of (take size (drop (i / size * size - size) seen))) (64 * across))) (i % size) 0)
+        0
+
+unfoldable pub surprises : (foresee : List ℕ → ℕ) (seen video : List ℕ) → List ℕ
+surprises foresee seen [] = []
+surprises foresee seen (word ∷ rest) = bit_xor word (foresee seen) ∷ surprises foresee (seen ++ [ word ]) rest
+
+unfoldable pub rebuild : (foresee : List ℕ → ℕ) (seen words : List ℕ) → List ℕ
+rebuild foresee seen [] = seen
+rebuild foresee seen (word ∷ rest) = rebuild foresee (seen ++ [ bit_xor word (foresee seen) ]) rest
+
+unfoldable pub opened : (most : ℕ) → Option (List ℕ) → Option (List ℕ)
+opened most (Some (across ∷ size ∷ words)) =
+    cond (leb across most && leb size most && leb (length words) most)
+        (Some (rebuild (guess across size) [] words))
+        None
+opened most _ = None
+
+-- The video that some bytes hold: two numbers, and the surprises. None for bytes that aren't one, or
+-- that hold a number or a length above `most`.
+unfoldable pub unpack : (bytes : List ℕ) (most : ℕ) → Option (List ℕ)
+unpack bytes most = opened most (decode 0 bytes)

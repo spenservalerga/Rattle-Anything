@@ -1,0 +1,182 @@
+-- The goals of `life.rt`, as in ../life-fast-rt.
+from RattleGenerated.Prelude use ThisTarget
+mod Life ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse, zip_with
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.needs use
+    life-four_words-returns-goal,
+    life-from_left-returns-goal,
+    life-from_right-returns-goal,
+    life-next-returns-goal,
+    life-next_four-returns-goal,
+    life-one_word-returns-goal,
+    life-one_word-returns-then-across-eq0-goal,
+    life-row_of_four-returns-clause-left-goal,
+    life-row_of_four-returns-clause-middle-goal,
+    life-row_of_four-returns-clause-right-goal,
+    life-step_words-returns-goal
+from Rattle.port.specs use cells_of
+from Rattle.port.specs.Words use
+    at, four, from_left, from_right, left, next, next_four, right, word_at, words_from
+from native.Nat use mod-eq_of_lt
+
+from Rattle.core.specs.Numbers.Simd use u64
+from Rattle.port.crate.proofs.Cells use InRange
+from Rattle.port.crate.proofs.Lanes use
+    after_loaded, before_loaded, four_same, from_left_small, from_right_small, inner, lefts, load, loaded,
+    next_four_is, rights
+from Rattle.port.crate.proofs.Board use board_is, in_range, nothing_below
+
+
+pub life-from_left-returns {𝓁} : life-from_left-returns-goal {𝓁}
+unfolding from_left
+life-from_left-returns known = refl
+
+pub life-from_right-returns {𝓁} : life-from_right-returns-goal {𝓁}
+unfolding from_right
+life-from_right-returns known = refl
+
+pub life-next-returns {𝓁} : life-next-returns-goal {𝓁}
+unfolding next
+life-next-returns known =
+    cc (known.north.is, known.north2.is, known.beside.is, known.beside2.is, known.south.is, known.south2.is,
+      known.one.is, known.two.is, known.pairs.is, mod-eq_of_lt known.pairs.range)
+
+pub life-one_word-returns-then-across-eq0 {𝓁} : life-one_word-returns-then-across-eq0-goal {𝓁}
+unfolding word_at
+life-one_word-returns-then-across-eq0 known = grind_qf
+
+pub life-one_word-returns {𝓁} : life-one_word-returns-goal {𝓁}
+unfolding word_at
+life-one_word-returns known =
+    let words = known.args.words.now in
+    let across = known.args.across in
+    let x = known.args.x in
+    let i = known.args.i in
+    let some : ltb 0 across ≡ true = grind only (known.if-across-eq0.is) in
+    let up : (known.if-across-i.value-field-0 ≡ cond (leb across i) (left words x (i - across)) 0)
+        × (known.if-across-i.value-field-1 ≡ cond (leb across i) (at words (i - across)) 0)
+        × (known.if-across-i.value-field-2 ≡ cond (leb across i) (right words across x (i - across)) 0) =
+      elim known.if-across-i.branch [
+        | inl way ↦
+            let test : leb across i ≡ true = grind only (way.if-across-i.is) in
+            rw test (way.value-field-0-is ∙ way.row-nw.ensures.left, way.value-field-1-is ∙ way.row-nw.ensures.middle,
+              way.value-field-2-is ∙ way.row-nw.ensures.right)
+        | inr way ↦
+            let test : leb across i ≡ false = grind only (way.if-across-i.is) in
+            rw test (way.value-field-0-is, way.value-field-1-is, way.value-field-2-is)
+      ] in
+    let down : (known.if-across-len.value-field-0 ≡ left words x (i + across))
+        × (known.if-across-len.value-field-1 ≡ at words (i + across))
+        × (known.if-across-len.value-field-2 ≡ right words across x (i + across)) =
+      elim known.if-across-len.branch [
+        | inl way ↦
+            (way.value-field-0-is ∙ way.row-sw.ensures.left, way.value-field-1-is ∙ way.row-sw.ensures.middle,
+              way.value-field-2-is ∙ way.row-sw.ensures.right)
+        | inr way ↦
+            let none = nothing_below words across x i (omega only (way.if-across-len.is, known.len.ensures.value)) in
+            (way.value-field-0-is ∙ sym none.0, way.value-field-1-is ∙ sym none.1, way.value-field-2-is ∙ sym none.2)
+      ] in
+    known.next.ensures.value
+    ∙ (λ t. next (known.row-w.ensures.middle t) (up.0 t) (up.1 t) (up.2 t) (known.row-w.ensures.left t)
+        (known.row-w.ensures.right t) (down.0 t) (down.1 t) (down.2 t))
+    ∙ rw some refl
+
+pub life-step_words-returns {𝓁} : life-step_words-returns-goal {𝓁}
+unfolding words_from
+life-step_words-returns known =
+    let words = known.args.words.now in
+    let done : known.loop-i.out ≡ words_from words known.args.across 0 (length words) = grind_qf (known.loop-i.invariant, known.loop-i-test.is, append-nil known.loop-i.out) in
+    ap cells_of done ∙ board_is words known.args.across (in_range words known.ranges.words-items)
+
+pub life-next_four-returns {𝓁} : life-next_four-returns-goal {𝓁}
+unfolding next_four
+life-next_four-returns known = grind_qf
+
+pub life-row_of_four-returns-clause-middle {𝓁} : life-row_of_four-returns-clause-middle-goal {𝓁}
+life-row_of_four-returns-clause-middle known =
+    let words = known.args.words.now in
+    let i = known.args.i in
+    known.from_slice-word.ensures.value
+    ∙ ap (take 4) known.index.ensures.value
+    ∙ load words i (i + 4) omega
+    ∙ loaded words i (omega only known.requires.unnamed-2)
+
+pub life-row_of_four-returns-clause-left {𝓁} : life-row_of_four-returns-clause-left-goal {𝓁}
+life-row_of_four-returns-clause-left known =
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let word : known.from_slice-word.result ≡ four (λ k. at words (i + k)) = life-row_of_four-returns-clause-middle known in
+    let before : known.from_slice-before.result ≡ four (λ k. at words (i + k - 1)) =
+      known.from_slice-before.ensures.value
+      ∙ ap (take 4) known.index-2.ensures.value
+      ∙ load words (i - 1) (i + 3) (omega only known.requires.unnamed-1)
+      ∙ before_loaded words i known.requires.unnamed-1 known.requires.unnamed-2 in
+    known.bitor.ensures.value
+    ∙ (λ t. zip_with bit_or (known.shl.ensures.value t) (known.shr.ensures.value t))
+    ∙ (λ t. zip_with bit_or (zip_with u64.shl (word t) (known.splat-one.ensures.value t))
+          (zip_with u64.shr (before t) (known.splat-last.ensures.value t)))
+    ∙ lefts (λ k. at words (i + k)) (λ k. at words (i + k - 1))
+
+pub life-row_of_four-returns-clause-right {𝓁} : life-row_of_four-returns-clause-right-goal {𝓁}
+life-row_of_four-returns-clause-right known =
+    let words = known.args.words.now in
+    let i = known.args.i in
+    let word : known.from_slice-word.result ≡ four (λ k. at words (i + k)) =
+      known.from_slice-word.ensures.value
+      ∙ ap (take 4) known.index.ensures.value
+      ∙ load words i (i + 4) omega
+      ∙ loaded words i (omega only known.requires.unnamed-2) in
+    let after : known.from_slice-after.result ≡ four (λ k. at words (i + k + 1)) =
+      known.from_slice-after.ensures.value
+      ∙ ap (take 4) known.index-3.ensures.value
+      ∙ load words (i + 1) (i + 5) omega
+      ∙ after_loaded words i known.requires.unnamed-2 in
+    known.bitor-2.ensures.value
+    ∙ (λ t. zip_with bit_or (known.shr-2.ensures.value t) (known.shl-2.ensures.value t))
+    ∙ (λ t. zip_with bit_or (zip_with u64.shr (word t) (known.splat-one.ensures.value t))
+          (zip_with u64.shl (after t) (known.splat-last.ensures.value t)))
+    ∙ rights (λ k. at words (i + k)) (λ k. at words (i + k + 1))
+
+pub life-four_words-returns {𝓁} : life-four_words-returns-goal {𝓁}
+life-four_words-returns known =
+    let words = known.args.words.now in
+    let across = known.args.across in
+    let x = known.args.x in
+    let i = known.args.i in
+    let small : InRange words = in_range words known.ranges.words-items in
+    let up = i - across in
+    let down = i + across in
+    known.to_array.ensures.value
+    ∙ known.next_four.ensures.value
+    ∙ (λ t. next_four (known.row_of_four-w.ensures.middle t)
+          (known.row_of_four-nw.ensures.left t) (known.row_of_four-nw.ensures.middle t) (known.row_of_four-nw.ensures.right t)
+          (known.row_of_four-w.ensures.left t) (known.row_of_four-w.ensures.right t)
+          (known.row_of_four-sw.ensures.left t) (known.row_of_four-sw.ensures.middle t) (known.row_of_four-sw.ensures.right t))
+    ∙ next_four_is (λ k. at words (i + k))
+        (λ k. from_left (at words (up + k)) (at words (up + k - 1)))
+        (λ k. at words (up + k))
+        (λ k. from_right (at words (up + k)) (at words (up + k + 1)))
+        (λ k. from_left (at words (i + k)) (at words (i + k - 1)))
+        (λ k. from_right (at words (i + k)) (at words (i + k + 1)))
+        (λ k. from_left (at words (down + k)) (at words (down + k - 1)))
+        (λ k. at words (down + k))
+        (λ k. from_right (at words (down + k)) (at words (down + k + 1)))
+        (λ k. from_left_small (at words (i + k)) (at words (i + k - 1)) (small (i + k - 1)))
+        (λ k. from_left_small (at words (down + k)) (at words (down + k - 1)) (small (down + k - 1)))
+        (λ k. from_right_small (at words (down + k)) (at words (down + k + 1)) (small (down + k)))
+    ∙ four_same _ (λ k. word_at words across (x + k) (i + k))
+        (λ k below. inner words across x i k below known.requires.unnamed-1 known.requires.unnamed-2 known.requires.unnamed-3)

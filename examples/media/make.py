@@ -8,6 +8,7 @@ output shown is what the command printed. Long lines are cut, which `...` marks,
 added, and the waits are shortened.
 """
 
+import lzma
 import os
 import shutil
 import subprocess
@@ -154,6 +155,34 @@ def race(tool, work):
     save_gif(HERE / "race.gif", frames, [100] * (len(frames) - 1) + [2500], scene_palette(frames))
 
 
+def packed(tool, work):
+    program = work / "video"
+    run(tool, "build", "--release", EXAMPLES / "life/video.rs", "-o", program)
+    p = subprocess.run([program, "--ppm", "4"], check=True, capture_output=True)
+    numbers = [tuple(map(int, line.split())) for line in p.stderr.decode().splitlines()]
+    run(program, work / "life.bin")
+    best = len(lzma.compress((work / "life.bin").read_bytes(), preset=9))
+    label, small = font(16, bold=True), font(14)
+    w, h = 256, 256
+    gap, top, bottom = 16, 34, 32
+    frames = []
+    for picture, (raw, size) in zip(ppm(p.stdout), numbers):
+        f = Image.new("RGB", (w * 2 + gap * 3, top + h + bottom), "#0d0e18")
+        f.paste(picture, (gap, top))
+        d = ImageDraw.Draw(f)
+        for k, (name, line) in enumerate(
+            (("The recording", f"{raw / 1e6:.1f} MB"), ("What isn't predicted", f"packed: {size / 1e3:.1f} KB"))
+        ):
+            x = gap + k * (w + gap)
+            d.text((x, 7), name, (YELLOW, BLUE)[k], label)
+            d.text((x, top + h + 7), line, INK, small)
+        frames.append(f)
+    # How a general compressor does, on the last picture.
+    d.text((gap * 2 + w + 142, top + h + 7), f"xz: {best / 1e3:.0f} KB", DIM, small)
+    print(f"{numbers[-1][0]} bytes, packed {numbers[-1][1]}, xz -9 {best}")
+    save_gif(HERE / "packed.gif", frames, [90] * (len(frames) - 1) + [3000], scene_palette(frames))
+
+
 # The terminal.
 
 
@@ -281,7 +310,15 @@ def snake(tool, work):
     print(f"snake.jpg: {(HERE / 'snake.jpg').stat().st_size // 1000} KB")
 
 
-PICTURES = {"life": life, "edge-bug": edge_bug, "race": race, "gate": gate, "utf8": utf8, "snake": snake}
+PICTURES = {
+    "life": life,
+    "edge-bug": edge_bug,
+    "race": race,
+    "packed": packed,
+    "gate": gate,
+    "utf8": utf8,
+    "snake": snake,
+}
 
 
 def main():

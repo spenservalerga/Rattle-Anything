@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | [Game of Life](#conways-game-of-life) | a port from Python, and a program that animates it | the port **yes**; the drawing **no** |
 | [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
+| [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -91,6 +92,55 @@ race isn't proved, but at its end it works out the slow side's last board with t
 - **No threads.** They would make it faster still. That a thread always finishes needs a proof of its own,
   and we left that out.
 - `gate` needs Rattle's own build here. The preview uses stable Rust, which doesn't have these vectors.
+
+## A compressor that knows the rules
+
+![Somebody draws a heart on a running Game of Life: the board turns to chaos, but only the heart has to be stored](media/packed.gif)
+
+```sh
+rattle-anything run --release examples/life/video.rs      # packs, unpacks and compares
+```
+
+On the left is a recording of 400 boards, while a pen draws on them. On the right is all that the file has
+to store: the first line and what the pen added. The rules make the rest, so
+[`life-video-rt`](ports/life-video-rt/src/lib.rt) works out each board from the one before and keeps only
+the words that differ.
+
+| this recording, 13,107,200 bytes | packed |
+| --- | --- |
+| `gzip -9` | 1,526,182 |
+| `zstd -19` | 1,007,299 |
+| `xz -9` | 932,332 |
+| `life-video-rt` | **23,420** |
+
+It isn't a fair fight, and it isn't magic. A general compressor doesn't know the rules, and this one is no
+use for anything else: noise comes out as large as it went in. Storing only what a prediction gets wrong
+is also an old idea, and video and sound are stored that way. What usually keeps people from predictors
+as clever as this one is the risk. The packer and the unpacker have to agree on every bit, on every
+machine, or the file is lost.
+
+That is the part Rattle settles. It checked, for **every** video of every size, whether it follows the
+rules or not:
+
+- **Nothing is lost.** `unpack` gives back exactly what `pack` was given.
+- **Nothing blows up.** The packed video is at most 17 bytes longer than the video, and one more for every
+  192 words. Some videos do take that much, so no smaller limit would be true.
+- **Any file is safe to open.** `unpack` answers for any bytes at all, damaged or hostile, and says no to
+  a file that would unpack to more than the limit you give it. It needs memory for that much and no more.
+
+What it took:
+
+- **The proof doesn't care what the prediction is.** XOR a word twice with the same guess and it is itself
+  again, so a [short lemma](ports/life-video-rt/proofs/Boards.antt) covers any guess that both sides
+  share. Most of the work, some 1,000 lines with the comments, says that the loops keep to it and that the
+  bytes read back.
+- **A bug that no test finds.** Let `decode` accept a file while one more word is due, and a file that lost
+  exactly its last 8 bytes opens as if it were whole, one word short. All 640 recorded cases pass. The
+  proof refuses it. It also refused a sum in our own first version that could have overflowed.
+- **It uses a proved port.** The guess is `step_words` from
+  [life at full speed](#life-at-full-speed), through links to its files.
+- What isn't proved is how small a recording gets: the table is a measurement. The program that draws and
+  times it isn't proved either.
 
 ## UTF-8, from Go's standard library
 

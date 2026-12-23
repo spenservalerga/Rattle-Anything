@@ -1,0 +1,543 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Cells
+pub mod Board
+pub mod Lanes
+pub mod Life
+pub mod Boards
+pub mod Codec
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.port.crate.proofs.Board use in_range, next_row, same_row, words_from-next
+from Rattle.port.crate.proofs.Boards use
+    Ready, length-surprises, ready_board, ready_guess, ready_next, rebuild_next, rebuild_over, comes_back,
+    opened_large, opened_short, opened_whole, opens, opens_not, surprise_next, surprises_over
+from Rattle.port.crate.proofs.Codec use
+    Reads, at_least, reads_all, reads_head, reads_word, reads_zeros, zeros,
+    cut_short, head_step, nothing_more, one_zero_more, word_step, zeros_step
+from Rattle.port.crate.needs use
+    decode-loop-at-preserved-goal,
+    decode-loop-left-init-goal,
+    decode-loop-left-preserved-goal,
+    decode-returns-else-first_chunk-goal,
+    decode-returns-goal,
+    decode-returns-then-len-most-goal,
+    encode-cast-k-then-words-eq0-goal,
+    encode-loop-i-else-words-eq0-init-goal,
+    encode-loop-i-else-words-eq0-preserved-goal,
+    encode-loop-i-then-words-eq0-preserved-goal,
+    encode-overflow_shl-i-goal,
+    encode-returns-clause-decodes-goal,
+    pack-returns-clause-short-goal,
+    pack-returns-clause-unpacks-goal,
+    rebuild-loop-i-preserved-goal,
+    rebuild-returns-goal,
+    surprises-loop-i-preserved-goal,
+    surprises-returns-goal,
+    unpack-returns-goal,
+    unpack-returns-in_err-words-goal,
+    unpack-returns-then-len-most-goal
+from Rattle.port.specs use after, guess
+use Rattle.port.specs as specs
+from native.Bits use two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.List use
+    drop-drop, drop_of_length-le, get_or-eq_default, length-append, length-drop,
+    length-replicate, length-take_of_le, take_of_length-le
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Traits.Clone use all_equal
+pub from Life use *
+
+pub ruleset default_tactic = (auto, with_elements, append-nil, append_assoc, words_from-next, same_row, next_row)
+
+
+-- Surprises, and the video back from them
+
+found : (next : List ℕ) (k value : ℕ) → get_elem? next k ≡ Some value → get_or next k 0 ≡ value
+found next k value is =
+    let there : k < length next = at_bound next k is in
+    grind_qf (is, get_elem?-eq-get_or next 0 there)
+
+-- `found`, in a list that the code looked at through a slice of it.
+viewed : (words part : List ℕ) (k value : ℕ) → part ≡ words → get_elem? part k ≡ Some value → get_or words k 0 ≡ value
+viewed words part k value is there = ap (λ list. get_or list k 0) (sym is) ∙ found part k value there
+
+pub surprises-loop-i-preserved {𝓁} : surprises-loop-i-preserved-goal {𝓁}
+surprises-loop-i-preserved known =
+    let (inside, so_far, ready, low) = known.loop-i.invariant in
+    let video = known.args.video.now in
+    let across = known.args.across in
+    let size = known.args.size in
+    let i = known.loop-i.i in
+    let seen = take i video in
+    let next = known.after-if-size-gt0.next in
+    let k = known.after-if-size-gt0.k in
+    let front = take_next video i known.element-video.is in
+    let back = drop_next video i known.element-video.is in
+    let long : length seen ≡ i = length-take_of_le i video inside in
+    let now_ready : Ready across size seen next k × (0 < size → k < size) × (k ≤ i) =
+      elim known.after-if-size-gt0.branch [
+        | inl way ↦
+          let new = way.step_words-next.result in
+          let is : Ready across size seen new 0 =
+            ready_board across size seen way.index.result.now known.loop-i.next new known.loop-i.k
+              way.if-size-gt0.is way.if-k-size.is (omega (low, long)) ready
+              (way.index.ensures.value ∙ ap (λ n. drop (n - size) seen) (sym long))
+              (in_range new way.step_words-next.range-facts.1) way.step_words-next.ensures.value in
+          (subst (λ list. Ready across size seen list k) (sym way.next-is)
+              (subst (λ n. Ready across size seen new n) (sym way.k-is) is),
+            (λ some_. omega (some_, way.k-is)), omega way.k-is)
+        | inr way ↦
+          (subst (λ list. Ready across size seen list k) (sym way.next-is)
+              (subst (λ n. Ready across size seen known.loop-i.next n) (sym way.k-is) ready),
+            (λ some_. elim way.not-then-size-gt0.branch [
+              | inl none_ ↦ omega (some_, none_.if-size-gt0.is)
+              | inr more ↦ omega (ready.0 some_, more.if-k-size.is, way.k-is)
+            ]),
+            omega (low, way.k-is))
+      ] in
+    let guessed : known.if-k-len.guess ≡ guess across size seen =
+      elim known.if-k-len.branch [
+        | inl way ↦
+          way.guess-is
+          ∙ sym (found next k way.element-value.value
+              (ap (λ list. get_elem? list k) (sym way.deref-guess.ensures.value) ∙ way.element-value.is))
+        | inr way ↦
+          way.guess-is
+          ∙ sym (get_or-eq_default next 0 (omega (way.if-k-len.is, known.len-3.ensures.value)))
+      ] ∙ ready_guess across size seen next k now_ready.1 now_ready.0 in
+    let foresee = guess across size in
+    let there : i < length video = at_bound video i known.element-video.is in
+    let place = known.i.is in
+    let ready_now : Ready across size (seen ++ [ known.element-video.value ]) next (k + 1) =
+      ready_next across size seen next k known.element-video.value now_ready.1 now_ready.0 in
+    (omega (there, place),
+      (λ t. (known.push-3.ensures.value
+              ∙ ap (λ g. known.loop-i.words ++ [ bit_xor known.element-video.value g ]) guessed) t
+          ++ specs.surprises foresee (take (place t) video) (drop (place t) video))
+        ∙ surprise_next foresee video known.loop-i.words i known.element-video.value front back
+        ∙ so_far,
+      subst (λ n. Ready across size (take n video) next known.k.result) (sym place)
+        (subst (λ n. Ready across size (take (i + 1) video) next n) (sym known.k.is)
+          (subst (λ list. Ready across size list next (k + 1)) (sym front) ready_now)),
+      omega (now_ready.2, place, known.k.is))
+
+pub surprises-returns {𝓁} : surprises-returns-goal {𝓁}
+surprises-returns known =
+    let (inside, so_far, _, _) = known.loop-i.invariant in
+    let video = known.args.video.now in
+    let g = guess known.args.across known.args.size in
+    let over : drop known.loop-i.i video ≡ [] =
+      drop_of_length-le video (omega (known.loop-i-test.is, known.len-2.ensures.value)) in
+    sym (append-nil known.loop-i.words)
+    ∙ ap (λ rest. known.loop-i.words ++ rest)
+        (sym (surprises_over g (take known.loop-i.i video))
+          ∙ ap (specs.surprises g (take known.loop-i.i video)) (sym over))
+    ∙ so_far
+
+pub rebuild-loop-i-preserved {𝓁} : rebuild-loop-i-preserved-goal {𝓁}
+rebuild-loop-i-preserved known =
+    let (inside, long, so_far, ready, low) = known.loop-i.invariant in
+    let words = known.args.words.now in
+    let across = known.args.across in
+    let size = known.args.size in
+    let i = known.loop-i.i in
+    let seen = known.loop-i.video in
+    let next = known.after-if-size-gt0.next in
+    let k = known.after-if-size-gt0.k in
+    let now_ready : Ready across size seen next k × (0 < size → k < size) × (k ≤ i) =
+      elim known.after-if-size-gt0.branch [
+        | inl way ↦
+          let new = way.step_words-next.result in
+          let cut : way.index.result.now ≡ drop (length seen - size) seen =
+            way.index.ensures.value
+            ∙ ap (λ list. drop (i - size) list)
+                (ap (take i) way.deref.ensures.value ∙ take_of_length-le seen (omega long))
+            ∙ ap (λ n. drop (n - size) seen) (sym long) in
+          let is : Ready across size seen new 0 =
+            ready_board across size seen way.index.result.now known.loop-i.next new known.loop-i.k
+              way.if-size-gt0.is way.if-k-size.is (omega (low, long)) ready cut
+              (in_range new way.step_words-next.range-facts.1) way.step_words-next.ensures.value in
+          (subst (λ list. Ready across size seen list k) (sym way.next-is)
+              (subst (λ n. Ready across size seen new n) (sym way.k-is) is),
+            (λ some_. omega (some_, way.k-is)), omega way.k-is)
+        | inr way ↦
+          (subst (λ list. Ready across size seen list k) (sym way.next-is)
+              (subst (λ n. Ready across size seen known.loop-i.next n) (sym way.k-is) ready),
+            (λ some_. elim way.not-then-size-gt0.branch [
+              | inl none_ ↦ omega (some_, none_.if-size-gt0.is)
+              | inr more ↦ omega (ready.0 some_, more.if-k-size.is, way.k-is)
+            ]),
+            omega (low, way.k-is))
+      ] in
+    let guessed : known.if-k-len.guess ≡ guess across size seen =
+      elim known.if-k-len.branch [
+        | inl way ↦
+          way.guess-is
+          ∙ sym (found next k way.element-value.value
+              (ap (λ list. get_elem? list k) (sym way.deref-guess.ensures.value) ∙ way.element-value.is))
+        | inr way ↦
+          way.guess-is
+          ∙ sym (get_or-eq_default next 0 (omega (way.if-k-len.is, known.len-3.ensures.value)))
+      ] ∙ ready_guess across size seen next k now_ready.1 now_ready.0 in
+    let foresee = guess across size in
+    let word = known.element-words.value in
+    let there : i < length words = at_bound words i known.element-words.is in
+    let place = known.i.is in
+    let grown : known.borrow-push.new ≡ seen ++ [ bit_xor word (foresee seen) ] =
+      known.push.ensures.value ∙ ap (λ g. seen ++ [ bit_xor word g ]) guessed in
+    (omega (there, place),
+      omega (ap length grown, length-append seen [ bit_xor word (foresee seen) ], long, place),
+      (λ t. specs.rebuild foresee (grown t) (drop (place t) words))
+        ∙ rebuild_next foresee seen words i word (drop_next words i known.element-words.is)
+        ∙ so_far,
+      subst (λ list. Ready across size list next known.k.result) (sym grown)
+        (subst (λ n. Ready across size (seen ++ [ bit_xor word (foresee seen) ]) next n) (sym known.k.is)
+          (ready_next across size seen next k (bit_xor word (foresee seen)) now_ready.1 now_ready.0)),
+      omega (now_ready.2, place, known.k.is))
+
+pub rebuild-returns {𝓁} : rebuild-returns-goal {𝓁}
+rebuild-returns known =
+    let (inside, long, so_far, _, _) = known.loop-i.invariant in
+    let g = guess known.args.across known.args.size in
+    let over : drop known.loop-i.i known.args.words.now ≡ [] =
+      drop_of_length-le known.args.words.now (omega (known.loop-i-test.is, known.len-2.ensures.value)) in
+    sym (rebuild_over g known.loop-i.video) ∙ ap (specs.rebuild g known.loop-i.video) (sym over) ∙ so_far
+
+-- Bytes
+
+below_or_not : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+below_or_not a b = omega
+
+small_power : (k : ℕ) → 2 ^ k < 2 ^ 64 → k < 64
+small_power k small = elim (below_or_not k 64) [
+  | inl is ↦ is
+  | inr more ↦ omega (small, two-pow-le-two-pow 64 k more)
+]
+
+nothing_past : (words : List ℕ) (i : ℕ) {word : ℕ} → get_elem? words i ≡ Some word → length words ≤ i → ⊥
+nothing_past words i there past = omega (at_bound words i there, past)
+
+pub encode-cast-k-then-words-eq0 {𝓁} : encode-cast-k-then-words-eq0-goal {𝓁}
+encode-cast-k-then-words-eq0 known =
+    let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+    let small : known.ilog2-k.result < 64 =
+      small_power known.ilog2-k.result (omega (known.ilog2-k.ensures.value.1, end)) in
+    omega small
+
+pub encode-overflow_shl-i {𝓁} : encode-overflow_shl-i-goal {𝓁}
+encode-overflow_shl-i known =
+    let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+    small_power known.ilog2-k.result (omega (known.ilog2-k.ensures.value.1, end))
+
+pub encode-loop-i-then-words-eq0-preserved {𝓁} : encode-loop-i-then-words-eq0-preserved-goal {𝓁}
+encode-loop-i-then-words-eq0-preserved known =
+    let (inside, ends, from_, each, so_far, short) = known.loop-i-then-words-eq0.invariant in
+    let words = known.args.words.now in
+    let i = known.loop-i-then-words-eq0.i in
+    let k = known.ilog2-k.result in
+    let (_, low, _) = known.ilog2-k.ensures.value in
+    let small : k < 64 =
+      let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+      small_power k (omega (low, end)) in
+    let place : known.i.result ≡ i + 2 ^ k =
+      let end : known.loop-end.end < 2 ^ 64 = grind_qf in
+      let whole : (1 * 2 ^ k) % 2 ^ 64 ≡ 2 ^ k = omega (low, end) in
+      omega (known.i.is, whole) in
+    let run : take (i + 2 ^ k) words ≡ take i words ++ replicate (2 ^ k) 0 =
+      zeros words i (2 ^ k) (omega (low, ends, inside)) (λ j low_ high. each j low_ (omega (high, low, inside))) in
+    (omega (place, low, inside), ends, omega (place, from_), (λ j low_ high. each j (omega (low_, place)) high),
+      subst (λ out. Reads out 0 (take known.i.result words)) (sym known.push.ensures.value)
+        (subst (Reads (known.loop-i-then-words-eq0.out ++ [ k ]) 0) (sym (ap (λ n. take n words) place ∙ run))
+          (reads_zeros known.loop-i-then-words-eq0.out (take i words) k small so_far)),
+      inl (omega (short, place, two-pow-pos k, ap length known.push.ensures.value,
+        length-append known.loop-i-then-words-eq0.out [ k ])))
+
+pub encode-loop-i-else-words-eq0-init {𝓁} : encode-loop-i-else-words-eq0-init-goal {𝓁}
+encode-loop-i-else-words-eq0-init known =
+    let (inside, so_far, short) = known.loop-i.invariant in
+    let (low, high, few) = known.loop-end-else-words-eq0.invariant in
+    let none_zero : 192 * length known.loop-i.out ≤ 1537 * known.loop-i.i =
+      elim short [
+        | inl is ↦ is
+        | inr (inl past, _) ↦ absurd (nothing_past known.args.words.now known.loop-i.i known.element-words.is past)
+        | inr (inr is, _) ↦ absurd (known.if-words-eq0.is
+            (sym (found known.args.words.now known.loop-i.i known.element-words.value known.element-words.is) ∙ is))
+      ] in
+    let count = known.loop-end-else-words-eq0.end - known.loop-i.i in
+    let some_ : 0 < count =
+      elim known.not-then-end-len-else-words-eq0.branch [
+        | inl past ↦ omega (past.if-end-len-else-words-eq0.is, known.len-else-words-eq0.ensures.value,
+            at_bound known.args.words.now known.loop-i.i known.element-words.is)
+        | inr (inl zero_) ↦ elim (below_or_not known.loop-i.i known.loop-end-else-words-eq0.end) [
+          | inl is ↦ omega is
+          | inr same ↦
+            let there : known.loop-end-else-words-eq0.end ≡ known.loop-i.i = omega (low, same) in
+            absurd (known.if-words-eq0.is
+              (sym (found known.args.words.now known.loop-i.i known.element-words.value known.element-words.is)
+                ∙ ap (λ n. get_or known.args.words.now n 0) (sym there)
+                ∙ found known.args.words.now known.loop-end-else-words-eq0.end zero_.element-words-2.value
+                  zero_.element-words-2.is
+                ∙ zero_.if-words-ne0.is))
+        ]
+        | inr (inr full) ↦ omega full.if-end-lt192.is
+      ] in
+    (low, high, omega,
+      subst (λ out. Reads out count (take known.loop-i.i known.args.words.now))
+          (sym known.push-else-words-eq0.ensures.value)
+        (reads_head known.loop-i.out (take known.loop-i.i known.args.words.now) count some_ so_far),
+      omega (none_zero, ap length known.push-else-words-eq0.ensures.value,
+        length-append known.loop-i.out [ 63 + count ]))
+
+pub encode-loop-i-else-words-eq0-preserved {𝓁} : encode-loop-i-else-words-eq0-preserved-goal {𝓁}
+encode-loop-i-else-words-eq0-preserved known =
+    let (inside, ends, from_, so_far, short) = known.loop-i-else-words-eq0.invariant in
+    let words = known.args.words.now in
+    let i = known.loop-i-else-words-eq0.i in
+    let end = known.loop-end-else-words-eq0.end in
+    let out = known.loop-i-else-words-eq0.out in
+    let word = known.element-words-2.value in
+    let below = known.loop-i-else-words-eq0-test.is in
+    let place = known.i.is in
+    let grown : known.borrow-extend_from_slice.new ≡ out ++ little_endian 8 word =
+      let (clones, are, is) = known.extend_from_slice.ensures.value in
+      is ∙ ap (λ more. out ++ more)
+        (all_equal (λ _ _ path. path) known.to_le_bytes.result clones are ∙ known.to_le_bytes.ensures.value) in
+    let due : end - i ≡ suc (end - known.i.result) = omega (place, below) in
+    let read : Reads (out ++ little_endian 8 word) (end - known.i.result) (take i words ++ [ word ]) =
+      reads_word out (take i words) (end - known.i.result) word known.ranges-words-2.value
+        (subst (λ n. Reads out n (take i words)) due so_far) in
+    (omega (place, below), ends, omega (place, from_),
+      subst (λ list. Reads list (end - known.i.result) (take known.i.result words)) (sym grown)
+        (subst (Reads (out ++ little_endian 8 word) (end - known.i.result))
+          (sym (ap (λ n. take n words) place ∙ take_next words i known.element-words-2.is)) read),
+      omega (short, place, ap length grown, length-append out (little_endian 8 word)))
+
+pub encode-returns-clause-decodes {𝓁} : encode-returns-clause-decodes-goal {𝓁}
+encode-returns-clause-decodes known =
+    let (inside, so_far, short) = known.loop-i.invariant in
+    let whole : take known.loop-i.i known.args.words.now ≡ known.args.words.now =
+      take_of_length-le known.args.words.now (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    reads_all known.loop-i.out (take known.loop-i.i known.args.words.now) so_far ∙ ap Some whole
+
+-- What `decode` says of its answer.
+abbrev Decoded : (bytes : List ℕ) (most : ℕ) → Option (List ℕ) → Type 0
+Decoded bytes most (Some words) = specs.decode 0 bytes ≡ Some words
+Decoded bytes most None = (words : List ℕ) → specs.decode 0 bytes ≡ Some words → most + 2 < length words
+
+none_not_some : {words : List ℕ} → Path (Option (List ℕ)) None (Some words) → ⊥
+none_not_some is = grind is
+
+pub decode-returns {𝓁} : decode-returns-goal {𝓁}
+decode-returns known =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let words = known.loop-at.words in
+    let over : drop known.loop-at.at bytes ≡ [] =
+      drop_of_length-le bytes (omega (known.loop-at-test.is, known.len.ensures.value)) in
+    let is : specs.decode 0 bytes ≡ after words (specs.decode known.loop-at.due []) =
+      so_far ∙ ap (λ rest. after words (specs.decode known.loop-at.due rest)) over in
+    elim known.if-due-gt0-2.branch [
+      | inl way ↦ subst (Decoded bytes known.args.most) (sym way.value-is)
+          (λ all found_. absurd (none_not_some
+            (sym (is ∙ cut_short words known.loop-at.due [] way.if-due-gt0-2.is omega) ∙ found_)))
+      | inr way ↦ subst (Decoded bytes known.args.most) (sym way.value-is)
+          (is ∙ ap (λ n. after words (specs.decode n [])) (omega way.if-due-gt0-2.is) ∙ nothing_more words)
+    ]
+
+pub decode-returns-else-first_chunk {𝓁} : decode-returns-else-first_chunk-goal {𝓁}
+decode-returns-else-first_chunk known =
+    let (inside, so_far) = known.loop-at.invariant in
+    let rest = drop known.loop-at.at known.args.data.now in
+    let part = known.index.result.now in
+    let short : 8 ≤ length part → ⊥ =
+      subst (Gets (8 ≤ length part) (λ it. it.now ≡ take 8 part)) known.in-None.is
+        known.first_chunk-bytes.ensures.value in
+    let few : length rest < 8 = elim (below_or_not (length rest) 8) [
+      | inl is ↦ is
+      | inr is ↦ absurd (short (omega (is, ap length known.index.ensures.value)))
+    ] in
+    λ all found_. absurd (none_not_some
+      (sym (so_far ∙ cut_short known.loop-at.words known.loop-at.due rest known.if-due-gt0.is few) ∙ found_))
+
+two_power : (head zeros : ℕ) → head < 64 → zeros ≡ (1 * 2 ^ head) % 2 ^ 64 → zeros ≡ 2 ^ head
+two_power head shifted small is = omega (is, two-pow-lt-two-pow head 64 small)
+
+-- At a byte that isn't among the words after a head.
+at_head : (bytes words : List ℕ) (at due head : ℕ)
+    → specs.decode 0 bytes ≡ after words (specs.decode due (drop at bytes)) → due ≤ 0
+    → get_elem? bytes at ≡ Some head
+    → specs.decode 0 bytes ≡ after words (specs.decode 0 (head ∷ drop (at + 1) bytes))
+at_head bytes words at due head so_far none_ is =
+    let zero_ : due ≡ 0 = omega none_ in
+    so_far ∙ λ t. after words (specs.decode (zero_ t) (drop_next bytes at is t))
+
+pub decode-returns-then-len-most {𝓁} : decode-returns-then-len-most-goal {𝓁}
+decode-returns-then-len-most known all found_ =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let words = known.loop-at.words in
+    let head = known.element-data.value in
+    let rest = drop (known.loop-at.at + 1) bytes in
+    let is : after (words ++ replicate (2 ^ head) 0) (specs.decode 0 rest) ≡ Some all =
+      sym (at_head bytes words known.loop-at.at known.loop-at.due head so_far known.if-due-gt0.is known.element-data.is
+        ∙ zeros_step words head rest known.if-head-lt64.is) ∙ found_ in
+    omega (at_least (words ++ replicate (2 ^ head) 0) (specs.decode 0 rest) all is,
+      length-append words (replicate (2 ^ head) 0), length-replicate {A = ℕ} (2 ^ head) 0,
+      two_power head known.zeros.result known.if-head-lt64.is known.zeros.is,
+      known.len-then-head-lt64.ensures.value, known.if-len-most.is)
+
+pub decode-loop-left-init {𝓁} : decode-loop-left-init-goal {𝓁}
+unfolding replicate
+decode-loop-left-init known =
+    let zeros = known.zeros.result in
+    let is : zeros ≡ 2 ^ known.element-data.value =
+      two_power known.element-data.value zeros known.if-head-lt64.is known.zeros.is in
+    let nothing : 0 ≡ 2 ^ known.element-data.value - zeros = omega is in
+    (omega is,
+      sym (append-nil known.loop-at.words) ∙ ap (λ n. known.loop-at.words ++ replicate n 0) nothing)
+
+pub decode-loop-left-preserved {𝓁} : decode-loop-left-preserved-goal {𝓁}
+decode-loop-left-preserved known =
+    let (few, so_far) = known.loop-left.invariant in
+    let all_ = 2 ^ known.element-data.value in
+    let more : all_ - known.loop-left.left + 1 ≡ all_ - known.left.result =
+      omega (few, known.loop-left-test.is, known.left.is) in
+    (omega (few, known.left.is),
+      known.push-then-head-lt64.ensures.value
+      ∙ ap (λ list. list ++ [ 0 ]) so_far
+      ∙ one_zero_more known.loop-at.words (all_ - known.loop-left.left)
+      ∙ ap (λ n. known.loop-at.words ++ replicate n 0) more)
+
+pub decode-loop-at-preserved {𝓁} : decode-loop-at-preserved-goal {𝓁}
+decode-loop-at-preserved known =
+    let (inside, so_far) = known.loop-at.invariant in
+    let bytes = known.args.data.now in
+    let words = known.loop-at.words in
+    let at = known.loop-at.at in
+    let due = known.loop-at.due in
+    elim known.if-due-gt0.branch [
+      | inl way ↦
+        let part = way.index.result.now in
+        let rest = drop at bytes in
+        let cut : part ≡ rest = way.index.ensures.value in
+        let (enough, chunk) : (8 ≤ length part) × (way.in-Some.field-0.now ≡ take 8 part) =
+          subst (Gets (8 ≤ length part) (λ it. it.now ≡ take 8 part)) way.in-Some.is
+            way.first_chunk-bytes.ensures.value in
+        let long : 8 ≤ length rest = omega (enough, ap length cut) in
+        let word : way.from_le_bytes.result ≡ of_little_endian (take 8 rest) =
+          way.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (chunk ∙ ap (take 8) cut) in
+        let place : at + 8 ≡ known.if-due-gt0.at = sym (way.at-is ∙ way.at.is) in
+        (omega (place, long, length-drop at bytes),
+          so_far
+          ∙ word_step words due rest way.if-due-gt0.is long
+          ∙ λ t. after
+              ((sym (way.words-is ∙ way.push.ensures.value ∙ ap (λ w. words ++ [ w ]) word)) t)
+              (specs.decode (sym (way.due-is ∙ way.due.is) t)
+                ((drop-drop 8 at bytes ∙ ap (λ n. drop n bytes) place) t)))
+      | inr way ↦
+        let head = way.element-data.value in
+        let rest = drop (at + 1) bytes in
+        let place : at + 1 ≡ known.if-due-gt0.at = sym (way.at-is ∙ way.at.is) in
+        let there : at < length bytes = at_bound bytes at way.element-data.is in
+        let now : specs.decode 0 bytes ≡ after words (specs.decode 0 (head ∷ rest)) =
+          at_head bytes words at due head so_far way.if-due-gt0.is way.element-data.is in
+        (omega (place, there),
+          elim way.if-head-lt64.branch [
+            | inl low ↦
+              let (few, is) = low.loop-left.invariant in
+              let none_due : due ≡ 0 = omega way.if-due-gt0.is in
+              let left : 2 ^ head - low.loop-left.left ≡ 2 ^ head = omega low.loop-left-test.is in
+              now
+              ∙ zeros_step words head rest low.if-head-lt64.is
+              ∙ λ t. after
+                  (sym (way.words-is ∙ low.words-is ∙ is ∙ ap (λ n. words ++ replicate n 0) left) t)
+                  (specs.decode (sym (way.due-is ∙ low.due-is ∙ none_due) t) (drop (place t) bytes))
+            | inr high ↦
+              now
+              ∙ head_step words head rest high.if-head-lt64.is
+              ∙ λ t. after (sym (way.words-is ∙ high.words-is) t)
+                  (specs.decode (sym (way.due-is ∙ high.due-is) t) (drop (place t) bytes))
+          ])
+    ]
+
+-- Both ways
+
+pub pack-returns-clause-short {𝓁} : pack-returns-clause-short-goal {𝓁}
+pack-returns-clause-short known =
+    omega (known.encode.ensures.short, ap length known.deref.ensures.value, ap length known.surprises.ensures.value,
+      length-surprises (guess known.args.across known.args.size) [] known.args.video.now)
+
+pub pack-returns-clause-unpacks {𝓁} : pack-returns-clause-unpacks-goal {𝓁}
+pack-returns-clause-unpacks known most long one other =
+    comes_back known.args.video.now known.args.across known.args.size known.encode.result most
+      (known.encode.ensures.decodes ∙ ap Some (known.deref.ensures.value ∙ known.surprises.ensures.value))
+      long one other
+
+pub unpack-returns {𝓁} : unpack-returns-goal {𝓁}
+unpack-returns known =
+    let words = known.in_ok-words.field-0 in
+    let bytes = known.args.data.now in
+    let most = known.args.most in
+    let is : specs.decode 0 bytes ≡ Some words =
+      subst (Decoded bytes most) known.in_ok-words.is known.decode-words.ensures.value in
+    let one = viewed words known.deref.result.now 0 known.element-value.value known.deref.ensures.value
+        known.element-value.is in
+    let other = viewed words known.deref-else-deref-most.result.now 1 known.element-value-2.value
+        known.deref-else-deref-most.ensures.value known.element-value-2.is in
+    let across = viewed words known.deref-3.result.now 0 known.element-value-3.value known.deref-3.ensures.value
+        known.element-value-3.is in
+    let size = viewed words known.deref-4.result.now 1 known.element-value-4.value known.deref-4.ensures.value
+        known.element-value-4.is in
+    let rest : known.index.result.now ≡ drop 2 words =
+      known.index.ensures.value ∙ ap (drop 2) known.deref-2.ensures.value in
+    ap Some (known.rebuild.ensures.value
+      ∙ λ t. specs.rebuild (guess (sym across t) (sym size t)) [] (rest t))
+    ∙ sym (opens bytes words most is
+      ∙ opened_whole most words (omega (known.if-len-lt2.is, known.len.ensures.value))
+        (omega (one, known.if-deref-most.is))
+        (omega (other, known.if-deref-most-else-deref-most.is))
+        (omega (known.if-len-most.is, known.len-else-deref-most.ensures.value)))
+
+pub unpack-returns-in_err-words {𝓁} : unpack-returns-in_err-words-goal {𝓁}
+unpack-returns-in_err-words known =
+    sym (opens_not known.args.data.now known.args.most
+      (subst (Decoded known.args.data.now known.args.most) known.in_err-words.is known.decode-words.ensures.value))
+
+pub unpack-returns-then-len-most {𝓁} : unpack-returns-then-len-most-goal {𝓁}
+unpack-returns-then-len-most known =
+    let words = known.in_ok-words.field-0 in
+    let bytes = known.args.data.now in
+    let most = known.args.most in
+    let is : specs.decode 0 bytes ≡ Some words =
+      subst (Decoded bytes most) known.in_ok-words.is known.decode-words.ensures.value in
+    sym (opens bytes words most is ∙ elim known.after-if-len-lt2-2.branch [
+      | inl (record { after-if-len-lt2-3 = record {
+          branch = inl (record { after-if-len-lt2-4 = record { branch = inl way } }) } }) ↦
+        opened_short most words (omega (way.if-len-lt2.is, known.len.ensures.value))
+      | inl (record { after-if-len-lt2-3 = record {
+          branch = inl (record { after-if-len-lt2-4 = record { branch = inr way } }) } }) ↦
+        opened_large most words (inl (omega (way.if-deref-most.is,
+          viewed words way.deref.result.now 0 way.element-value.value way.deref.ensures.value way.element-value.is)))
+      | inl (record { after-if-len-lt2-3 = record { branch = inr way } }) ↦
+        opened_large most words (inr (inl (omega (way.if-deref-most-else-deref-most.is,
+          viewed words way.deref-else-deref-most.result.now 1 way.element-value-2.value
+            way.deref-else-deref-most.ensures.value way.element-value-2.is))))
+      | inr way ↦
+        opened_large most words (inr (inr (omega (way.if-len-most.is, way.len-else-deref-most.ensures.value))))
+    ])
