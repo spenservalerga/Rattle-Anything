@@ -420,7 +420,8 @@ code too, but not the contract in it). `prove` never locks a contract. That is s
 runs with your rights, though, so pick one that you trust with that. Without `--with`, `prove` prints what the command would
 read, for any AI or person to work from.
 
-[`bench/prove`](bench/prove) has 16 small ports to measure how well a given AI does.
+[`bench/prove`](bench/prove#results) has 16 small ports to measure how well a given AI does. Claude Code proved 14 of them, for 15
+to 156 cents each. The other two claims are false, by a mistake of mine that no test shows, and it said why.
 
 ### Code that rewrites itself
 
@@ -593,8 +594,8 @@ Version 0.9. What has been run:
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
-- `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. A real AI, Claude Code, proved the
-  first three of the [16 ports it is measured on](bench/prove#results). The other 13 haven't been run.
+- `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. A real AI, Claude Code, was
+  [measured on 16 small ports](bench/prove#results), once each. It proved 14, and said of the other two that they are false, which is so.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
   yet with an AI on the command line.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
