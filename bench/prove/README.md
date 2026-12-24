@@ -28,4 +28,14 @@ run `rattle-anything goals` and `explain`, and nothing else. All rounds of a por
 
 ## Results
 
-None yet.
+Claude Code 2.1.358 with its default model, through `claude.py`, on 2026-12-24. So far on three of the 16, which were picked
+beforehand as an easy, a middling and a hard one, by how many goals are open:
+
+| Task | Goals open | Result | Rounds | Time | Cost at list prices |
+|---|---|---|---|---|---|
+| `count_above` | 2 | proved | 1 | 45 s | $0.26 |
+| `index_of` | 7 | proved | 1 | 53 s | $0.49 |
+| `sorted` | 20 | proved | 1 | 172 s | $1.56 |
+
+Three tasks, each run once, don't give a rate. The other 13 haven't been run. What each round did is in
+[`results/`](results). The proofs themselves aren't here, so that the next AI can't learn them.

@@ -1,0 +1,82 @@
+{
+ "name": "claude-first-three",
+ "command": "python3 bench/prove/claude.py",
+ "rounds": 5,
+ "minutes": 30,
+ "proved": 3,
+ "of": 3,
+ "tasks": {
+  "count_above": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 33,
+     "note": "Added the loop invariant for `count_above`; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.2581546,
+     "turns": 12,
+     "end": "success",
+     "denied": 3
+    }
+   ],
+   "dollars": 0.26,
+   "seconds": 45
+  },
+  "index_of": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 42,
+     "note": "Proved `index_of` with a loop invariant and two lemmas; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.494423,
+     "turns": 20,
+     "end": "success",
+     "denied": 3
+    }
+   ],
+   "dollars": 0.49,
+   "seconds": 53
+  },
+  "sorted": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 159,
+     "note": "Proved `sorted`: no goals open, full gate not run (permission denied)"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 1.564743,
+     "turns": 43,
+     "end": "success",
+     "denied": 4
+    }
+   ],
+   "dollars": 1.56,
+   "seconds": 172
+  }
+ }
+}

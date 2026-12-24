@@ -78,7 +78,7 @@ def main():
     out.parent.mkdir(exist_ok=True)
     report = {
         "name": args.name,
-        "command": args.command,
+        "command": args.command.replace(f"{REPO}/", ""),
         "rounds": args.rounds,
         "minutes": args.minutes,
         "proved": proved,

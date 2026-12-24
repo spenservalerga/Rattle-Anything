@@ -593,8 +593,8 @@ Version 0.9. What has been run:
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
-- `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. How often a real AI gets there hasn't
-  been measured yet.
+- `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. A real AI, Claude Code, proved the
+  first three of the [16 ports it is measured on](bench/prove#results). The other 13 haven't been run.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
   yet with an AI on the command line.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
