@@ -105,6 +105,7 @@ The loop for one unit:
   rattle-anything analyze .                          rank candidates, pick a starting level
   rattle-anything bridge FILE FN --level total       scaffold the Rattle crate
   rattle-anything record DIR                         ground truth from the original
+  rattle-anything bugs DIR                           where the original itself goes wrong; the user decides
   (write the port in DIR/src/lib.rt)
   rattle-anything diff DIR --runner preview          seconds: behavior only
   rattle-anything lint DIR                           Rattle traps

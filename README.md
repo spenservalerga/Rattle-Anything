@@ -99,6 +99,7 @@ proof covers every input, and the cases check that the spec says what the origin
 rattle-anything analyze .                              # rank functions, suggest a level for each
 rattle-anything bridge clamp.py clamp --level total    # scaffold rattle/clamp-rt
 rattle-anything record rattle/clamp-rt                 # ground truth from the original
+rattle-anything bugs rattle/clamp-rt                   # where the original itself goes wrong
 #   ...write the port in rattle/clamp-rt/src/lib.rt...
 rattle-anything diff rattle/clamp-rt --runner preview  # seconds: behavior only
 rattle-anything lint rattle/clamp-rt                   # Rattle traps
@@ -167,6 +168,11 @@ back block for block, and that an untouched one never takes more than 78 bytes, 
 [Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
 is proved. Each time, Rattle says what no longer holds.
 
+[![A report on a C function that averages scores: an empty list divides by zero, and large scores wrap around](examples/media/bugs.png)](examples/README.md#what-is-wrong-with-the-original)
+
+[What is wrong with the original?](examples/README.md#what-is-wrong-with-the-original) A faithful port copies its
+bugs too, so `bugs` finds them first, and you decide what the port does.
+
 ### A proved example from Go's standard library
 
 [`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
@@ -227,6 +233,13 @@ turns those warnings into checks:
   seems. For each recorded input that the original answers, the gate has Rattle prove that the
   port may be called with it, and fails unless you accepted the ones that don't prove
   (`contract lock --accept-refused N`).
+- **The original's own bugs.** A port that matches its original has its bugs too, and a recording can't tell. `bugs`
+  runs the original on edge cases, random inputs and the recorded ones, twice, and lists where it crashes, hangs,
+  refuses, changes an argument, or doesn't give the same answer again. In C it also sees numbers that wrap around,
+  reads and writes outside an array and other undefined behavior, through the compiler's sanitizers, and in Go
+  numbers that wrap around, in a rewritten copy. Each comes with its line and the smallest input found. You decide
+  whether to fix the original, keep what it does or leave the input out. `contract review` shows what it found on
+  the recorded inputs. It only sees what its inputs reach, so finding nothing doesn't prove that the original is right.
 - **Contract review.** `contract review` is a page to read before you lock, on a phone if need be. It has plain
   words for each clause, which whoever wrote the contract writes above it, and it says which clauses have none.
   Nothing checks those words, so next to them are the notation, what the original really answered to a few
@@ -290,6 +303,7 @@ the parts that matter.
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
 | `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
+| `bugs [DIR] [--cases N] [--inputs FILE] [--unit U]` | Where the original itself goes wrong, with the smallest input for each: what a port would copy unless you decide otherwise. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
@@ -422,7 +436,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.7. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (126), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (132), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and

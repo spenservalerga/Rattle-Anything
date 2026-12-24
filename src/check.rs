@@ -74,48 +74,54 @@ pub fn each_unit(
     })
 }
 
+/// Inputs from a JSONL file: one JSON array of arguments for each line.
+pub fn given_inputs(sig: &Signature, file: &Path) -> Result<Vec<Vec<Value>>> {
+    let mut all = Vec::new();
+    for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
+        .lines()
+        .enumerate()
+    {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: Value = serde_json::from_str(&line)
+            .with_context(|| format!("{}:{}: not JSON", file.display(), n + 1))?;
+        let args = v
+            .as_array()
+            .with_context(|| {
+                format!(
+                    "{}:{}: each line is a JSON array of arguments",
+                    file.display(),
+                    n + 1
+                )
+            })?
+            .clone();
+        if args.len() != sig.params.len() {
+            bail!(
+                "{}:{}: {} arguments, but {} takes {}",
+                file.display(),
+                n + 1,
+                args.len(),
+                sig.name,
+                sig.params.len()
+            );
+        }
+        for (p, a) in sig.params.iter().zip(&args) {
+            wire::encode(&p.ty, a)
+                .with_context(|| format!("{}:{}: argument `{}`", file.display(), n + 1, p.name))?;
+        }
+        all.push(args);
+    }
+    Ok(all)
+}
+
 pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
     let sig = project.sig()?;
     let opts = gen_options(project);
     let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
     if let Some(file) = inputs {
-        for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
-            .lines()
-            .enumerate()
-        {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let v: Value = serde_json::from_str(&line)
-                .with_context(|| format!("{}:{}: not JSON", file.display(), n + 1))?;
-            let args = v
-                .as_array()
-                .with_context(|| {
-                    format!(
-                        "{}:{}: each line is a JSON array of arguments",
-                        file.display(),
-                        n + 1
-                    )
-                })?
-                .clone();
-            if args.len() != sig.params.len() {
-                bail!(
-                    "{}:{}: {} arguments, but {} takes {}",
-                    file.display(),
-                    n + 1,
-                    args.len(),
-                    sig.name,
-                    sig.params.len()
-                );
-            }
-            for (p, a) in sig.params.iter().zip(&args) {
-                wire::encode(&p.ty, a).with_context(|| {
-                    format!("{}:{}: argument `{}`", file.display(), n + 1, p.name)
-                })?;
-            }
-            all.push((args, "given"));
-        }
+        all.extend(given_inputs(&sig, file)?.into_iter().map(|a| (a, "given")));
     }
     let generated = if project.is_program() {
         inputs::program_inputs(&project.manifest.original.args, count, seed)

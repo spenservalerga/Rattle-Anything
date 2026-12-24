@@ -853,6 +853,35 @@ def keywords(fn, n):
     params = list(sig.parameters.values())[:n]
     return {i: p.name for i, p in enumerate(params) if p.kind is p.KEYWORD_ONLY}
 
+# With `rattle-anything bugs`, each case also gets notes on what its answer doesn't show.
+WATCH = os.environ.get("RATTLE_ANYTHING_WATCH")
+
+def note(cid, text):
+    emit(cid, "note", text.encode("utf-8", "replace").hex())
+
+def held(t, v):
+    try:
+        return enc(t, v)
+    except Exception:
+        return None
+
+def note_place(cid, e, path):
+    """The last line of the original's own folder that the exception passed through."""
+    folder = os.path.dirname(os.path.abspath(path))
+    place, tb = None, e.__traceback__
+    while tb:
+        file = os.path.abspath(tb.tb_frame.f_code.co_filename)
+        if file != os.path.abspath(__file__) and os.path.dirname(file) == folder:
+            place = "%s:%d" % (file, tb.tb_lineno)
+        tb = tb.tb_next
+    if place:
+        note(cid, "at|%s|" % place)
+
+def note_changed(cid, types, before, args):
+    for i, t in enumerate(types):
+        if not t.get("mut") and before[i] is not None and held(t, args[i]) != before[i]:
+            note(cid, "changed||%d" % i)
+
 def main():
     types = json.loads(sys.argv[1])
     ret = json.loads(sys.argv[2])
@@ -883,9 +912,16 @@ def main():
         cid = parts[0]
         args = [parse(t, p, 0)[0] for t, p in zip(types, parts[1:])]
         args = [b(a) if b and a is not None else a for a, b in zip(args, byte_args)]
+        before = [held(t, a) for t, a in zip(types, args)] if WATCH else None
         try:
             r = fn(*[a for i, a in enumerate(args) if i not in named], **{k: args[i] for i, k in named.items()})
+            if WATCH:
+                note_changed(cid, types, before, args)
         except Exception as e:
+            if WATCH:
+                note_changed(cid, types, before, args)
+                if ret["k"] != "res":
+                    note_place(cid, e, path)
             if ret["k"] == "res":
                 # An exception is the original's error: a Result port answers Err(_).
                 try:
@@ -1140,6 +1176,29 @@ if (typeof fn !== "function") {
   console.error(`rattle-anything: ${path} has no function or class method named ${name} at its top level`);
   process.exit(3);
 }
+// With `rattle-anything bugs`, each case also gets notes on what its answer doesn't show.
+const watch = process.env.RATTLE_ANYTHING_WATCH;
+const note = (id, text) => emit(id, "note", hex(text));
+function held(t, v) {
+  try {
+    return enc(t, v);
+  } catch {
+    return undefined;
+  }
+}
+// The first line of the original that the error's stack names.
+function notePlace(id, e) {
+  const file = path.split("/").pop();
+  for (const l of String(e?.stack ?? "").split("\n")) {
+    const at = /^\s+at .*?([^/\s(]+?)(?:\?[^:]*)?:(\d+):\d+\)?$/.exec(l);
+    if (at && decodeURIComponent(at[1]) === file) return note(id, `at|${path}:${at[2]}|`);
+  }
+}
+function noteChanged(id, before, args) {
+  types.forEach((t, i) => {
+    if (!t.mut && before[i] !== undefined && held(t, args[i]) !== before[i]) note(id, `changed||${i}`);
+  });
+}
 emit("ready", "", "");
 const rl = createInterface({ input: process.stdin, terminal: false });
 for await (const line of rl) {
@@ -1153,10 +1212,16 @@ for await (const line of rl) {
     emit(id, "range", hex(String(e.message)));
     continue;
   }
+  const before = watch ? types.map((t, i) => held(t, args[i])) : [];
   let r;
   try {
     r = fn(...args);
+    if (watch) noteChanged(id, before, args);
   } catch (e) {
+    if (watch) {
+      noteChanged(id, before, args);
+      if (ret.k !== "res") notePlace(id, e);
+    }
     if (ret.k === "res") {
       // A throw is the original's error: a Result port answers Err(_).
       try {

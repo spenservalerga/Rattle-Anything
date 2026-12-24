@@ -210,7 +210,8 @@ def seed(tool, work):
 
 
 class Terminal:
-    def __init__(self, columns, rows, size=17):
+    def __init__(self, columns, rows, size=17, diffs=True):
+        self.diffs = diffs
         self.columns, self.rows = columns, rows
         self.font, self.bold = font(size), font(size, bold=True)
         self.cell = self.font.getlength("M")
@@ -226,6 +227,10 @@ class Terminal:
         for word, colour in (("pass", GREEN), ("FAIL", RED), ("Gate passed", GREEN), ("Gate not passed", RED)):
             if text.startswith(word):
                 return [(word, colour, True), (text[len(word) :], INK, False)]
+        if text.startswith("## "):
+            return [(text, INK, True)]
+        if not self.diffs and text.startswith("- "):
+            return [(text, INK, False)]
         if text.startswith("+"):
             return [(text, RED, False)]
         if text.startswith("-"):
@@ -346,7 +351,7 @@ def museum(tool, work):
 
 
 def still(tool, name, command, lines):
-    t = Terminal(76, len(lines) + 1)
+    t = Terminal(max(76, *map(len, lines)), len(lines) + 1, diffs=False)
     t.add("$ rattle-anything " + command)
     for l in lines:
         t.add(l)
@@ -358,6 +363,13 @@ def still(tool, name, command, lines):
 def utf8(tool, work):
     lines = run(tool, "gate", work / "examples/ports/utf8-rt", "--runner", "rattle")
     still(tool, "utf8", "gate examples/ports/utf8-rt", lines)
+
+
+def bugs(tool, work):
+    port = work / "average-rt"
+    run(tool, "bridge", EXAMPLES / "originals/average.c", "average", "--out", port)
+    lines = run(tool, "bugs", port)
+    still(tool, "bugs", "bugs rattle/average-rt", lines[: lines.index("## What should the port do there?")])
 
 
 def snake(tool, work):
@@ -376,6 +388,7 @@ PICTURES = {
     "gate": gate,
     "museum": museum,
     "utf8": utf8,
+    "bugs": bugs,
     "snake": snake,
 }
 

@@ -1347,6 +1347,10 @@ fn task(project: &Project, sig: &Signature) -> String {
     );
     let _ = writeln!(
         s,
+        "rattle-anything bugs .              # where the original goes wrong: show the user, who decides what the port does"
+    );
+    let _ = writeln!(
+        s,
         "rattle-anything diff . --runner preview   # seconds: behavior only, contracts stripped"
     );
     let _ = writeln!(

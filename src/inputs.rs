@@ -588,6 +588,34 @@ pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec
     out
 }
 
+/// Lists with each edge of their elements inside, which `generate` leaves to chance: alone, twice, and before
+/// and after a plain one. Every other argument is as plain as it gets.
+pub fn edges_in_lists(sig: &Signature, opts: &Options) -> Vec<Vec<Value>> {
+    let plain: Vec<Value> = sig
+        .params
+        .iter()
+        .map(|p| edge_values(&p.ty, opts).swap_remove(0))
+        .collect();
+    let mut out = Vec::new();
+    for (i, p) in sig.params.iter().enumerate() {
+        let mut ty = &p.ty;
+        while let Ty::Ref(t) | Ty::Option(t) = ty {
+            ty = t;
+        }
+        let Ty::List { elem, .. } = ty else { continue };
+        let edges = edge_values(elem, opts);
+        for x in &edges {
+            let one = &edges[1.min(edges.len() - 1)];
+            for list in [vec![x], vec![x, x], vec![x, one], vec![one, x]] {
+                let mut args = plain.clone();
+                args[i] = Value::Array(list.into_iter().cloned().collect());
+                out.push(args);
+            }
+        }
+    }
+    out
+}
+
 /// Small changes to recorded inputs: one argument nudged at a time.
 pub fn perturb(
     sig: &Signature,
@@ -684,6 +712,108 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
         }
         _ => random_value(ty, rng, opts),
     }
+}
+
+/// Smaller values of the type, smallest first, to find the plainest input that still does something.
+pub fn smaller(ty: &Ty, v: &Value) -> Vec<Value> {
+    // A few elements of a long list are enough for one step.
+    const EACH: usize = 12;
+    let shorter = |n: usize| -> Vec<(usize, usize)> {
+        let mut cuts = vec![(0, n)];
+        if n > 1 {
+            cuts.extend([(n / 2, n), (0, n / 2)]);
+        }
+        cuts.extend((0..n.min(EACH)).map(|i| (i, i + 1)));
+        cuts
+    };
+    let each = |items: &[Value], ty: &dyn Fn(usize) -> Ty| -> Vec<Value> {
+        let mut out = Vec::new();
+        for (i, x) in items.iter().enumerate().take(EACH) {
+            for y in smaller(&ty(i), x) {
+                let mut items = items.to_vec();
+                items[i] = y;
+                out.push(Value::Array(items));
+            }
+        }
+        out
+    };
+    let mut out: Vec<Value> = match (ty, v) {
+        (Ty::Int(_), Value::Number(n)) => {
+            let x: i128 = n.to_string().parse().unwrap_or(0);
+            // Toward 0 by all of it, half of it, a quarter of it and so on, down to 1.
+            let mut out = Vec::new();
+            let mut step = x;
+            while step != 0 {
+                out.push(int_value(x - step));
+                step /= 2;
+            }
+            out
+        }
+        (Ty::Bool, Value::Bool(true)) => vec![Value::Bool(false)],
+        (Ty::F64, v) => match wire::f64_of(v) {
+            Ok(x) if x != 0.0 => [0.0, 1.0, x.trunc(), (x / 2.0).trunc()]
+                .into_iter()
+                .filter(|y| y.abs() < x.abs() || (y.abs() == x.abs() && x < 0.0 && *y > x))
+                .map(wire::f64_value)
+                .collect(),
+            _ => vec![],
+        },
+        (Ty::Char, Value::String(s)) if s != "a" => vec!["a".into()],
+        (Ty::Str { .. }, Value::String(s)) => {
+            let chars: Vec<char> = s.chars().collect();
+            let mut out: Vec<Value> = Vec::new();
+            for (a, b) in shorter(chars.len()) {
+                let rest = chars[..a].iter().chain(&chars[b..]);
+                out.push(rest.collect::<String>().into());
+            }
+            for i in 0..chars.len().min(EACH) {
+                if chars[i] != 'a' {
+                    let mut plain = chars.clone();
+                    plain[i] = 'a';
+                    out.push(plain.into_iter().collect::<String>().into());
+                }
+            }
+            out.retain(|x| x != v);
+            out
+        }
+        (Ty::List { elem, .. }, Value::Array(items)) => {
+            let mut out: Vec<Value> = if items.is_empty() {
+                vec![]
+            } else {
+                shorter(items.len())
+                    .into_iter()
+                    .map(|(a, b)| Value::Array([&items[..a], &items[b..]].concat()))
+                    .collect()
+            };
+            out.extend(each(items, &|_| (**elem).clone()));
+            out
+        }
+        (Ty::Array { elem, .. }, Value::Array(items)) => each(items, &|_| (**elem).clone()),
+        (Ty::Tuple(ts), Value::Array(items)) if items.len() == ts.len() => {
+            each(items, &|i| ts[i].clone())
+        }
+        (Ty::Option(inner), v) if !v.is_null() => {
+            let mut out = vec![Value::Null];
+            out.extend(smaller(inner, v));
+            out
+        }
+        (Ty::Struct { fields, .. }, Value::Object(map)) => fields
+            .iter()
+            .flat_map(|(f, t)| {
+                let old = map.get(f).cloned().unwrap_or(Value::Null);
+                smaller(t, &old).into_iter().map(|x| {
+                    let mut m = map.clone();
+                    m.insert(f.clone(), x);
+                    Value::Object(m)
+                })
+            })
+            .collect(),
+        (Ty::Ref(t), v) => smaller(t, v),
+        _ => vec![],
+    };
+    let mut seen = HashSet::new();
+    out.retain(|x| x != v && seen.insert(x.to_string()));
+    out
 }
 
 /// Other values of the type, near `v` or as plain as a lazy program's: what a wrong answer looks like.
@@ -1062,5 +1192,41 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         for args in generate(&sig, 300, 3, &Options::default()) {
             assert!(!wire::f64_of(&args[0]).unwrap().is_nan());
         }
+    }
+
+    #[test]
+    fn smaller_values_end() {
+        let sig = Signature::parse("fn f(a: &[i32], s: &str, t: (u8, Option<i64>), x: f64) -> u8")
+            .unwrap();
+        for args in generate(&sig, 60, 5, &Options::default()) {
+            for (p, v) in sig.params.iter().zip(args) {
+                // The first of them again and again gets to nothing, and the last of them too.
+                for last in [false, true] {
+                    let mut v = v.clone();
+                    let mut steps = 0;
+                    loop {
+                        let mut less = smaller(&p.ty, &v);
+                        for x in &less {
+                            wire::encode(&p.ty, x).unwrap();
+                        }
+                        let Some(x) = (if last {
+                            less.pop()
+                        } else {
+                            less.drain(..).next()
+                        }) else {
+                            break;
+                        };
+                        v = x;
+                        steps += 1;
+                        assert!(steps < 20_000, "{v}");
+                        if steps > 200 && last {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let got = smaller(&Ty::Int(IntKind::I32), &Value::from(-5));
+        assert_eq!(got, [0, -3, -4].map(Value::from));
     }
 }

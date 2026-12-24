@@ -1,6 +1,7 @@
 //! Rattle Anything: port code to Rattle, check it against the original, and gate on proofs.
 
 mod analyze;
+mod bugs;
 mod check;
 mod doctor;
 mod domain;
@@ -152,6 +153,23 @@ enum Cmd {
         /// string (repeatable). The first keeps the run with no arguments as a list of its own.
         #[arg(long = "args", allow_hyphen_values = true)]
         program_args: Vec<String>,
+    },
+    /// Find where the original itself goes wrong, which a port would copy: crashes, endless loops, numbers that wrap around,
+    /// and in C, memory errors. For you to decide what the port does there.
+    Bugs {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// How many new inputs to try, besides the recorded ones.
+        #[arg(long, default_value_t = 300)]
+        cases: usize,
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Real inputs to try too: a JSONL file with one JSON array of arguments per line.
+        #[arg(long)]
+        inputs: Option<PathBuf>,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Replay the recording against the port and show where they differ.
     Diff {
@@ -497,6 +515,19 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let seed = seed.unwrap_or(p.manifest.seed);
             check::each_unit(&p, unit.as_deref(), |v| {
                 check::record(v, cases, seed, inputs.as_deref())
+            })?
+        }
+        Cmd::Bugs {
+            dir,
+            cases,
+            seed,
+            inputs,
+            unit,
+        } => {
+            let p = Project::load(&dir)?;
+            let seed = seed.unwrap_or(p.manifest.seed);
+            check::each_unit(&p, unit.as_deref(), |v| {
+                bugs::bugs(v, cases, seed, inputs.as_deref())
             })?
         }
         Cmd::Diff { dir, runner, unit } => {
