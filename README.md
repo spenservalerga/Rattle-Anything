@@ -148,7 +148,7 @@ Gate for `larger` at L3 correct: always returns, and its result meets the spec
 
 pass  level     claims L3 correct, the source reaches L3 correct (#[total] with an ensures clause)
 pass  lint      no Rattle traps that the gate refuses
-pass  contract  unchanged since the user locked it
+pass  contract  unchanged since it was locked. Not signed, so this can't tell who locked it
 pass  recorded  120/120 match
 pass  domain    every recorded input is in the port's domain
 pass  held-out  100/100 fresh and perturbed inputs match
@@ -242,9 +242,9 @@ turns those warnings into checks:
   and `lemmas/`. It also covers the original: its file, function and command. Afterwards the
   gate refuses any change, an edit to the lock itself included, and shows the diff. Every
   level that proves something (L1 and up) needs a lock. Locking is your decision: the MCP
-  server has no tool for it. The lock isn't a signature, though: anyone who can write
-  `rattle-anything.json` can run `contract lock`, so review changes to it like code.
-  Of an original's files it covers the one you named, not the others of its package.
+  server has no tool for it. The lock alone doesn't say who made it: anyone who can write
+  `rattle-anything.json` can run `contract lock`, so review changes to it like code, or
+  [sign it](#a-lock-that-only-you-can-make). Of an original's files it covers the one you named, not the others of its package.
 - **Recording.** The gate asks the original for every recorded answer again, so an edited or
   outdated recording fails.
 - **Generated build files.** The gate takes only the build files and harness that the tool
@@ -292,6 +292,48 @@ turns those warnings into checks:
 model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) says that some
 checks only run on a whole program, so a library that builds can still have a false contract.
 Rely on a port's contract from a program that Rattle verified.
+
+### A lock that only you can make
+
+An agent that can edit a port can also lock an easier contract. It can't sign one, if you keep your key from it:
+
+```sh
+rattle-anything contract sign rattle/clamp-rt --key ~/.ssh/id_ed25519      # you agree, with your SSH key
+rattle-anything gate rattle/clamp-rt --signers ~/.config/rattle-anything/signers
+```
+
+You sign the whole contract, its level, what it is compared with and all that you accepted. `signers` holds the public
+keys that you trust, one to a line, such as your `id_ed25519.pub`, or OpenSSH's own `allowed_signers` format. With it,
+the gate refuses a lock that none of those keys signed. `RATTLE_ANYTHING_SIGNERS` names the file for every command, the
+MCP server included. The tool refuses a list inside the port's own repository, since whoever edits the port could edit
+that too.
+
+What makes it worth something is where the key and the list are:
+
+- **A key that the agent can't use.** One in a security key asks for your touch (`ssh-keygen -t ed25519-sk`). One with a
+  passphrase asks for that, but not while `ssh-agent` holds it. An agent that runs as you can use any other.
+- **A gate that the agent doesn't run.** On its own machine it could change the list, the variable or this tool. In CI,
+  take the list from the repository's settings, and review changes to the workflow itself:
+
+  ```yaml
+  - run: |
+      echo "$KEYS" > "$RUNNER_TEMP/signers"
+      rattle-anything gate rattle/clamp-rt --runner rattle --signers "$RUNNER_TEMP/signers"
+    env:
+      KEYS: ${{ vars.RATTLE_SIGNERS }}
+  ```
+
+For a key on another device, print the text with `contract sign DIR --print > lock.txt`, sign it there with
+`ssh-keygen -Y sign -n rattle-anything -f KEY lock.txt`, and bring the signature back with
+`contract sign DIR --signature lock.txt.sig`. All of this needs OpenSSH 8.1 or later.
+
+A signature doesn't expire. Someone could put back an older contract that you signed for the same function, which your
+repository's history shows.
+
+### What a port rests on
+
+`rattle-anything trust DIR` is one page on that: what Rattle proved, what only tests show, what a person agreed to and
+signed, and what is taken on trust. It says so if anything changed since the last gate.
 
 ## Runners
 
@@ -341,8 +383,10 @@ the parts that matter.
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
+| `contract sign [DIR] --key KEY` | Signs the lock with your SSH key. `--print` and `--signature FILE` are for a key on another device. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
-| `gate [DIR]` | Decides whether the port is done. |
+| `gate [DIR] [--signers FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
+| `trust [DIR] [--signers FILE]` | One page on what the port's proofs rest on, and what they don't cover. |
 | `improve [DIR] [--at ARGS] [--note TEXT] [--with CMD] [--rounds N]` | Judges a rewrite of a proved port: keeps it if the whole gate passes and it is faster, and puts the last proved version back if not. Alone, it shows every try so far. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |

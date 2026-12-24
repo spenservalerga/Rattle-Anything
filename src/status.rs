@@ -93,7 +93,13 @@ pub fn status(project: &Project) -> Result<Report> {
     }
     text.push('\n');
     let lock_text = match &lock {
-        Some(LockState::Matches) => "locked, unchanged".to_string(),
+        Some(LockState::Matches) => {
+            match crate::sign::check(project, crate::sign::signers(None).as_deref()) {
+                Ok(s) if s.ok => format!("locked, unchanged. {}", s.text),
+                Ok(s) => format!("NOT AGREED: {}", s.text),
+                Err(e) => format!("locked, unchanged, but its signature can't be checked: {e:#}"),
+            }
+        }
         Some(LockState::Changed { .. }) => {
             "CHANGED since the lock: only the user relocks (`contract check` shows how)".into()
         }

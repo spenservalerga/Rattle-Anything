@@ -458,6 +458,236 @@ fn the_lock_covers_the_original_and_itself() {
     assert_eq!(gate_steps(&port)["contract"].0, "fail");
 }
 
+/// A new key pair in `dir`, with no passphrase.
+fn ssh_key(dir: &Path, name: &str) -> PathBuf {
+    let key = dir.join(name);
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    key
+}
+
+#[test]
+fn a_signed_lock_shows_who_agreed() {
+    // It has no --version, but only has to start.
+    if !has("rustc") || Command::new("ssh-keygen").arg("-?").output().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(&tmp.path().join("repo"));
+    std::fs::create_dir(tmp.path().join("repo/.git")).unwrap();
+    let mine = ssh_key(tmp.path(), "mine");
+    let theirs = ssh_key(tmp.path(), "theirs");
+    let signers = tmp.path().join("mine.pub");
+    let signers = signers.to_str().unwrap();
+    let manifest = port.join("rattle-anything.json");
+    let sign = |key: &Path| {
+        run(
+            &["contract", "sign", ".", "--key", key.to_str().unwrap()],
+            &port,
+        )
+    };
+    let check = |keys: &str| {
+        let o = run(&["contract", "check", ".", "--signers", keys], &port);
+        (o.status.success(), text(&o))
+    };
+    let refused = |why: &str| {
+        let (ok, said) = check(signers);
+        assert!(!ok && said.contains(why), "{why}: {said}");
+    };
+
+    // Without a list of keys all goes on as before, but it says what it can't tell.
+    let o = run(&["contract", "check", "."], &port);
+    assert!(o.status.success() && text(&o).contains("can't tell who locked it"));
+    refused("Not signed, and you asked for a signature");
+
+    let o = sign(&mine);
+    assert!(o.status.success(), "{}", text(&o));
+    let (ok, said) = check(signers);
+    assert!(
+        ok && said.contains("Signed by ED25519 key SHA256:"),
+        "{said}"
+    );
+    let o = run(&["contract", "check", "."], &port);
+    assert!(o.status.success() && text(&o).contains("didn't check by whom"));
+    let signed = std::fs::read_to_string(&manifest).unwrap();
+
+    // The gate asks too, and so does the environment.
+    let steps = |keys: &str| {
+        let o = bin()
+            .args(["gate", ".", "--runner", "preview", "--json"])
+            .env("RATTLE_ANYTHING_SIGNERS", keys)
+            .current_dir(&port)
+            .output()
+            .unwrap();
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let s = v["result"]["steps"].as_array().unwrap().iter();
+        let s = s.clone().find(|s| s["name"] == "contract").unwrap().clone();
+        (s["status"].clone(), s["detail"].to_string())
+    };
+    assert_eq!(steps(signers).0, "pass");
+    let other = tmp.path().join("theirs.pub");
+    let (status, detail) = steps(other.to_str().unwrap());
+    assert!(
+        status == "fail" && detail.contains("isn't among the keys"),
+        "{detail}"
+    );
+
+    // Another contract, locked again: the lock alone takes it, and the signature is gone.
+    let lib = port.join("src/lib.rt");
+    let honest = std::fs::read_to_string(&lib).unwrap();
+    replace(&lib, "    ensures", "    requires { x < x }\n    ensures");
+    assert!(run(&["contract", "lock", "."], &port).status.success());
+    assert!(run(&["contract", "check", "."], &port).status.success());
+    refused("Not signed");
+    // With the old signature put back.
+    let old: Value = serde_json::from_str(&signed).unwrap();
+    let mut now: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    now["lock"]["signature"] = old["lock"]["signature"].clone();
+    std::fs::write(&manifest, now.to_string()).unwrap();
+    refused("The signature is of another contract");
+    // Or signed by someone else.
+    assert!(sign(&theirs).status.success());
+    refused("isn't among the keys that you trust");
+    std::fs::write(&lib, &honest).unwrap();
+
+    // A lower level claims less, though the lock is the same.
+    std::fs::write(&manifest, &signed).unwrap();
+    assert!(check(signers).0);
+    let mut low = old.clone();
+    low["level"] = "total".into();
+    std::fs::write(&manifest, low.to_string()).unwrap();
+    assert!(run(&["contract", "check", "."], &port).status.success());
+    refused("The signature is of another contract, level");
+    // At L0, where the gate needs no lock, it still needs the signature that was asked for.
+    low["level"] = "safe".into();
+    low["lock"] = Value::Null;
+    std::fs::write(&manifest, low.to_string()).unwrap();
+    refused("NOT LOCKED, so nobody signed it");
+    assert_eq!(steps(signers).0, "fail");
+    std::fs::write(&manifest, &signed).unwrap();
+
+    // A list of keys beside the port could be the agent's, by a link too.
+    let inside = port.join("signers");
+    std::fs::copy(signers, &inside).unwrap();
+    refused_list(&check(inside.to_str().unwrap()));
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        refused_list(&check(link.to_str().unwrap()));
+        let link = port.join("link");
+        std::os::unix::fs::symlink(signers, &link).unwrap();
+        refused_list(&check(link.to_str().unwrap()));
+    }
+
+    // Signed elsewhere: the text goes there, and the signature comes back.
+    std::fs::write(&manifest, &signed).unwrap();
+    assert!(run(&["contract", "lock", "."], &port).status.success());
+    let o = run(&["contract", "sign", ".", "--print"], &port);
+    let statement = tmp.path().join("statement");
+    std::fs::write(&statement, &o.stdout).unwrap();
+    let made = |namespace: &str| {
+        let _ = std::fs::remove_file(tmp.path().join("statement.sig"));
+        let o = Command::new("ssh-keygen")
+            .args(["-Y", "sign", "-n", namespace, "-f"])
+            .args([&mine, &statement])
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let sig = tmp.path().join("statement.sig");
+        run(
+            &[
+                "contract",
+                "sign",
+                ".",
+                "--signature",
+                sig.to_str().unwrap(),
+            ],
+            &port,
+        )
+    };
+    // One made for something else doesn't count.
+    let o = made("git");
+    assert!(!o.status.success() && text(&o).contains("isn't a signature of this lock"));
+    refused("Not signed");
+    assert!(made("rattle-anything").status.success());
+    assert!(check(signers).0);
+
+    // OpenSSH's own format names who it is.
+    let public = std::fs::read_to_string(tmp.path().join("mine.pub")).unwrap();
+    let named = tmp.path().join("named");
+    std::fs::write(&named, format!("sam@example.com {public}")).unwrap();
+    let (ok, said) = check(named.to_str().unwrap());
+    assert!(
+        ok && said.contains("Signed by sam@example.com, ED25519"),
+        "{said}"
+    );
+
+    // Nothing to sign while the contract differs from its lock.
+    replace(&lib, "    ensures", "    requires { x < x }\n    ensures");
+    let o = sign(&mine);
+    assert!(!o.status.success() && text(&o).contains("no valid lock to sign"));
+}
+
+fn refused_list((ok, said): &(bool, String)) {
+    assert!(
+        !ok && said.contains("in the port's own repository"),
+        "{said}"
+    );
+}
+
+#[test]
+fn trust_says_what_a_port_rests_on() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let _ = std::fs::remove_file(port.join(".rattle-anything/gate.json"));
+    let page = || {
+        let o = run(&["trust", "."], &port);
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    let said = page();
+    for part in [
+        "Nothing here was checked on this machine yet",
+        "What the proofs are to show",
+        "on 120 recorded inputs",
+        "locked and unchanged. Not signed",
+        "assumed without proof: none",
+        "What is taken on trust",
+        "runs out of stack",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    // A preview proves nothing, and the page doesn't say that it did.
+    run(&["gate", ".", "--runner", "preview"], &port);
+    let said = page();
+    assert!(said.contains("The proofs aren't checked"), "{said}");
+    // A gate that passed says nothing about a file that changed after it.
+    let state = port.join(".rattle-anything/gate.json");
+    let passed =
+        r#"{"passed": true, "steps": [{"name": "proofs", "status": "pass", "detail": ""}]}"#;
+    std::fs::write(&state, passed).unwrap();
+    let said = page();
+    assert!(said.contains("last gate on this machine passed"), "{said}");
+    assert!(said.contains("## What Rattle proved"), "{said}");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    replace(&port.join("src/lib.rt"), "x", "x");
+    let said = page();
+    assert!(
+        said.contains("Something changed since the last gate"),
+        "{said}"
+    );
+    assert!(said.contains("What the proofs are to show"), "{said}");
+}
+
 #[test]
 fn an_edited_recording_fails_the_gate() {
     if !has("rustc") {

@@ -45,7 +45,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "goals", "description": "List what Rattle can't prove yet in the port, in seconds. With `function`, that function's goals whole, with the facts they may use and how to answer them. Not a verdict: only the gate is.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "function": {"type": "string"}}, "required": ["dir"]}},
-        {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking is the user's decision and has no tool.",
+        {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking and signing are the user's decision and have no tool.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "review", "description": "The port's contract in plain words, for the user to read before they lock it: what each clause promises, the original's answers to a few inputs, and wrong answers that Rattle proves the contract would still accept. It says which clauses still need words, which you write as a comment above each. Show the user its text whole.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit}, "required": ["dir"]}},
@@ -58,6 +58,8 @@ fn tools() -> Value {
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "level": {"type": "string"}}, "required": ["dir", "level"]}},
         {"name": "status", "description": "Where a port stands: each unit's recording and port, the last diff and gate, the contract lock, and the next step.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
+        {"name": "trust", "description": "One page on what the port's proofs rest on: what Rattle proved, what only tests show, what a person agreed to and signed, and what is taken on trust. Show the user its text whole.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "doctor", "description": "Check the tools this machine has for recording, previews and Rattle builds.",
          "inputSchema": {"type": "object", "properties": {"dir": {"type": "string"}}}},
@@ -195,7 +197,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
         }
         "lint" => lint::report(&project(args)?),
         "goals" => crate::goals::goals(&project(args)?, s(args, "function")),
-        "contract" => gate::show(&project(args)?),
+        "contract" => gate::show(&project(args)?, crate::sign::signers(None).as_deref()),
         "review" => crate::review::review(&project(args)?, s(args, "unit")),
         "mutate" => {
             let p = project(args)?;
@@ -237,6 +239,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                     runner: r,
                     held_out: n(args, "held_out").unwrap_or(100) as usize,
                     accept_excluded: None,
+                    signers: crate::sign::signers(None),
                 },
             )
         }
@@ -250,6 +253,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             }
             gate::set_level(&mut p, to)
         }
+        "trust" => crate::trust::trust(&project(args)?, crate::sign::signers(None).as_deref()),
         "status" => crate::status::status(&project(args)?),
         "doctor" => Ok(doctor::doctor(s(args, "dir").map(Path::new))),
         "explain" => {
