@@ -1,0 +1,112 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+from Rattle.port.crate.given use
+    blank-given, data_bytes-given, drawn-given, generator-given, line_penalty-given, penalty-given, qr-given,
+    stir-given, sum-given, sums-given, times-given, words-given
+from Rattle.port.crate.proofs.Picture use Drawn, steps
+use Rattle.port.specs as specs
+
+abbrev pub times {𝓁} : times-given {𝓁, _}
+times = record {
+  loop-n = λ now. (now.n ≤ 8) × (now.out ≡ specs.steps.scaled now.n now.a now.b);
+  loop-n-measure = λ now. 8 - now.n;
+}
+
+-- What is done, and what is left, is all of it.
+abbrev pub stir {𝓁} : stir-given {𝓁, _}
+stir = record {
+  loop-i = λ now. (now.i ≤ length now.rest.now)
+    × (now.out ++ specs.steps.stir now.factor (drop now.i now.rest.now) (drop now.i now.by.now)
+        ≡ specs.steps.stir now.factor now.rest.now now.by.now);
+  loop-i-measure = λ now. length now.rest - now.i;
+}
+
+abbrev pub generator {𝓁} : generator-given {𝓁, _}
+generator = record {
+  loop-i = λ now. (now.i ≤ now.count) × (now.out ≡ specs.each now.i (λ i. cond (eqb (i + 1) now.count) 1 0));
+  loop-i-measure = λ now. now.count - now.i;
+  loop-n = λ now. (now.n ≤ now.count) × (now.out ≡ specs.steps.generator now.count now.n)
+    × (now.root ≡ specs.doubles now.n 1);
+  loop-n-measure = λ now. now.count - now.n;
+}
+
+abbrev pub sum {𝓁} : sum-given {𝓁, _}
+sum = record {
+  loop-i = λ now. (now.i ≤ length now.by.now) × (now.rest ≡ specs.each now.i (λ _. 0));
+  loop-i-measure = λ now. length now.by - now.i;
+  loop-k = λ now. (now.k ≤ now.long) × (length now.rest ≡ length now.by.now)
+    × (now.rest ≡ specs.steps.divided now.by.now (specs.each (length now.by.now) (λ _. 0))
+        (specs.each now.k (λ i. get_or now.bytes.now (now.from + i) 0)));
+  loop-k-measure = λ now. now.long - now.k;
+}
+
+abbrev pub sums {𝓁} : sums-given {𝓁, _}
+sums = record {
+  loop-block = λ now. (now.block ≤ now.turns) × (now.from ≡ specs.steps.start now.level now.version now.block)
+    × (now.out ≡ specs.steps.sums now.bytes.now now.level now.version now.block);
+  loop-block-measure = λ now. now.turns - now.block;
+}
+
+abbrev pub data_bytes {𝓁} : data_bytes-given {𝓁, _}
+data_bytes = record {
+  loop-i = λ now. (now.i ≤ now.total) × (now.frame ≡ specs.steps.framed now.version now.text.now)
+    × (now.out ≡ specs.each now.i
+        (specs.steps.filled now.version (length now.text.now) (specs.steps.framed now.version now.text.now)));
+  loop-i-measure = λ now. now.total - now.i;
+}
+
+abbrev pub words {𝓁} : words-given {𝓁, _}
+words = record {
+  loop-k = λ now. (now.k ≤ specs.room now.version)
+    × (now.out ≡ specs.each now.k (specs.steps.word now.bytes.now now.after now.level now.version));
+  loop-k-measure = λ now. specs.room now.version - now.k;
+}
+
+abbrev pub blank {𝓁} : blank-given {𝓁, _}
+blank = record {
+  loop-i = λ now. (now.i ≤ now.size * now.size)
+    × (now.dots ≡ specs.each now.i (specs.steps.blank_dot now.version now.level now.mask));
+  loop-i-measure = λ now. now.size * now.size - now.i;
+}
+
+abbrev pub drawn {𝓁} : drawn-given {𝓁, _}
+drawn = record {
+  loop-i = λ now. (now.i ≤ steps now.version) × (now.n ≤ now.i) × specs.Plain now.dots
+    × Drawn (specs.steps.blank now.version now.level now.mask) now.dots now.words.now now.version now.mask now.i now.n;
+  loop-i-measure = λ now. steps now.version - now.i;
+}
+
+abbrev pub line_penalty {𝓁} : line_penalty-given {𝓁, _}
+line_penalty = record {
+  loop-i = λ now. now.i ≤ now.size;
+  loop-i-measure = λ now. now.size - now.i;
+}
+
+abbrev pub penalty {𝓁} : penalty-given {𝓁, _}
+penalty = record {
+  loop-y = λ now. now.y ≤ now.size;
+  loop-y-measure = λ now. now.size - now.y;
+  loop-x = λ now. (now.x ≤ now.size) × (now.y < now.size);
+  loop-x-measure = λ now. now.size - now.x;
+}
+
+abbrev pub qr {𝓁} : qr-given {𝓁, _}
+qr = record {
+  -- No version before this one has room.
+  loop-version = λ now. (0 < now.version) × (now.version ≤ 11)
+    × (specs.first 10 now.level 1 (length now.text.now)
+        ≡ specs.first (11 - now.version) now.level now.version (length now.text.now));
+  loop-version-measure = λ now. 11 - now.version;
+  -- The best so far is a finished picture, with one of the masks.
+  loop-mask = λ now. (now.mask ≤ 8)
+    × ((mask : ℕ) × (mask < 8) × specs.steps.Finished now.best now.words now.version now.level mask);
+  loop-mask-measure = λ now. 8 - now.mask;
+}

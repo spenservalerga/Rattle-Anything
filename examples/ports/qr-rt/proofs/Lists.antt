@@ -1,0 +1,49 @@
+-- Lists that are made one number after another.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use each
+from native.List use ext_get_or, get_or, get_or-append, get_or-append_right, length, length-append
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub below_or_same : (i n : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+below_or_same i n less = grind
+
+pub length-each : (n : ℕ) (f : ℕ → ℕ) → length (each n f) ≡ n
+unfolding each
+length-each zero f = refl
+length-each (suc n) f = omega (length-append (each n f) [ f n ], length-each n f)
+
+pub get_or-each : (n : ℕ) (f : ℕ → ℕ) (i : ℕ) → i < n → get_or (each n f) i 0 ≡ f i
+unfolding each
+get_or-each zero f i less = absurd omega
+get_or-each (suc n) f i less = elim (below_or_same i n less) [
+  | inl before ↦
+    get_or-append (each n f) [ f n ] 0 i (omega (before, length-each n f)) ∙ get_or-each n f i before
+  | inr same ↦
+    let at_end : i - length (each n f) ≡ 0 = omega (same, length-each n f) in
+    get_or-append_right (each n f) [ f n ] 0 i (omega (same, length-each n f))
+    ∙ ap (λ k. get_or [ f n ] k 0) at_end ∙ ap f (sym same)
+]
+
+pub each-next : (n : ℕ) (f : ℕ → ℕ) → each (n + 1) f ≡ each n f ++ [ f n ]
+unfolding each
+each-next n f = let is : n + 1 ≡ suc n = omega in ap (λ k. each k f) is
+
+-- A list that has the right length and the right numbers is that list.
+pub each-is : (list : List ℕ) (n : ℕ) (f : ℕ → ℕ) → length list ≡ n → ((i : ℕ) → i < n → get_or list i 0 ≡ f i)
+    → list ≡ each n f
+each-is list n f long same =
+    ext_get_or 0 list (each n f) (long ∙ sym (length-each n f))
+      (λ i less. same i (omega (less, long)) ∙ sym (get_or-each n f i (omega (less, long))))
+
+pub each-same : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → each n f ≡ each n g
+each-same n f g same = each-is (each n f) n g (length-each n f) (λ i less. get_or-each n f i less ∙ same i less)
+
+pub each-append : (m n : ℕ) (f : ℕ → ℕ) → each (m + n) f ≡ each m f ++ each n (λ i. f (m + i))
+unfolding each
+each-append m zero f = let is : m + 0 ≡ m = omega in ap (λ k. each k f) is ∙ sym (append-nil (each m f))
+each-append m (suc n) f =
+    let is : m + suc n ≡ suc (m + n) = omega in
+    ap (λ k. each k f) is ∙ ap (λ list. list ++ [ f (m + n) ]) (each-append m n f)
+    ∙ append_assoc (each m f) (each n (λ i. f (m + i))) [ f (m + n) ]

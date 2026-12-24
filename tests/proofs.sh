@@ -66,6 +66,9 @@ grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that o
 # Fails on more than four billion untouched blocks in a row.
 check world-rt 's/((end - i) as u64).ilog2()/((end - i) as u32).ilog2()/' 'goal cast-k'
 grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# Two digits swapped in one of 32 numbers, which few texts need: readers can't read their codes.
+check qr-rt 's/0x4AA0/0x4A0A/' 'formats (8 \* known.args.level + known.args.mask)'
+grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"

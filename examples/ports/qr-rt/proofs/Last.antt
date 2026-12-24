@@ -1,0 +1,196 @@
+-- The drawing loop and the search for a version, step by step.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    Colored, Plain, Sound, across, bit, blocks, checks, color, dark, dot, down, first, mask_of, read, fits, fixed, held, room, side, smallest,
+    turned
+from Rattle.port.specs.Steps use Finished, blank, blank_dot, data_bytes, filled, framed, sums, word, words
+from Rattle.port.crate.proofs.Lists use length-each
+from Rattle.port.crate.proofs.Picture use
+    Drawn, bit_of, drawn_fixed, drawn_free, drawn_none, drawn_whole, half_side, side_is, spot, spot-small,
+    spot_inside, steps, steps_are
+from Rattle.port.crate.proofs.Walk use parts
+from Rattle.port.crate.proofs.Whole use blank-dot, blank-plain, level_mask, plain-set, right_reads, right_sound
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or, length, set
+from std.Bool use Bool, cond, false, true
+from std.Logic use ◌≢◌
+from std.List use List, [], ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What is true before each step.
+abbrev pub Going : (picture words : List ℕ) (version level mask i n : ℕ) → Type 0
+Going picture words version level mask i n =
+    (i ≤ steps version) × (n ≤ i) × Plain picture × Drawn (blank version level mask) picture words version mask i n
+
+pub going_none : (words : List ℕ) (version level mask : ℕ) → Going (blank version level mask) words version level mask 0 0
+going_none words version level mask =
+    (omega, omega, blank-plain version level mask, drawn_none (blank version level mask) words version mask)
+
+pub length-blank : (version level mask : ℕ) → length (blank version level mask) ≡ side version * side version
+unfolding blank
+length-blank version level mask = length-each (side version * side version) (blank_dot version level mask)
+
+next_is : (i : ℕ) → suc i ≡ i + 1
+next_is i = omega
+
+pub going_fixed : (picture words : List ℕ) (version level mask i n : ℕ) → i < steps version
+    → fixed version (across (side version) i) (down (side version) i) ≡ true
+    → Going picture words version level mask i n → Going picture words version level mask (i + 1) n
+going_fixed picture words version level mask i n inside is (_, few, plain, drawn) =
+    (omega inside, omega few, plain,
+      subst (λ k. Drawn (blank version level mask) picture words version mask k n) (next_is i)
+        (drawn_fixed (blank version level mask) picture words version mask i n is drawn))
+
+xor-bits : (a b : ℕ) → a < 2 → b < 2 → bit_xor a b < 2
+xor-bits zero zero one other = omega
+xor-bits zero (suc zero) one other = omega
+xor-bits (suc zero) zero one other = omega
+xor-bits (suc zero) (suc zero) one other = omega
+xor-bits (suc (suc a)) b one other = absurd (omega one)
+xor-bits a (suc (suc b)) one other = absurd (omega other)
+
+dark-small : (is : Bool) → dark is < 2
+unfolding dark
+dark-small true = omega
+dark-small false = omega
+
+pub going_free : (picture next words : List ℕ) (version level mask i n : ℕ) → i < steps version
+    → fixed version (across (side version) i) (down (side version) i) ≡ false
+    → next ≡ set picture (spot version i)
+        (bit_xor (bit_of words n) (dark (turned mask (across (side version) i) (down (side version) i))))
+    → Going picture words version level mask i n → Going next words version level mask (i + 1) (n + 1)
+unfolding bit_of bit
+going_free picture next words version level mask i n inside is made (_, few, plain, drawn) =
+    let turn = dark (turned mask (across (side version) i) (down (side version) i)) in
+    let v = bit_xor (bit_of words n) turn in
+    let small : v < 2 = xor-bits (bit_of words n) turn omega (dark-small _) in
+    (omega inside, omega few,
+      subst Plain (sym made) (plain-set picture (spot version i) v small plain),
+      subst (λ list. Drawn (blank version level mask) list words version mask (i + 1) (n + 1)) (sym made)
+        (subst
+          (λ k. Drawn (blank version level mask) (set picture (spot version i) v) words version mask k (n + 1))
+          (next_is i)
+          (drawn_free (blank version level mask) picture words version mask i n (length-blank version level mask)
+            inside is drawn)))
+
+pub going_whole : (picture words : List ℕ) (version level mask i n : ℕ) → version < 11 → length words ≡ room version
+    → ((k : ℕ) → get_or words k 0 < 256) → steps version ≤ i
+    → Going picture words version level mask i n → Finished picture words version level mask
+going_whole picture words version level mask i n less long small past (inside, _, plain, drawn) =
+    let start = blank version level mask in
+    let all_ : Drawn start picture words version mask (steps version) n =
+      subst (λ k. Drawn start picture words version mask k n) (let is : i ≡ steps version = omega (past, inside) in is) drawn in
+    (all_.0 ∙ length-blank version level mask, plain,
+      (λ x y one other is.
+        all_.3 x y one other is ∙ blank-dot version level mask x y one other
+        ∙ ap (λ b. cond b (color version level mask x y) 0) is),
+      drawn_whole start picture words version mask n less long small all_)
+
+-- No step leaves the picture.
+pub column-fits : (version i size : ℕ) → size ≡ side version → i < steps version
+    → (i % 2 ≤ size - 1 - 2 * (i / (2 * size))) × (1 ≤ size - 1 - 2 * (i / (2 * size)) - i % 2)
+column-fits version i size is inside =
+    let half = half_side version in
+    let same : size ≡ 2 * half + 1 = is ∙ side_is version in
+    let (_, few, _, _) = parts half i (omega (inside, steps_are version)) in
+    let column : i / (2 * size) ≡ i / (2 * (2 * half + 1)) = ap (λ n. i / (2 * n)) same in
+    let big : 1 ≤ half = omega in
+    (omega (same, column, few), omega (same, column, few))
+
+pub spot-inside : (version level mask i n : ℕ) (picture words : List ℕ) → i < steps version
+    → Going picture words version level mask i n → spot version i < length picture
+spot-inside version level mask i n picture words inside (_, _, _, drawn) =
+    let (one, other) = spot-small version i inside in
+    omega (spot_inside (side version) (across (side version) i) (down (side version) i) one other, drawn.0,
+      length-blank version level mask)
+
+-- The search for a version.
+pub first-next : (level version n : ℕ) → version ≤ 10 → fits level version n ≡ false
+    → first (11 - version) level version n ≡ first (11 - (version + 1)) level (version + 1) n
+unfolding first
+first-next level version n less over =
+    let is : 11 - version ≡ suc (11 - (version + 1)) = omega less in
+    ap (λ k. first k level version n) is
+    ∙ ap (λ b. cond b version (first (11 - (version + 1)) level (version + 1) n)) over
+
+pub first-none : (level version n : ℕ) → 10 < version → first (11 - version) level version n ≡ 0
+unfolding first
+first-none level version n past = let is : 11 - version ≡ 0 = omega past in ap (λ k. first k level version n) is
+
+pub first-found : (level version n : ℕ) → version ≤ 10 → fits level version n ≡ true
+    → first (11 - version) level version n ≡ version
+unfolding first
+first-found level version n less enough =
+    let is : 11 - version ≡ suc (10 - version) = omega less in
+    ap (λ k. first k level version n) is
+    ∙ ap (λ b. cond b version (first (10 - version) level (version + 1) n)) enough
+
+pub smallest-is : (level n : ℕ) → level < 4 → smallest level n ≡ first 10 level 1 n
+unfolding smallest
+smallest-is level n less = grind_qf
+
+pub smallest-none : (level n : ℕ) → 3 < level → smallest level n ≡ 0
+unfolding smallest
+smallest-none level n past = grind_qf
+
+pub length-data : (level version : ℕ) (text : List ℕ) → length (data_bytes level version text) ≡ held level version
+unfolding data_bytes
+length-data level version text = length-each (held level version) (filled version (length text) (framed version text))
+
+pub length-words : (level version : ℕ) (bytes : List ℕ) → length (words level version bytes) ≡ room version
+unfolding words
+length-words level version bytes =
+    length-each (room version) (word bytes (sums bytes level version (blocks level version)) level version)
+
+pub small_items : (list : List ℕ) → ((i item : ℕ) → get_elem? list i ≡ some item → item < 256)
+    → (k : ℕ) → get_or list k 0 < 256
+small_items [] small k = omega
+small_items (x ∷ list) small zero = small 0 x refl
+small_items (x ∷ list) small (suc k) = small_items list (λ i item is. small (suc i) item is) k
+
+-- What the port knows of its answer: the version, the mask, and that the picture is finished.
+abbrev pub Answer : (picture text : List ℕ) (level : ℕ) → Type 0
+Answer picture text level =
+    (version mask : ℕ) × (version < 11) × (0 < version) × (level < 4) × (mask < 8)
+    × (smallest level (length text) ≡ version) × (fits level version (length text) ≡ true)
+    × Finished picture (words level version (data_bytes level version text)) version level mask
+
+pub answer : (picture text bytes : List ℕ) (level version mask : ℕ) → version ≤ 10 → 0 < version → level < 4
+    → mask < 8 → first 10 level 1 (length text) ≡ first (11 - version) level version (length text)
+    → fits level version (length text) ≡ true → bytes ≡ words level version (data_bytes level version text)
+    → Finished picture bytes version level mask → Answer picture text level
+answer picture text bytes level version mask most some_ one two so_far enough is finished =
+    (version, mask, omega most, some_, one, two,
+      smallest-is level (length text) one ∙ so_far ∙ first-found level version (length text) most enough, enough,
+      subst (λ bytes. Finished picture bytes version level mask) is finished)
+
+pub answer_size : (picture text : List ℕ) (level : ℕ) → Answer picture text level
+    → (smallest level (length text) ≢ 0)
+      × (length picture ≡ side (smallest level (length text)) * side (smallest level (length text)))
+answer_size picture text level (version, _, _, some_, _, _, is, _, finished) =
+    (λ zero_. omega (some_, is, zero_), finished.0 ∙ λ t. side (sym is t) * side (sym is t))
+
+pub answer_reads : (picture text : List ℕ) (level : ℕ) → ((k : ℕ) → get_or text k 0 < 256)
+    → Answer picture text level → read picture ≡ some text
+answer_reads picture text level small (version, mask, less, some_, one, two, _, enough, finished) =
+    right_reads picture text version level mask less some_ one two small enough finished
+
+pub answer_colors : (picture text : List ℕ) (level : ℕ) → Answer picture text level
+    → Plain picture
+      × Colored picture (smallest level (length text)) level (mask_of picture (smallest level (length text)))
+answer_colors picture text level (version, mask, less, some_, one, two, is, _, finished) =
+    let mask_is = (level_mask picture version level mask less some_ one two finished.2).1 in
+    (finished.1,
+      subst (λ v. Colored picture v level (mask_of picture v)) (sym is)
+        (subst (Colored picture version level) (sym mask_is) finished.2))
+
+pub answer_sound : (picture text : List ℕ) (level : ℕ) → ((k : ℕ) → get_or text k 0 < 256)
+    → Answer picture text level
+    → Sound picture (smallest level (length text)) level (mask_of picture (smallest level (length text)))
+answer_sound picture text level small (version, mask, less, some_, one, two, is, enough, finished) =
+    let mask_is = (level_mask picture version level mask less some_ one two finished.2).1 in
+    subst (λ v. Sound picture v level (mask_of picture v)) (sym is)
+      (subst (Sound picture version level) (sym mask_is)
+        (λ block i in_blocks in_checks.
+          right_sound picture text version level mask block i less one in_blocks in_checks small enough finished))

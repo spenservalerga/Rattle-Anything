@@ -1,0 +1,281 @@
+-- What a QR code is, and how a reader reads one.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from Prim.Native.Nat use max, min
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+unfoldable pub from Rattle.port.specs.Field use double, doubles, value
+unfoldable pub from Rattle.port.specs.Lists use bit, each
+
+-- A picture is a list of dots, row after row from the top left: 1 for a dark one, 0 for a light one.
+-- Its version, 1 to 10, says how large it is, and its level, 0 to 3, how much of it can get lost.
+
+-- How many dots a picture is wide, and high.
+unfoldable pub side : (version : ℕ) → ℕ
+side version = 17 + 4 * version
+
+-- How many bytes a version holds in all, from the standard's table.
+unfoldable pub room : (version : ℕ) → ℕ
+room version = get_or [ 0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346 ] version 0
+
+-- How many check bytes each block has, from the standard's table.
+unfoldable pub checks : (level version : ℕ) → ℕ
+checks level version =
+    get_or [ 0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18,
+        0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26,
+        0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24,
+        0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28 ] (11 * level + version) 0
+
+-- How many blocks the bytes are in, from the standard's table.
+unfoldable pub blocks : (level version : ℕ) → ℕ
+blocks level version =
+    get_or [ 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4,
+        0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5,
+        0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8,
+        0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8 ] (11 * level + version) 0
+
+-- How many bytes are left for the text and what goes around it.
+unfoldable pub held : (level version : ℕ) → ℕ
+held level version = room version - blocks level version * checks level version
+
+-- How many bytes the text's length takes.
+unfoldable pub head : (version : ℕ) → ℕ
+head version = cond (ltb version 10) 1 2
+
+-- Whether `n` bytes of text fit, with half a byte before the length and half a byte after the text.
+unfoldable pub fits : (level version n : ℕ) → Bool
+fits level version n = ltb (head version + n) (held level version)
+
+-- The first of the next `left` versions from `version` on that `n` bytes fit in, or 0. There are four levels.
+unfoldable pub first : (left level version n : ℕ) → ℕ
+first zero level version n = 0
+first (suc left) level version n = cond (fits level version n) version (first left level (version + 1) n)
+
+-- The smallest version, 1 to 10, that `n` bytes fit in, or 0 if there is none or no such level.
+unfoldable pub smallest : (level n : ℕ) → ℕ
+smallest level n = cond (ltb level 4) (first 10 level 1 n) 0
+
+-- Where things are in a picture.
+
+-- How far apart two numbers are.
+unfoldable pub apart : (a b : ℕ) → ℕ
+apart a b = (a - b) + (b - a)
+
+-- How far a row or a column is from the middle of a row or a column of small squares.
+unfoldable pub off : (version x : ℕ) → ℕ
+off version x =
+    let last = side version - 7 in
+    cond (ltb version 2) 3
+      (cond (ltb version 7) (min (apart 6 x) (apart last x))
+        (min (apart 6 x) (min (apart (side version / 2) x) (apart last x))))
+
+-- One of the three corners with a large square, and `edge` more dots.
+unfoldable pub corner : (version edge x y : ℕ) → Bool
+corner version edge x y =
+    let far = side version - 8 in
+    (ltb x (8 + edge) && ltb y (8 + edge)) || (leb far (x + edge) && ltb y (8 + edge))
+    || (ltb x (8 + edge) && leb far (y + edge))
+
+-- On a small square. There is none in the corners with a large one.
+unfoldable pub small : (version x y : ℕ) → Bool
+small version x y = ltb (off version x) 3 && ltb (off version y) 3 && not (corner version 1 x y)
+
+-- In the two places that hold the version, from version 7 on.
+unfoldable pub numbered : (version x y : ℕ) → Bool
+numbered version x y =
+    leb 7 version && ((ltb x 6 && leb (side version - 11) y) || (ltb y 6 && leb (side version - 11) x))
+
+-- Whether a dot holds something else than a bit of the text or of its check bytes.
+unfoldable pub fixed : (version x y : ℕ) → Bool
+fixed version x y =
+    let far = side version - 8 in
+    eqb x 6 || eqb y 6 || (ltb x 9 && ltb y 9) || (leb far x && ltb y 9) || (ltb x 9 && leb far y)
+    || small version x y || numbered version x y
+
+-- What color those dots have.
+
+-- 1 for a dark dot, 0 for a light one.
+unfoldable pub dark : Bool → ℕ
+dark is = cond is 1 0
+
+-- What is left of `n` after long division by `by`, in polynomials with coefficients 0 and 1.
+unfoldable pub remainder : (steps bits by n : ℕ) → ℕ
+remainder zero bits by n = n
+remainder (suc steps) bits by n =
+    remainder steps bits by (cond (eqb (bit n (steps + bits)) 1) (bit_xor n (by * 2 ^ steps)) n)
+
+-- The 15 bits that say the level and the mask, 10 of them check bits.
+unfoldable pub format : (level mask : ℕ) → ℕ
+format level mask =
+    let n = (bit_xor level 1 * 8 + mask) * 2 ^ 10 in bit_xor (n + remainder 5 10 0x537 n) 0x5412
+
+-- The 18 bits that say the version, 12 of them check bits.
+unfoldable pub number : (version : ℕ) → ℕ
+number version = version * 2 ^ 12 + remainder 6 12 0x1F25 (version * 2 ^ 12)
+
+-- A large square's dot, `x` from its middle column and `y` from its middle row, with the light edge.
+unfoldable pub large : (x y : ℕ) → Bool
+large x y = let ring = max x y in not (eqb ring 2 || eqb ring 4)
+
+-- The color of each dot that is `fixed`.
+unfoldable pub color : (version level mask x y : ℕ) → ℕ
+color version level mask x y =
+    let size = side version in
+    let say = format level mask in
+    cond (corner version 0 x y)
+      (dark (large (min (apart 3 x) (apart (size - 4) x)) (min (apart 3 y) (apart (size - 4) y))))
+      (cond (small version x y) (dark (not (eqb (max (off version x) (off version y)) 1)))
+        (cond (eqb x 6 || eqb y 6) (dark (eqb ((x + y) % 2) 0))
+          (cond (numbered version x y)
+            (bit (number version) (cond (ltb x 6) (3 * x + (y - (size - 11))) (3 * y + (x - (size - 11)))))
+            (cond (eqb x 8)
+              (cond (ltb y 6) (bit say y)
+                (cond (ltb y 9) (bit say (y - 1)) (cond (eqb y (size - 8)) 1 (bit say (y + 15 - size)))))
+              (cond (ltb x 6) (bit say (14 - x)) (cond (eqb x 7) (bit say 8) (bit say (size - 1 - x))))))))
+
+-- Reading.
+
+-- The column that the reader looks at in step `i`: up and down in columns two wide, from the right.
+unfoldable pub across : (size i : ℕ) → ℕ
+across size i = let x = size - 1 - 2 * (i / (2 * size)) - i % 2 in cond (ltb x 7) (x - 1) x
+
+-- The row that the reader looks at in step `i`.
+unfoldable pub down : (size i : ℕ) → ℕ
+down size i =
+    let row = i % (2 * size) / 2 in cond (eqb (i / (2 * size) % 2) 0) (size - 1 - row) row
+
+-- Whether a mask turns a dot from light to dark or back.
+unfoldable pub turned : (mask x y : ℕ) → Bool
+turned mask x y =
+    cond (eqb mask 0) (eqb ((x + y) % 2) 0)
+      (cond (eqb mask 1) (eqb (y % 2) 0)
+        (cond (eqb mask 2) (eqb (x % 3) 0)
+          (cond (eqb mask 3) (eqb ((x + y) % 3) 0)
+            (cond (eqb mask 4) (eqb ((x / 3 + y / 2) % 2) 0)
+              (cond (eqb mask 5) (eqb (x * y % 2 + x * y % 3) 0)
+                (cond (eqb mask 6) (eqb ((x * y % 2 + x * y % 3) % 2) 0)
+                  (eqb (((x + y) % 2 + x * y % 3) % 2) 0)))))))
+
+-- The dot in column `x` and row `y`.
+unfoldable pub dot : (picture : List ℕ) (size x y : ℕ) → ℕ
+dot picture size x y = get_or picture (y * size + x) 0
+
+-- The bits of the first `steps` dots, without the fixed ones.
+unfoldable pub bits : (picture : List ℕ) (version mask steps : ℕ) → List ℕ
+bits picture version mask zero = []
+bits picture version mask (suc i) =
+    let size = side version in
+    let x = across size i in
+    let y = down size i in
+    cond (fixed version x y) (bits picture version mask i)
+      (bits picture version mask i ++ [ bit_xor (dot picture size x y) (dark (turned mask x y)) ])
+
+-- Byte `k` of some bits, the highest bit first.
+unfoldable pub byte : (all : List ℕ) (k : ℕ) → ℕ
+byte all k =
+    let at : ℕ → ℕ = λ i. get_or all (8 * k + i) 0 in
+    128 * at 0 + 64 * at 1 + 32 * at 2 + 16 * at 3 + 8 * at 4 + 4 * at 5 + 2 * at 6 + at 7
+
+-- All the bytes in a picture, in the order that they are in it.
+unfoldable pub stream : (picture : List ℕ) (version mask : ℕ) → List ℕ
+stream picture version mask =
+    each (room version) (byte (bits picture version mask (side version * (side version - 1))))
+
+-- The bytes take turns: the first of each block, the second of each, and so on, and then the check bytes
+-- in the same way.
+
+-- How many bytes of data the first blocks have. The last ones can have one more.
+unfoldable pub short : (level version : ℕ) → ℕ
+short level version = room version / blocks level version - checks level version
+
+-- How many of the blocks have no byte more.
+unfoldable pub shorts : (level version : ℕ) → ℕ
+shorts level version = blocks level version - room version % blocks level version
+
+-- How many bytes of data a block has.
+unfoldable pub long : (level version block : ℕ) → ℕ
+long level version block = short level version + cond (ltb block (shorts level version)) 0 1
+
+-- Where byte `i` of a block is.
+unfoldable pub place : (level version block i : ℕ) → ℕ
+place level version block i =
+    let turns = blocks level version in
+    cond (ltb i (short level version)) (i * turns + block)
+      (cond (ltb i (long level version block))
+        (short level version * turns + (block - shorts level version))
+        (held level version + (i - long level version block) * turns + block))
+
+-- A block's first `count` bytes. All of them are its data and then its check bytes.
+unfoldable pub part : (stream : List ℕ) (level version block count : ℕ) → List ℕ
+part stream level version block count = each count (λ i. get_or stream (place level version block i) 0)
+
+-- The data of the first `count` blocks.
+unfoldable pub data_of : (stream : List ℕ) (level version count : ℕ) → List ℕ
+data_of stream level version zero = []
+data_of stream level version (suc block) =
+    data_of stream level version block ++ part stream level version block (long level version block)
+
+-- Bytes that start in the middle of a byte.
+unfoldable pub half : (bytes : List ℕ) (i : ℕ) → ℕ
+half bytes i = get_or bytes i 0 % 16 * 16 + get_or bytes (i + 1) 0 / 16
+
+-- The text in some data: 4 for plain bytes, how many there are, and the bytes.
+unfoldable pub text_of : (version : ℕ) (bytes : List ℕ) → Option (List ℕ)
+text_of version bytes =
+    let count = cond (ltb version 10) (half bytes 0) (half bytes 0 * 256 + half bytes 1) in
+    cond (eqb (get_or bytes 0 0 / 16) 4 && ltb (head version + count) (length bytes))
+      (some (each count (λ i. half bytes (head version + i))))
+      none
+
+-- The version of a picture with this many dots, one of the first `most`, or 0.
+unfoldable pub version_of : (most dots : ℕ) → ℕ
+version_of zero dots = 0
+version_of (suc most) dots =
+    cond (eqb (side (suc most) * side (suc most)) dots) (suc most) (version_of most dots)
+
+-- The five bits beside the top left corner that say the level and the mask.
+unfoldable pub said : (picture : List ℕ) (version : ℕ) → ℕ
+said picture version =
+    let at : ℕ → ℕ = λ x. dot picture (side version) x 8 in
+    bit_xor (16 * at 0 + 8 * at 1 + 4 * at 2 + 2 * at 3 + at 4) 21
+
+-- The level that a picture says it has.
+unfoldable pub level_of : (picture : List ℕ) (version : ℕ) → ℕ
+level_of picture version = bit_xor (said picture version / 8) 1
+
+-- The mask that a picture says it has.
+unfoldable pub mask_of : (picture : List ℕ) (version : ℕ) → ℕ
+mask_of picture version = said picture version % 8
+
+-- What a reader makes of a picture, if nothing in it is damaged.
+unfoldable pub read : (picture : List ℕ) → Option (List ℕ)
+read picture =
+    let version = version_of 10 (length picture) in
+    let level = level_of picture version in
+    cond (eqb version 0) none
+      (text_of version
+        (data_of (stream picture version (mask_of picture version)) level version (blocks level version)))
+
+-- What the contract says of a picture.
+
+-- Every dot is 1 or 0.
+abbrev pub Plain : (picture : List ℕ) → Type 0
+Plain picture = (i : ℕ) → get_or picture i 0 < 2
+
+-- Every dot that is the same whatever the text has the standard's color.
+abbrev pub Colored : (picture : List ℕ) (version level mask : ℕ) → Type 0
+Colored picture version level mask =
+    (x y : ℕ) → x < side version → y < side version → fixed version x y ≡ true
+    → dot picture (side version) x y ≡ color version level mask x y
+
+-- Every block has the value 0 at 1, 2, 4 and so on, one power of 2 for each check byte.
+abbrev pub Sound : (picture : List ℕ) (version level mask : ℕ) → Type 0
+Sound picture version level mask =
+    (block i : ℕ) → block < blocks level version → i < checks level version
+    → value i 0 (part (stream picture version mask) level version block
+          (long level version block + checks level version))
+      ≡ 0

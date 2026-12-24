@@ -1,0 +1,106 @@
+-- What the port's private functions compute on the way.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.port.specs.Standard use
+    Colored, Plain, blocks, checks, color, fixed, half, head, held, long, room, short, shorts, side, stream
+from Rattle.port.specs.Field use double, doubles
+from Rattle.port.specs.Lists use bit, each
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use cond
+from std.Path use ◌≡◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The product of `a` and `b` in the field, from the highest `count` bits of `a`.
+unfoldable pub scaled : (count a b : ℕ) → ℕ
+scaled zero a b = 0
+scaled (suc count) a b = bit_xor (double (scaled count a b)) (cond (eqb (bit a (7 - count)) 1) b 0)
+
+-- The product of `a` and `b` in the field.
+abbrev pub times : (a b : ℕ) → ℕ
+times a b = scaled 8 a b
+
+-- One step of long division: the rest moves up by one place, and `factor` times the divisor is added.
+unfoldable pub stir : (factor : ℕ) (rest by : List ℕ) → List ℕ
+stir factor [] by = []
+stir factor (r ∷ rest) [] = []
+stir factor (r ∷ rest) (b ∷ by) = bit_xor (get_or rest 0 0) (times factor b) ∷ stir factor rest by
+
+-- The polynomial with the roots 1, 2, 4 and so on, `count` of them, after `steps` of them, without its leading 1.
+unfoldable pub generator : (count steps : ℕ) → List ℕ
+generator count zero = each count (λ i. cond (eqb (i + 1) count) 1 0)
+generator count (suc steps) = stir (doubles steps 1) (generator count steps) (generator count steps)
+
+-- The rest of a block divided by a polynomial.
+unfoldable pub divided : (by rest block : List ℕ) → List ℕ
+divided by rest [] = rest
+divided by rest (byte ∷ more) = divided by (stir (bit_xor byte (get_or rest 0 0)) rest by) more
+
+-- Where the data of a block starts, if all the data stands in one list.
+unfoldable pub start : (level version block : ℕ) → ℕ
+start level version block = block * short level version + (block - shorts level version)
+
+unfoldable pub slice : (bytes : List ℕ) (level version block : ℕ) → List ℕ
+slice bytes level version block =
+    each (long level version block) (λ i. get_or bytes (start level version block + i) 0)
+
+-- The check bytes of one block, and of the first `count` blocks.
+unfoldable pub sum : (bytes : List ℕ) (level version block : ℕ) → List ℕ
+sum bytes level version block =
+    let count = checks level version in
+    divided (generator count count) (each count (λ _. 0)) (slice bytes level version block)
+
+unfoldable pub sums : (bytes : List ℕ) (level version count : ℕ) → List ℕ
+sums bytes level version zero = []
+sums bytes level version (suc block) = sums bytes level version block ++ sum bytes level version block
+
+-- Which byte of the data comes in turn `k`, and which of the check bytes.
+unfoldable pub from_data : (level version k : ℕ) → ℕ
+from_data level version k =
+    let turns = blocks level version in
+    let rounds = short level version in
+    cond (ltb k (rounds * turns)) (start level version (k % turns) + k / turns)
+      (start level version (shorts level version + (k - rounds * turns)) + rounds)
+
+unfoldable pub from_sums : (level version k : ℕ) → ℕ
+from_sums level version k =
+    let turns = blocks level version in
+    let m = k - held level version in
+    m % turns * checks level version + m / turns
+
+unfoldable pub word : (bytes after : List ℕ) (level version k : ℕ) → ℕ
+word bytes after level version k =
+    cond (ltb k (held level version)) (get_or bytes (from_data level version k) 0)
+      (get_or after (from_sums level version k) 0)
+
+-- The text with a 4 for plain bytes and its length before it, and the bytes that it becomes, half a byte later.
+unfoldable pub framed : (version : ℕ) (text : List ℕ) → List ℕ
+framed version text =
+    cond (ltb version 10) (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)
+
+unfoldable pub filled : (version count : ℕ) (frame : List ℕ) (i : ℕ) → ℕ
+filled version count frame i =
+    cond (leb i (head version + count)) (half frame i)
+      (cond (eqb ((i - (head version + count)) % 2) 1) 236 17)
+
+-- The data bytes of a text, all the bytes of a picture, and the picture before any bit is in it.
+unfoldable pub data_bytes : (level version : ℕ) (text : List ℕ) → List ℕ
+data_bytes level version text = each (held level version) (filled version (length text) (framed version text))
+
+unfoldable pub words : (level version : ℕ) (bytes : List ℕ) → List ℕ
+words level version bytes =
+    each (room version) (word bytes (sums bytes level version (blocks level version)) level version)
+
+unfoldable pub blank_dot : (version level mask i : ℕ) → ℕ
+blank_dot version level mask i =
+    let x = i % side version in
+    let y = i / side version in
+    cond (fixed version x y) (color version level mask x y) 0
+
+unfoldable pub blank : (version level mask : ℕ) → List ℕ
+blank version level mask = each (side version * side version) (blank_dot version level mask)
+
+-- A picture that is done: plain, with the standard's colors, and with these bytes in it.
+abbrev pub Finished : (picture words : List ℕ) (version level mask : ℕ) → Type 0
+Finished picture words version level mask =
+    (length picture ≡ side version * side version) × Plain picture × Colored picture version level mask
+    × (stream picture version mask ≡ words)

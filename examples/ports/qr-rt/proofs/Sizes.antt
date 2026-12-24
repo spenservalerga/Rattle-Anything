@@ -1,0 +1,158 @@
+-- What the standard's tables say of sizes, and the picture's numbers, checked by going through all of them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    blocks, checks, double, fixed, format, held, long, number, numbered, remainder, room, short, shorts, side
+from Rattle.port.specs.Steps use from_data, from_sums, start
+from native.Bool use all_below, eqb, eq_of_all_below, leb, leb-eq-true_iff, ltb, ltb-eq-true_iff, of_all_below
+from native.List use get_or
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- True for each level and each version.
+abbrev Each : (is : ℕ → ℕ → Bool) → Bool
+Each is = all_below 4 (λ level. all_below 11 (is level))
+
+each_one : (is : ℕ → ℕ → Bool) → Each is ≡ true → (level version : ℕ) → level < 4 → version < 11
+    → is level version ≡ true
+each_one is all_ level version one two = of_all_below 11 (is level) (of_all_below 4 (λ level. all_below 11 (is level)) all_ level one) version two
+
+abbrev within_one : (level version : ℕ) → Bool
+within_one level version = leb (blocks level version * checks level version) (room version)
+
+within_all : Each within_one ≡ true
+unfolding blocks checks room
+within_all = refl
+
+pub checks-fit : (level version : ℕ) → level < 4 → version < 11
+    → blocks level version * checks level version ≤ room version
+checks-fit level version one two = (leb-eq-true_iff _ _).0 (each_one within_one within_all level version one two)
+
+abbrev share_one : (level version : ℕ) → Bool
+share_one level version = leb (checks level version) (room version / blocks level version) || eqb version 0
+
+share_all : Each share_one ≡ true
+unfolding blocks checks room
+share_all = refl
+
+pub share-fits : (level version : ℕ) → level < 4 → version < 11 → 0 < version
+    → checks level version ≤ room version / blocks level version
+share-fits level version one two some_ =
+    pick (checks level version) (room version / blocks level version) version some_
+      (each_one share_one share_all level version one two)
+  where
+    pick : (a b version : ℕ) → 0 < version → (leb a b || eqb version 0) ≡ true → a ≤ b
+    pick a b version some_ is = grind_qf
+
+-- Where the bytes come from is inside the data, or inside the check bytes.
+abbrev data_one : (level version : ℕ) → Bool
+data_one level version = all_below (held level version) (λ k. ltb (from_data level version k) (held level version))
+
+data_all : Each data_one ≡ true
+unfolding from_data start held short shorts blocks checks room
+data_all = refl
+
+pub from_data-inside : (level version k : ℕ) → level < 4 → version < 11 → k < held level version
+    → from_data level version k < held level version
+from_data-inside level version k one two less =
+    (ltb-eq-true_iff _ _).0
+      (of_all_below (held level version) (λ k. ltb (from_data level version k) (held level version))
+        (each_one data_one data_all level version one two) k less)
+
+abbrev sums_at : (level version m : ℕ) → Bool
+sums_at level version m =
+    ltb (from_sums level version (held level version + m)) (blocks level version * checks level version)
+
+abbrev sums_one : (level version : ℕ) → Bool
+sums_one level version = all_below (room version - held level version) (sums_at level version)
+
+sums_all : Each sums_one ≡ true
+unfolding from_sums held blocks checks room
+sums_all = refl
+
+pub from_sums-inside : (level version k : ℕ) → level < 4 → version < 11 → held level version ≤ k → k < room version
+    → from_sums level version k < blocks level version * checks level version
+from_sums-inside level version k one two past less =
+    let same : held level version + (k - held level version) ≡ k = omega past in
+    let is = (ltb-eq-true_iff _ _).0
+      (of_all_below (room version - held level version) (sums_at level version)
+        (each_one sums_one sums_all level version one two) (k - held level version) (omega (past, less))) in
+    omega (is, ap (from_sums level version) same)
+
+-- Every block's data is inside the data.
+abbrev slice_one : (level version : ℕ) → Bool
+slice_one level version =
+    all_below (blocks level version)
+      (λ block. leb (start level version block + long level version block) (held level version))
+
+slice_all : Each slice_one ≡ true
+unfolding start long held short shorts blocks checks room
+slice_all = refl
+
+pub slice-inside : (level version block : ℕ) → level < 4 → version < 11 → block < blocks level version
+    → start level version block + long level version block ≤ held level version
+slice-inside level version block one two less =
+    (leb-eq-true_iff _ _).0
+      (of_all_below (blocks level version)
+        (λ block. leb (start level version block + long level version block) (held level version))
+        (each_one slice_one slice_all level version one two) block less)
+
+-- Doubling stays in the field.
+double_all : all_below 256 (λ a. ltb (double a) 256) ≡ true
+unfolding double
+double_all = refl
+
+pub double-inside : (a : ℕ) → a < 256 → double a < 256
+double-inside a less = (ltb-eq-true_iff _ _).0 (of_all_below 256 (λ a. ltb (double a) 256) double_all a less)
+
+-- The port has these numbers in tables.
+abbrev pub rooms : List ℕ
+rooms = [ 0, 26, 44, 70, 100, 134, 172, 196, 242, 292, 346 ]
+
+abbrev pub check_counts : List ℕ
+check_counts =
+    [ 0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18,
+      0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26,
+      0, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24,
+      0, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28 ]
+
+abbrev pub block_counts : List ℕ
+block_counts =
+    [ 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4,
+      0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5,
+      0, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8,
+      0, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8 ]
+
+abbrev pub formats : List ℕ
+formats =
+    [ 0x77C4, 0x72F3, 0x7DAA, 0x789D, 0x662F, 0x6318, 0x6C41, 0x6976,
+      0x5412, 0x5125, 0x5E7C, 0x5B4B, 0x45F9, 0x40CE, 0x4F97, 0x4AA0,
+      0x355F, 0x3068, 0x3F31, 0x3A06, 0x24B4, 0x2183, 0x2EDA, 0x2BED,
+      0x1689, 0x13BE, 0x1CE7, 0x19D0, 0x0762, 0x0255, 0x0D0C, 0x083B ]
+
+abbrev format_one : (level mask : ℕ) → Bool
+format_one level mask = eqb (get_or formats (8 * level + mask) 0) (format level mask)
+
+format_all : all_below 4 (λ level. all_below 8 (format_one level)) ≡ true
+unfolding format remainder Rattle.port.specs.bit
+format_all = refl
+
+pub format-is : (level mask : ℕ) → level < 4 → mask < 8 → get_or formats (8 * level + mask) 0 ≡ format level mask
+format-is level mask one two =
+    eq_of_all_below 8 (λ mask. get_or formats (8 * level + mask) 0) (format level)
+      (of_all_below 4 (λ level. all_below 8 (format_one level)) format_all level one) mask two
+
+pub numbers-are : (number 7 ≡ 0x07C94) × (number 8 ≡ 0x085BC) × (number 9 ≡ 0x09A99) × (number 10 ≡ 0x0A4D3)
+unfolding number remainder Rattle.port.specs.bit
+numbers-are = (refl, refl, refl, refl)
+
+-- Not many bytes, blocks or dots.
+abbrev few_one : (level version : ℕ) → Bool
+few_one level version = leb (held level version) 346
+
+few_all : Each few_one ≡ true
+unfolding held blocks checks room
+few_all = refl
+
+pub held-few : (level version : ℕ) → level < 4 → version < 11 → held level version ≤ 346
+held-few level version one two = (leb-eq-true_iff _ _).0 (each_one few_one few_all level version one two)

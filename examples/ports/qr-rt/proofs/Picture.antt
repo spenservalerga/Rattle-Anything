@@ -1,0 +1,197 @@
+-- Bits that are drawn along the walk are the bits that the reader finds.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    across, apart, bit, bits, byte, corner, dark, dot, down, each, fixed, numbered, off, room, side, small, stream,
+    turned
+from Rattle.port.crate.proofs.Lists use below_or_same, each-is, each-next, get_or-each, length-each
+from Rattle.port.crate.proofs.Walk use across-small, down-small, once, one_place
+from native.Bits use bit_xor_cancel_right
+from native.Bool use all_below, eq_of_all_below, eqb, leb, leb-eq-true_iff, of_all_below
+from native.List use get_or, get_or-set-ne, get_or-set_same, length, length-set, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Bit `n` of some bytes, the highest of each byte first, and zeros after them.
+unfoldable pub bit_of : (words : List ℕ) (n : ℕ) → ℕ
+bit_of words n = bit (get_or words (n / 8) 0) (7 - n % 8)
+
+-- How many of the first dots hold a bit.
+unfoldable pub free : (version steps : ℕ) → ℕ
+free version zero = 0
+free version (suc i) =
+    cond (fixed version (across (side version) i) (down (side version) i)) (free version i) (free version i + 1)
+
+abbrev pub steps : (version : ℕ) → ℕ
+steps version = side version * (side version - 1)
+
+-- Where in the list step `i` is.
+abbrev pub spot : (version i : ℕ) → ℕ
+spot version i = down (side version) i * side version + across (side version) i
+
+abbrev pub half_side : ℕ → ℕ
+half_side version = 8 + 2 * version
+
+pub side_is : (version : ℕ) → side version ≡ 2 * half_side version + 1
+unfolding side
+side_is version = omega
+
+pub steps_are : (version : ℕ) → steps version ≡ (2 * half_side version + 1) * (2 * half_side version)
+steps_are version =
+    let less : 2 * half_side version + 1 - 1 ≡ 2 * half_side version = omega in
+    ap (λ n. n * (n - 1)) (side_is version) ∙ ap (λ n. (2 * half_side version + 1) * n) less
+
+pub spots_apart : (version i j : ℕ) → i < steps version → j < i → spot version i ≢ spot version j
+spots_apart version i j inside before same =
+    let half = half_side version in
+    let is = side_is version in
+    let size = 2 * half + 1 in
+    let one : i < size * (2 * half) = omega (inside, steps_are version) in
+    let other : j < size * (2 * half) = omega (one, before) in
+    let same' : down size i * size + across size i ≡ down size j * size + across size j =
+      subst (λ n. down n i * n + across n i ≡ down n j * n + across n j) is same in
+    let place = one_place size (across size i) (down size i) (across size j) (down size j)
+      (across-small half i omega one) (across-small half j omega other) same' in
+    omega (once half i j omega one other place.0 place.1, before)
+
+pub spot-small : (version i : ℕ) → i < steps version
+    → (across (side version) i < side version) × (down (side version) i < side version)
+spot-small version i inside =
+    let half = half_side version in
+    let one : i < (2 * half + 1) * (2 * half) = omega (inside, steps_are version) in
+    subst (λ n. (across n i < n) × (down n i < n)) (sym (side_is version))
+      (across-small half i omega one, down-small half i one)
+
+pub spot_inside : (size x y : ℕ) → x < size → y < size → y * size + x < size * size
+spot_inside size x y one other = grind
+
+-- A dot that the first steps don't come to makes no difference to them.
+pub bits-set : (picture : List ℕ) (version mask i p v : ℕ) → ((j : ℕ) → j < i → p ≢ spot version j)
+    → bits (set picture p v) version mask i ≡ bits picture version mask i
+unfolding bits dot
+bits-set picture version mask zero p v other = refl
+bits-set picture version mask (suc i) p v other =
+    let x = across (side version) i in
+    let y = down (side version) i in
+    let flip = dark (turned mask x y) in
+    let before = bits-set picture version mask i p v (λ j less. other j (omega less)) in
+    λ t. cond (fixed version x y) (before t)
+      (before t ++ [ bit_xor (get_or-set-ne picture p (y * side version + x) v 0 (other i omega) t) flip ])
+
+-- What is true after `i` steps, `n` of them on dots that hold a bit.
+abbrev pub Drawn : (start picture words : List ℕ) (version mask i n : ℕ) → Type 0
+Drawn start picture words version mask i n =
+    (length picture ≡ length start) × (n ≡ free version i)
+    × (bits picture version mask i ≡ each n (bit_of words))
+    × ((x y : ℕ) → x < side version → y < side version → fixed version x y ≡ true
+      → dot picture (side version) x y ≡ dot start (side version) x y)
+
+pub drawn_none : (start words : List ℕ) (version mask : ℕ) → Drawn start start words version mask 0 0
+unfolding free bits each
+drawn_none start words version mask = (refl, refl, refl, λ x y one other is. refl)
+
+pub drawn_fixed : (start picture words : List ℕ) (version mask i n : ℕ)
+    → fixed version (across (side version) i) (down (side version) i) ≡ true
+    → Drawn start picture words version mask i n → Drawn start picture words version mask (suc i) n
+unfolding free bits
+drawn_fixed start picture words version mask i n is (long, count, same, rest) =
+    (long,
+      count ∙ ap (λ b. cond b (free version i) (free version i + 1)) (sym is),
+      ap (λ b. cond b (bits picture version mask i)
+          (bits picture version mask i
+            ++ [ bit_xor (dot picture (side version) (across (side version) i) (down (side version) i))
+                (dark (turned mask (across (side version) i) (down (side version) i))) ])) is
+        ∙ same,
+      rest)
+
+pub drawn_free : (start picture words : List ℕ) (version mask i n : ℕ)
+    → length start ≡ side version * side version → i < steps version
+    → fixed version (across (side version) i) (down (side version) i) ≡ false
+    → Drawn start picture words version mask i n
+    → Drawn start
+        (set picture (spot version i)
+          (bit_xor (bit_of words n) (dark (turned mask (across (side version) i) (down (side version) i)))))
+        words version mask (suc i) (n + 1)
+unfolding free bits dot
+drawn_free start picture words version mask i n whole inside is (long, count, same, rest) =
+    let size = side version in
+    let x = across size i in
+    let y = down size i in
+    let flip = dark (turned mask x y) in
+    let v = bit_xor (bit_of words n) flip in
+    let (x-small, y-small) = spot-small version i inside in
+    let there : spot version i < length picture = omega (spot_inside size x y x-small y-small, long, whole) in
+    let next = set picture (spot version i) v in
+    let now : bit_xor (get_or next (spot version i) 0) flip ≡ bit_of words n =
+      ap (λ d. bit_xor d flip) (get_or-set_same picture (spot version i) v 0 there)
+      ∙ bit_xor_cancel_right (bit_of words n) flip in
+    (length-set picture (spot version i) v ∙ long,
+      ap (λ k. k + 1) count ∙ ap (λ b. cond b (free version i) (free version i + 1)) (sym is),
+      ap (λ b. cond b (bits next version mask i)
+          (bits next version mask i ++ [ bit_xor (get_or next (spot version i) 0) flip ])) is
+        ∙ (λ t. (bits-set picture version mask i (spot version i) v (λ j less. spots_apart version i j inside less)
+              ∙ same) t
+            ++ [ now t ])
+        ∙ sym (each-next n (bit_of words)),
+      λ x' y' one other is'.
+        get_or-set-ne picture (spot version i) (y' * size + x') v 0
+          (λ e. let at = one_place size x y x' y' x-small one e in
+            absurd (true_not_false (sym is' ∙ (λ t. fixed version (sym at.0 t) (sym at.1 t)) ∙ is)))
+        ∙ rest x' y' one other is')
+  where
+    true_not_false : true ≡ false → ⊥
+    true_not_false e = grind
+
+-- Every version has room for the bits of all its bytes.
+enough_all : all_below 11 (λ version. leb (8 * room version) (free version (steps version))) ≡ true
+unfolding free room side fixed across down small off apart numbered corner
+enough_all = refl
+
+pub enough : (version : ℕ) → version < 11 → 8 * room version ≤ free version (steps version)
+enough version less =
+    (leb-eq-true_iff _ _).0
+      (of_all_below 11 (λ v. leb (8 * room v) (free v (steps v))) enough_all version less)
+
+-- Eight bits make up their byte.
+again_all : all_below 256 (λ w. eqb (128 * bit w 7 + 64 * bit w 6 + 32 * bit w 5 + 16 * bit w 4 + 8 * bit w 3
+    + 4 * bit w 2 + 2 * bit w 1 + bit w 0) w) ≡ true
+unfolding bit
+again_all = refl
+
+pub again : (w : ℕ) → w < 256
+    → 128 * bit w 7 + 64 * bit w 6 + 32 * bit w 5 + 16 * bit w 4 + 8 * bit w 3 + 4 * bit w 2 + 2 * bit w 1 + bit w 0
+      ≡ w
+again w small = eq_of_all_below 256
+    (λ w. 128 * bit w 7 + 64 * bit w 6 + 32 * bit w 5 + 16 * bit w 4 + 8 * bit w 3 + 4 * bit w 2 + 2 * bit w 1 + bit w 0)
+    (λ w. w) again_all w small
+
+one_bit : (all words : List ℕ) (n k i : ℕ) → all ≡ each n (bit_of words) → 8 * k + 7 < n → i < 8
+    → get_or all (8 * k + i) 0 ≡ bit (get_or words k 0) (7 - i)
+unfolding bit_of
+one_bit all words n k i is inside less =
+    let which : (8 * k + i) / 8 ≡ k = omega less in
+    let where_ : (8 * k + i) % 8 ≡ i = omega less in
+    ap (λ list. get_or list (8 * k + i) 0) is ∙ get_or-each n (bit_of words) (8 * k + i) (omega (inside, less))
+    ∙ λ t. bit (get_or words (which t) 0) (7 - where_ t)
+
+pub byte_back : (all words : List ℕ) (n k : ℕ) → all ≡ each n (bit_of words) → 8 * k + 7 < n
+    → get_or words k 0 < 256 → byte all k ≡ get_or words k 0
+unfolding byte
+byte_back all words n k is inside small =
+    let at : (i : ℕ) → i < 8 → get_or all (8 * k + i) 0 ≡ bit (get_or words k 0) (7 - i) =
+      λ i less. one_bit all words n k i is inside less in
+    (λ t. 128 * at 0 omega t + 64 * at 1 omega t + 32 * at 2 omega t + 16 * at 3 omega t + 8 * at 4 omega t
+      + 4 * at 5 omega t + 2 * at 6 omega t + at 7 omega t)
+    ∙ again (get_or words k 0) small
+
+-- After the whole walk, the reader finds the bytes.
+pub drawn_whole : (start picture words : List ℕ) (version mask n : ℕ) → version < 11
+    → length words ≡ room version → ((k : ℕ) → get_or words k 0 < 256)
+    → Drawn start picture words version mask (steps version) n
+    → stream picture version mask ≡ words
+unfolding stream
+drawn_whole start picture words version mask n less long small (_, count, same, _) =
+    sym (each-is words (room version) (byte (bits picture version mask (steps version))) long
+      (λ k inside. sym (byte_back (bits picture version mask (steps version)) words n k same
+        (omega (enough version less, inside, count)) (small k))))

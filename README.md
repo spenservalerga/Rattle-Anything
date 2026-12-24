@@ -163,6 +163,11 @@ that every recording comes back exactly, whatever is in it.
 and what somebody built: 13 bytes for the land, 5,297 with the castle. Rattle proved that every world comes
 back block for block, and that an untouched one never takes more than 78 bytes, however large it is.
 
+[![Two QR codes that look alike: the proved port made one that opens this project, and with two digits swapped the other can't be read](examples/media/qr.png)](examples/README.md#a-qr-code-maker)
+
+[A QR code maker](examples/ports/qr-rt/src/lib.rt). Rattle proved that whoever reads the code gets the text back,
+for every text. `rattle-anything run --release examples/qr/main.rs "any text"` draws one in the terminal.
+
 [![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](examples/media/museum.gif)](examples/README.md#a-museum-of-famous-bugs)
 
 [Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
@@ -436,9 +441,10 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.8. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (132), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
-  shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
+- The CLI, all of its checks, and its unit and integration tests (133), on Linux with Rust
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates four of the shipped
+  examples (`larger`, the Game of Life, UTF-8 and the QR code maker) with the preview runner, where every step
+  but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
   Codex 0.179 and Claude Code 2.1 list it. Cursor hasn't been tried.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview
@@ -498,6 +504,10 @@ Version 0.8. What has been run:
   - `find`, `heartbeat`, `date` and `verify`, shipped as `examples/ports/museum-rt`, whose famous bugs are each
     refused. `mutate --runner rattle --proofs` plants 53 mutants. The cases catch them all, and the proofs refuse
     all but one: a binary search that splits its list at a third, which finds what it should all the same.
+  - `qr`, which makes QR codes, shipped as `examples/ports/qr-rt`: whoever reads one gets the text back, for every
+    text and level. Its proof is some 2,900 lines. `mutate --runner rattle --proofs --max 100` plants 100 of its
+    652 mutants, and the proofs refuse 86. Ten of the others are in the choice of a mask, which the contract
+    leaves open, and four are the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

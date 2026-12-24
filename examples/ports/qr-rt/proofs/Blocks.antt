@@ -1,0 +1,259 @@
+-- The bytes take turns on the way into the picture, and find their blocks again on the way out.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use blocks, checks, data_of, doubles, each, held, long, part, place, room, short, shorts, value
+from Rattle.port.specs.Steps use divided, from_data, from_sums, generator, slice, start, sum, sums, word
+from Rattle.port.crate.proofs.Field use
+    Bytes, Divides, all_good, bytes, doubles-zero, good, length-divided, value-append, whole_block
+from Rattle.port.crate.proofs.Lists use below_or_same, each-append, each-is, each-same, get_or-each, length-each
+from native.Bool use all_below, eqb, eqb-eq-true_iff, leb, ltb, of_all_below
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every byte of every block in the tables, worked out one by one.
+unfoldable pub placed : (level version block i : ℕ) → Bool
+placed level version block i =
+    let at = place level version block i in
+    let more = long level version block in
+    ltb at (room version)
+    && cond (ltb i more)
+      (ltb at (held level version) && eqb (from_data level version at) (start level version block + i))
+      (leb (held level version) at
+        && eqb (from_sums level version at) (block * checks level version + (i - more)))
+
+all_placed :
+    all_below 4 (λ level. all_below 11 (λ version. all_below (blocks level version) (λ block.
+        all_below (long level version block + checks level version) (placed level version block)))) ≡ true
+unfolding placed place room long held from_data from_sums start checks blocks short shorts
+all_placed = refl
+
+pub placed_right : (level version block i : ℕ) → level < 4 → version < 11 → block < blocks level version
+    → i < long level version block + checks level version → placed level version block i ≡ true
+placed_right level version block i one two three four =
+    of_all_below (long level version block + checks level version) (placed level version block)
+      (of_all_below (blocks level version)
+        (λ block. all_below (long level version block + checks level version) (placed level version block))
+        (of_all_below 11
+          (λ version. all_below (blocks level version) (λ block.
+            all_below (long level version block + checks level version) (placed level version block)))
+          (of_all_below 4
+            (λ level. all_below 11 (λ version. all_below (blocks level version) (λ block.
+              all_below (long level version block + checks level version) (placed level version block))))
+            all_placed level one)
+          version two)
+        block three)
+      i four
+
+from_block : (bytes after : List ℕ) (level version block i : ℕ) → placed level version block i ≡ true
+    → i < long level version block
+    → (place level version block i < room version)
+      × (word bytes after level version (place level version block i)
+        ≡ get_or bytes (start level version block + i) 0)
+unfolding placed word
+from_block bytes after level version block i is less = grind_qf
+
+from_check : (bytes after : List ℕ) (level version block i : ℕ) → placed level version block i ≡ true
+    → long level version block ≤ i
+    → (place level version block i < room version)
+      × (word bytes after level version (place level version block i)
+        ≡ get_or after (block * checks level version + (i - long level version block)) 0)
+unfolding placed word
+from_check bytes after level version block i is less = grind_qf
+
+-- Where blocks start.
+pub first_start : (level version : ℕ) → start level version 0 ≡ 0
+unfolding start
+first_start level version = omega
+
+pub start-next : (level version block : ℕ)
+    → start level version (suc block) ≡ start level version block + long level version block
+unfolding start long
+start-next level version block = grind
+
+ends_all : all_below 4 (λ level. all_below 11 (λ version.
+    eqb (start level version (blocks level version)) (held level version))) ≡ true
+unfolding start held blocks checks short shorts room
+ends_all = refl
+
+pub ends : (level version : ℕ) → level < 4 → version < 11
+    → start level version (blocks level version) ≡ held level version
+ends level version one two =
+    (eqb-eq-true_iff _ _).0
+      (of_all_below 11 (λ version. eqb (start level version (blocks level version)) (held level version))
+        (of_all_below 4 (λ level. all_below 11 (λ version.
+          eqb (start level version (blocks level version)) (held level version))) ends_all level one)
+        version two)
+
+abbrev pub Woven : (stream bytes after : List ℕ) (level version : ℕ) → Type 0
+Woven stream bytes after level version = stream ≡ each (room version) (word bytes after level version)
+
+-- A block's data, read from the picture's bytes.
+pub part_data : (stream bytes after : List ℕ) (level version block : ℕ) → level < 4 → version < 11
+    → block < blocks level version → Woven stream bytes after level version
+    → part stream level version block (long level version block) ≡ slice bytes level version block
+unfolding part slice
+part_data stream bytes after level version block one two three is =
+    each-same (long level version block) (λ i. get_or stream (place level version block i) 0)
+      (λ i. get_or bytes (start level version block + i) 0)
+      (λ i less.
+        let (inside, right) = from_block bytes after level version block i
+          (placed_right level version block i one two three (omega less)) less in
+        ap (λ list. get_or list (place level version block i) 0) is
+        ∙ get_or-each (room version) (word bytes after level version) (place level version block i) inside ∙ right)
+
+pub data_back : (stream bytes after : List ℕ) (level version count : ℕ) → level < 4 → version < 11
+    → count ≤ blocks level version → Woven stream bytes after level version
+    → data_of stream level version count ≡ each (start level version count) (λ i. get_or bytes i 0)
+unfolding data_of slice each
+data_back stream bytes after level version zero one two few is =
+    let nothing : 0 ≡ start level version 0 = sym (first_start level version) in
+    ap (λ n. each n (λ i. get_or bytes i 0)) nothing
+data_back stream bytes after level version (suc block) one two few is =
+    (λ t. data_back stream bytes after level version block one two (omega few) is t
+      ++ part_data stream bytes after level version block one two (omega few) is t)
+    ∙ sym (each-append (start level version block) (long level version block) (λ i. get_or bytes i 0))
+    ∙ ap (λ n. each n (λ i. get_or bytes i 0)) (sym (start-next level version block))
+
+-- The check bytes.
+
+good_one : (level version : ℕ) → level < 4 → version < 11 → good (checks level version) ≡ true
+good_one level version one two =
+    of_all_below 11 (λ version. good (checks level version))
+      (of_all_below 4 (λ level. all_below 11 (λ version. good (checks level version))) all_good level one)
+      version two
+
+bytes_are : (list : List ℕ) → bytes list ≡ true → Bytes list
+unfolding bytes
+bytes_are [] is = refl
+bytes_are (x ∷ xs) is = (grind_qf, bytes_are xs grind_qf)
+
+pub generator-length : (level version : ℕ) → level < 4 → version < 11
+    → length (generator (checks level version) (checks level version)) ≡ checks level version
+unfolding good
+generator-length level version one two = grind_qf (good_one level version one two)
+
+pub generator-bytes : (level version : ℕ) → level < 4 → version < 11
+    → Bytes (generator (checks level version) (checks level version))
+unfolding good
+generator-bytes level version one two =
+    bytes_are (generator (checks level version) (checks level version)) (grind_qf (good_one level version one two))
+
+pub zeros-value : (i n : ℕ) → value i 0 (each n (λ _. 0)) ≡ 0
+unfolding each value
+zeros-value i zero = refl
+zeros-value i (suc n) =
+    value-append i 0 (each n (λ _. 0)) [ 0 ]
+    ∙ ap (λ k. bit_xor k 0) (ap (doubles i) (zeros-value i n) ∙ doubles-zero i)
+
+pub length-sum : (bytes : List ℕ) (level version block : ℕ) → level < 4 → version < 11
+    → length (sum bytes level version block) ≡ checks level version
+unfolding sum
+length-sum bytes level version block one two =
+    let count = checks level version in
+    let long : length (each count (λ _. 0)) ≡ count = length-each count (λ _. 0) in
+    length-divided (generator count count) (each count (λ _. 0)) (slice bytes level version block)
+      (generator-length level version one two ∙ sym long)
+    ∙ long
+
+pub length-sums : (bytes : List ℕ) (level version count : ℕ) → level < 4 → version < 11
+    → length (sums bytes level version count) ≡ count * checks level version
+unfolding sums
+length-sums bytes level version zero one two = omega
+length-sums bytes level version (suc block) one two =
+    omega (length-append (sums bytes level version block) (sum bytes level version block),
+      length-sums bytes level version block one two, length-sum bytes level version block one two)
+
+within : (count block c i : ℕ) → block < count → i < c → block * c + i < count * c
+within count block c i less inside = grind
+
+-- The check bytes of block `block` stand in their place among all of them.
+pub sum-at : (bytes : List ℕ) (level version count block i : ℕ) → level < 4 → version < 11
+    → block < count → i < checks level version
+    → get_or (sums bytes level version count) (block * checks level version + i) 0
+      ≡ get_or (sum bytes level version block) i 0
+unfolding sums
+sum-at bytes level version zero block i one two less inside = absurd omega
+sum-at bytes level version (suc count) block i one two less inside =
+    let c = checks level version in
+    let before = sums bytes level version count in
+    let long = length-sums bytes level version count one two in
+    elim (below_or_same block count less) [
+      | inl earlier ↦
+        get_or-append before (sum bytes level version count) 0 (block * c + i)
+          (omega (long, within count block c i earlier inside))
+        ∙ sum-at bytes level version count block i one two earlier inside
+      | inr same ↦
+        let there : block * c ≡ count * c = ap (λ n. n * c) same in
+        let place_ : block * c + i - length before ≡ i = omega (long, there) in
+        get_or-append_right before (sum bytes level version count) 0 (block * c + i) (omega (long, there))
+        ∙ λ t. get_or (sum bytes level version (sym same t)) (place_ t) 0
+    ]
+
+joined : (list : List ℕ) (x : ℕ) → Bytes list → x < 256 → Bytes (list ++ [ x ])
+joined [] x all_ small = (small, refl)
+joined (y ∷ list) x all_ small = (all_.0, joined list x all_.1 small)
+
+pub each-bytes : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → f i < 256) → Bytes (each n f)
+unfolding each
+each-bytes zero f small = refl
+each-bytes (suc n) f small = joined (each n f) (f n) (each-bytes n f small) (small n)
+
+pub part_checks : (stream bytes : List ℕ) (level version block : ℕ) → level < 4 → version < 11
+    → block < blocks level version
+    → Woven stream bytes (sums bytes level version (blocks level version)) level version
+    → each (checks level version)
+        (λ i. get_or stream (place level version block (long level version block + i)) 0)
+      ≡ sum bytes level version block
+part_checks stream bytes level version block one two three is =
+    let c = checks level version in
+    let more = long level version block in
+    let after = sums bytes level version (blocks level version) in
+    sym (each-is (sum bytes level version block) c (λ i. get_or stream (place level version block (more + i)) 0)
+      (length-sum bytes level version block one two)
+      (λ i less.
+        let (inside, right) = from_check bytes after level version block (more + i)
+          (placed_right level version block (more + i) one two three (omega less)) omega in
+        let again : more + i - more ≡ i = omega in
+        sym (ap (λ list. get_or list (place level version block (more + i)) 0) is
+          ∙ get_or-each (room version) (word bytes after level version) (place level version block (more + i)) inside
+          ∙ right ∙ ap (λ n. get_or after (block * c + n) 0) again
+          ∙ sum-at bytes level version (blocks level version) block i one two three less)))
+
+divides_all : (i count : ℕ) → good count ≡ true → i < count → Divides i (generator count count)
+unfolding good
+divides_all i count is less =
+    let by = generator count count in
+    let long : length by ≡ count = grind_qf in
+    let right : all_below count (λ i. eqb (value i 0 by) (doubles (i * count) 1)) ≡ true = grind_qf in
+    (eqb-eq-true_iff _ _).0 (of_all_below count (λ i. eqb (value i 0 by) (doubles (i * count) 1)) right i less)
+    ∙ ap (λ n. doubles (i * n) 1) (sym long)
+
+slice-bytes : (bytes : List ℕ) (level version block : ℕ) → ((k : ℕ) → get_or bytes k 0 < 256)
+    → Bytes (slice bytes level version block)
+unfolding slice
+slice-bytes bytes level version block small =
+    each-bytes (long level version block) (λ i. get_or bytes (start level version block + i) 0)
+      (λ i. small (start level version block + i))
+
+-- Every block in the picture, with its check bytes, has the value 0 at every root.
+pub sound : (stream bytes : List ℕ) (level version block i : ℕ) → level < 4 → version < 11
+    → block < blocks level version → i < checks level version → ((k : ℕ) → get_or bytes k 0 < 256)
+    → Woven stream bytes (sums bytes level version (blocks level version)) level version
+    → value i 0 (part stream level version block (long level version block + checks level version)) ≡ 0
+unfolding sum part
+sound stream bytes level version block i one two three four small is =
+    let c = checks level version in
+    let more = long level version block in
+    let by = generator c c in
+    let rest = each c (λ _. 0) in
+    let long_rest : length rest ≡ c = length-each c (λ _. 0) in
+    ap (value i 0)
+      (each-append more c (λ i. get_or stream (place level version block i) 0)
+        ∙ λ t. part_data stream bytes (sums bytes level version (blocks level version)) level version block one two three is t
+          ++ part_checks stream bytes level version block one two three is t)
+    ∙ whole_block i by rest (slice bytes level version block) (generator-bytes level version one two)
+        (each-bytes c (λ _. 0) (λ _. omega)) (slice-bytes bytes level version block small)
+        (generator-length level version one two ∙ sym long_rest) (omega (long_rest, four))
+        (divides_all i c (good_one level version one two) four) (zeros-value i c)

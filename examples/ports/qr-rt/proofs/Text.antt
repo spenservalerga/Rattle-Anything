@@ -1,0 +1,156 @@
+-- The text, its length before it and what fills up the rest: the reader finds the text again.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use each, half, head, text_of
+from Rattle.port.specs.Steps use filled, framed
+from Rattle.port.crate.proofs.Lists use each-is, get_or-each, length-each
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Two bytes that start in the middle of a byte have that byte between them.
+between : (a b c : ℕ) → b < 256 → c < 256 → (a % 16 * 16 + b / 16) % 16 * 16 + (b % 16 * 16 + c / 16) / 16 % 16 ≡ b
+between a b c small small' = omega
+
+pub filled-half : (version count i : ℕ) (frame : List ℕ) → i ≤ head version + count
+    → filled version count frame i ≡ half frame i
+unfolding filled
+filled-half version count i frame inside = grind_qf
+
+pub half-twice : (version count total i : ℕ) (frame : List ℕ) → ((k : ℕ) → get_or frame k 0 < 256)
+    → head version + count < total → i < head version + count
+    → half (each total (filled version count frame)) i ≡ get_or frame (i + 1) 0
+unfolding half
+half-twice version count total i frame small fits_ inside =
+    let f = filled version count frame in
+    let one : get_or (each total f) i 0 ≡ half frame i =
+      get_or-each total f i (omega (fits_, inside)) ∙ filled-half version count i frame (omega inside) in
+    let two : get_or (each total f) (i + 1) 0 ≡ half frame (i + 1) =
+      get_or-each total f (i + 1) (omega (fits_, inside)) ∙ filled-half version count (i + 1) frame (omega inside) in
+    let a = get_or frame i 0 in
+    let b = get_or frame (i + 1) 0 in
+    let c = get_or frame (i + 1 + 1) 0 in
+    (λ t. one t % 16 * 16 + two t / 16)
+    ∙ omega (small i, small (i + 1), small (i + 1 + 1))
+
+pub filled-small : (version count i : ℕ) (frame : List ℕ) → ((k : ℕ) → get_or frame k 0 < 256)
+    → filled version count frame i < 256
+unfolding filled half
+filled-small version count i frame small = grind (small (i + 1))
+
+-- The length has room in the bytes that it gets.
+abbrev pub Counted : (version count : ℕ) → Type 0
+Counted version count = (count < 65536) × (version < 10 → count < 256)
+
+pub framed-small : (version : ℕ) (text : List ℕ) (k : ℕ) → ((k : ℕ) → get_or text k 0 < 256)
+    → Counted version (length text) → get_or (framed version text) k 0 < 256
+unfolding framed
+framed-small version text k small (few, fewer) = go (ltb version 10) refl k
+  where
+    go : (is : Bool) → ltb version 10 ≡ is → (k : ℕ)
+        → get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) k 0 < 256
+    go true e zero = omega
+    go true e (suc zero) = fewer grind
+    go true e (suc (suc k)) = small k
+    go false e zero = omega
+    go false e (suc zero) = omega few
+    go false e (suc (suc zero)) = omega
+    go false e (suc (suc (suc k))) = small k
+
+framed-at : (version : ℕ) (text : List ℕ) (i : ℕ)
+    → get_or (framed version text) (head version + i + 1) 0 ≡ get_or text i 0
+unfolding framed head
+framed-at version text i = go (ltb version 10)
+  where
+    go : (is : Bool)
+        → get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text))
+            (cond is 1 2 + i + 1) 0
+          ≡ get_or text i 0
+    go true = let at : 1 + i + 1 ≡ suc (suc i) = omega in ap (λ k. get_or (4 ∷ length text ∷ text) k 0) at
+    go false =
+        let at : 2 + i + 1 ≡ suc (suc (suc i)) = omega in
+        ap (λ k. get_or (4 ∷ length text / 256 ∷ length text % 256 ∷ text) k 0) at
+
+framed-first : (version : ℕ) (text : List ℕ) → get_or (framed version text) 0 0 ≡ 4
+unfolding framed
+framed-first version text = go (ltb version 10)
+  where
+    go : (is : Bool)
+        → get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) 0 0 ≡ 4
+    go true = refl
+    go false = refl
+
+-- The reader's count, from what `half` gives at 0 and 1.
+framed-count : (version : ℕ) (text : List ℕ)
+    → cond (ltb version 10) (get_or (framed version text) 1 0)
+        (get_or (framed version text) 1 0 * 256 + get_or (framed version text) 2 0)
+      ≡ length text
+unfolding framed
+framed-count version text = go (ltb version 10)
+  where
+    go : (is : Bool)
+        → cond is (get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) 1 0)
+            (get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) 1 0 * 256
+              + get_or (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) 2 0)
+          ≡ length text
+    go true = refl
+    go false = omega
+
+starting : (frame : List ℕ) → get_or frame 0 0 ≡ 4 → get_or frame 1 0 < 256 → half frame 0 / 16 ≡ 4
+unfolding half
+starting frame is small = omega (is, small)
+
+two_long : (version : ℕ) → ltb version 10 ≡ false → 1 < head version
+unfolding head
+two_long version is = grind_qf
+
+one_long : (version : ℕ) → 0 < head version
+unfolding head
+one_long version = grind
+
+opened : (is good : Bool) (all text : List ℕ) → good ≡ true → all ≡ text → cond good (some all) none ≡ some text
+opened is good all text right same = (λ t. cond (right t) (some (same t)) none)
+
+pub text_back : (version total : ℕ) (text : List ℕ) → ((k : ℕ) → get_or (framed version text) k 0 < 256)
+    → head version + length text < total
+    → text_of version (each total (filled version (length text) (framed version text))) ≡ some text
+unfolding text_of
+text_back version total text small fits_ =
+    let frame = framed version text in
+    let count = length text in
+    let all = each total (filled version count frame) in
+    let twice : (i : ℕ) → i < head version + count → half all i ≡ get_or frame (i + 1) 0 =
+      λ i less. half-twice version count total i frame small fits_ less in
+    let counted : cond (ltb version 10) (half all 0) (half all 0 * 256 + half all 1) ≡ count =
+      counts (ltb version 10) refl all frame twice ∙ framed-count version text in
+    let first : get_or all 0 0 / 16 ≡ 4 =
+      ap (λ n. n / 16) (get_or-each total (filled version count frame) 0 (omega fits_)
+        ∙ filled-half version count 0 frame omega)
+      ∙ starts frame (framed-first version text) small in
+    let right : (eqb (get_or all 0 0 / 16) 4
+          && ltb (head version + cond (ltb version 10) (half all 0) (half all 0 * 256 + half all 1)) (length all)) ≡ true =
+      tests (get_or all 0 0 / 16) (head version + cond (ltb version 10) (half all 0) (half all 0 * 256 + half all 1))
+        (length all) first
+        (omega (counted, fits_, length-each total (filled version count frame))) in
+    opened true
+      (eqb (get_or all 0 0 / 16) 4
+          && ltb (head version + cond (ltb version 10) (half all 0) (half all 0 * 256 + half all 1)) (length all))
+      (each (cond (ltb version 10) (half all 0) (half all 0 * 256 + half all 1)) (λ i. half all (head version + i)))
+      text right
+      (ap (λ n. each n (λ i. half all (head version + i))) counted
+        ∙ sym (each-is text count (λ i. half all (head version + i)) refl
+            (λ i less. sym (twice (head version + i) (omega less) ∙ framed-at version text i))))
+  where
+    counts : (is : Bool) → ltb version 10 ≡ is → (all frame : List ℕ)
+        → ((i : ℕ) → i < head version + length text → half all i ≡ get_or frame (i + 1) 0)
+        → cond is (half all 0) (half all 0 * 256 + half all 1)
+          ≡ cond is (get_or frame 1 0) (get_or frame 1 0 * 256 + get_or frame 2 0)
+    counts true e all frame twice = twice 0 (omega (one_long version))
+    counts false e all frame twice =
+        λ t. twice 0 (omega (one_long version)) t * 256 + twice 1 (omega (two_long version e)) t
+    starts : (frame : List ℕ) → get_or frame 0 0 ≡ 4 → ((k : ℕ) → get_or frame k 0 < 256) → half frame 0 / 16 ≡ 4
+    starts frame is small = starting frame is (small 1)
+    tests : (a b c : ℕ) → a ≡ 4 → b < c → (eqb a 4 && ltb b c) ≡ true
+    tests a b c is less = grind_qf
