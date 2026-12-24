@@ -11,6 +11,17 @@
   more than half as many bytes are wrong as it has check bytes, and never makes one up. `examples/qr --hole` tears a
   hole in a code that it can still read.
 
+- **`rattle-anything improve DIR`**, for code that an AI rewrites again and again. It keeps a rewrite of a proved port
+  only if the whole gate passes, against the same locked contract, and it is faster. If not, the last proved version
+  comes back. `--with CMD --rounds N` has a command write each version. It is an MCP tool too.
+- **A prime counter that got 2 million times as fast**, in four proved versions: `examples/ports/primes-rt`, with every try
+  that was kept or refused. One of the refused passes every test.
+
+### Changed
+
+- The gate and `diff` no longer wait 10 seconds for a port on each input where the original has no answer: above L0
+  there is nothing to compare, so it gets a second.
+
 ### Fixed
 
 - The lint said that a name isn't defined in `specs/` when a spec passes it on from another module with

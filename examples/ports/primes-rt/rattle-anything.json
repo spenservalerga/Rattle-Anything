@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "unit": "count_primes",
+  "signature": "fn count_primes(n: u32) -> u32",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/primes.py",
+    "function": "count_primes"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "7c1d0d7df965b1dcb089068c9eca30cda379dd56a74a292d890eeb40cfb9c467",
+    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn count_primes(n: u32) -> u32\n    ensures { result ≡ specs.primes n }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌\nfrom native.Bool use eqb, leb, ltb\nfrom std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌\nunfoldable pub undivided : (end n : ℕ) → Bool\nundivided zero n = true\nundivided (suc d) n = undivided d n && (ltb d 2 || not (eqb (n % d) 0))\nunfoldable pub prime : (n : ℕ) → Bool\nprime n = leb 2 n && undivided n n\nunfoldable pub primes : (n : ℕ) → ℕ\nprimes zero = 0\nprimes (suc n) = primes n + cond (prime (suc n)) 1 0\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn count_primes(n: u32) -> u32\n  original: python `count_primes`\n  file: primes.py, sha256 a951b82fd7ae8ca8796b82af57b5d1db25db7c8af7f4202b2bccc746dbc62ae5\n",
+    "seal": "b39c40bd5d143266e9620ccbb05ad7cd8b968b89d9d71cea30ff7235ebf384ee"
+  }
+}

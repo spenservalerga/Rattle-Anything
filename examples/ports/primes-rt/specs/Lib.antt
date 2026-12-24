@@ -1,0 +1,18 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, not, true, ◌&&◌, ◌||◌
+
+-- Whether no number from 2 up to `end`, without `end` itself, divides `n`.
+unfoldable pub undivided : (end n : ℕ) → Bool
+undivided zero n = true
+undivided (suc d) n = undivided d n && (ltb d 2 || not (eqb (n % d) 0))
+
+-- A prime is 2 or more, and none of the numbers from 2 up to it, without itself, divides it.
+unfoldable pub prime : (n : ℕ) → Bool
+prime n = leb 2 n && undivided n n
+
+-- How many primes there are from 1 to `n`. There is none up to 0, and each number adds 1 if it is a prime.
+unfoldable pub primes : (n : ℕ) → ℕ
+primes zero = 0
+primes (suc n) = primes n + cond (prime (suc n)) 1 0

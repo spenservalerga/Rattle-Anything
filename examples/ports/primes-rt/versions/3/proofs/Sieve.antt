@@ -1,0 +1,86 @@
+-- The sieve of Eratosthenes: a list that says of each number whether it is left.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use prime, primes, undivided
+from Rattle.port.crate.proofs.Primes use
+    crossed-out, is_or_not, left, left-composite, left-self, not-crossed-out, prime-means, undivided-from
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.List use get_elem?, get_or, get_or-replicate, get_or-set-ne, get_or-set_same, length, length-replicate, length-set, replicate, set
+from native.Nat use mod-eq_of_lt
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every number up to `n` is marked if it is left before `p` crosses out its multiples.
+abbrev pub Marked : (marks : List Bool) (n p : ℕ) → Type 0
+Marked marks n p = (length marks ≡ n + 1) × ((m : ℕ) → 2 ≤ m → m ≤ n → get_or marks m false ≡ left p m)
+
+-- Whether `p` has crossed out `m` when it has come to `next`.
+unfoldable pub done : (p next m : ℕ) → Bool
+done p next m = eqb (m % p) 0 && leb (p * p) m && ltb m next
+
+abbrev pub Crossing : (marks : List Bool) (n p next : ℕ) → Type 0
+Crossing marks n p next = (length marks ≡ n + 1) × (next % p ≡ 0) × (p * p ≤ next)
+    × ((m : ℕ) → 2 ≤ m → m ≤ n → get_or marks m false ≡ cond (done p next m) false (left p m))
+
+pub marked-first : (n : ℕ) → Marked (replicate (n + 1) true) n 2
+unfolding left
+marked-first n = (length-replicate (n + 1) true, λ m two most.
+    let whole : undivided 2 m ≡ true = undivided-from 2 m (λ d more less. absurd (omega (more, less))) in
+    get_or-replicate true false (n + 1) (omega (most)) ∙ grind (two, whole))
+
+pub marked-prime : (marks : List Bool) (n p : ℕ) → Marked marks n p → 2 ≤ p → p ≤ n → get_or marks p false ≡ prime p
+marked-prime marks n p (_, all_) two most = all_ p two most ∙ left-self p
+
+pub marked-composite : (marks : List Bool) (n p : ℕ) → Marked marks n p → 2 ≤ p → prime p ≡ false → Marked marks n (p + 1)
+marked-composite marks n p (long, all_) two not_ =
+    (long, λ m more most. all_ m more most ∙ sym (left-composite p m two not_))
+
+pub crossing-first : (marks : List Bool) (n p : ℕ) → Marked marks n p → 0 < p → Crossing marks n p (p * p)
+unfolding done
+crossing-first marks n p (long, all_) some_ = (long, grind, omega, λ m two most. all_ m two most ∙ grind)
+
+pub crossing-next : (marks : List Bool) (n p k : ℕ) → Crossing marks n p k → 0 < p → k ≤ n
+    → Crossing (set marks k false) n p (k + p)
+unfolding done
+crossing-next marks n p k (long, even, far, all_) some_ inside =
+    (length-set marks k false ∙ long, grind (even), omega (far), λ m two most. elim (same_or_not m k) [
+      | inl same ↦
+        ap (λ m. get_or (set marks k false) m false) same
+        ∙ get_or-set_same marks k false false (omega (long, inside)) ∙ grind (same, even, far, some_)
+      | inr other ↦
+        let near : ltb m (k + p) ≡ ltb m k ⊎ m % p ≢ 0 = multiples m k p even other some_ in
+        get_or-set-ne marks k m false false (λ same. other (sym same)) ∙ all_ m two most ∙ grind (near)
+    ])
+  where
+    same_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+    same_or_not a b = omega
+    where_from : (m k p : ℕ) → m ≢ k → (m < k) ⊎ ((k + p ≤ m) ⊎ ((k < m) × (m < k + p)))
+    where_from m k p other = omega
+    multiples : (m k p : ℕ) → k % p ≡ 0 → m ≢ k → 0 < p → (ltb m (k + p) ≡ ltb m k) ⊎ (m % p ≢ 0)
+    multiples m k p even other some_ = elim (where_from m k p other) [
+      | inl low ↦ inl (grind (low))
+      | inr (inl high) ↦ inl (grind (high))
+      | inr (inr (above, near)) ↦ inr (λ none_.
+        let rest : (m - k) % p ≡ 0 = grind (none_, even, above) in
+        absurd (omega (rest ∙ refl, mod-eq_of_lt {n = m - k} {m = p} (omega (above, near)), above)))
+    ]
+
+pub crossing-last : (marks : List Bool) (n p k : ℕ) → Crossing marks n p k → prime p ≡ true → n < k → Marked marks n (p + 1)
+unfolding done
+crossing-last marks n p k (long, even, far, all_) is past = (long, λ m two most. all_ m two most ∙ last m two most)
+  where
+    last : (m : ℕ) → 2 ≤ m → m ≤ n → cond (done p k m) false (left p m) ≡ left (p + 1) m
+    last m two most = elim (is_or_not (eqb (m % p) 0)) [
+      | inr no_ ↦ grind (no_, not-crossed-out p m is two (inl (grind (no_))))
+      | inl yes_ ↦ elim (is_or_not (leb (p * p) m)) [
+        | inl high ↦ grind (yes_, high, past, most, crossed-out p m is (grind (yes_)) (grind (high)))
+        | inr low ↦ grind (low, not-crossed-out p m is two (inr (grind (low))))
+      ]
+    ]
+
+pub value_at : (marks : List Bool) (i : ℕ) (value : Bool) → get_elem? marks i ≡ some value → get_or marks i false ≡ value
+value_at [] i value is = absurd (grind only (is))
+value_at (first ∷ rest) zero value is = grind only (is)
+value_at (first ∷ rest) (suc i) value is = value_at rest i value is

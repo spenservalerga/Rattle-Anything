@@ -1,0 +1,45 @@
+-- One number more, for a loop that goes through all of them.
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use prime, primes, undivided
+from Rattle.port.crate.proofs.Primes use Prime, is_or_not, prime-from, prime-means, undivided-from, undivided-means
+from std.Bool use cond, true
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, ◌≡◌
+
+pub primes-next : (n : ℕ) → 1 ≤ n → primes n ≡ primes (n - 1) + cond (prime n) 1 0
+unfolding primes
+primes-next zero some_ = absurd (omega (some_))
+primes-next (suc n) some_ = ap (λ k. primes k + cond (prime (suc n)) 1 0) (let is : n ≡ suc n - 1 = omega in is)
+
+pub primes-most : (n : ℕ) → primes n ≤ n
+unfolding primes
+primes-most zero = omega
+primes-most (suc n) = grind (primes-most n)
+
+pub count-prime : (n count : ℕ) → 1 ≤ n → count ≡ primes (n - 1) → Prime n → count + 1 ≡ primes n
+count-prime n count some_ so_far is = grind (primes-next n some_, so_far, prime-from n is)
+
+pub count-other : (n d count : ℕ) → count ≡ primes (n - 1) → 2 ≤ d → d < n → n % d ≡ 0 → count ≡ primes n
+count-other n d count so_far two less gone = elim (is_or_not (prime n)) [
+  | inl is ↦ absurd ((prime-means n is).1 d two less gone)
+  | inr no_ ↦ grind (primes-next n (omega (less)), so_far, no_)
+]
+
+pub undivided-first : (n : ℕ) → undivided 2 n ≡ true
+undivided-first n = undivided-from 2 n (λ d two less. absurd (omega (two, less)))
+
+pub undivided-next : (d n : ℕ) → 2 ≤ d → undivided d n ≡ true → n % d ≢ 0 → undivided (d + 1) n ≡ true
+undivided-next d n two so_far not_ = undivided-from (d + 1) n (λ e two_ less gone.
+  elim (before_or_same e d less) [
+    | inl before ↦ undivided-means d n so_far e two_ before gone
+    | inr same ↦ not_ (subst (λ e. n % e ≡ 0) same gone)
+  ])
+  where
+    before_or_same : (e d : ℕ) → e < d + 1 → (e < d) ⊎ (e ≡ d)
+    before_or_same e d less = omega
+
+-- There is no prime below 2, so 0 and 1 have as many as a loop from 2 starts with.
+pub primes-end : (n : ℕ) → primes (max n 1) ≡ primes n
+unfolding primes prime undivided
+primes-end zero = refl
+primes-end (suc n) = ap primes (let is : max (suc n) 1 ≡ suc n = grind in is)

@@ -45,6 +45,7 @@ rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything contract review rattle/FN-rt   # the contract in plain words, for the user to read and lock
 rattle-anything gate rattle/FN-rt              # done only when this passes
+rattle-anything improve rattle/FN-rt --at '[1000000]'   # then: keep a rewrite only if it is proved and faster
 rattle-anything status rattle/FN-rt            # at any point: where the port stands, and the next step
 ```
 
@@ -62,6 +63,11 @@ a unit with its own `pub fn`, recording and spec (`bridge FILE --all` bridges ev
 a file that has an inferable signature at once, and lists the rest; give those one `--sig`
 each); `record`, `diff` and `mutate` take `--unit
 NAME` to work on one, and the gate checks every unit.
+
+To make a proved port faster (L3, contract locked), run `improve DIR --at '[1000000]'` once to take it as version 1, on an
+input that is slow. Then rewrite `src/` and `proofs/` in place and run `improve DIR --note "what is new"`. It keeps the
+rewrite if the whole gate passes and it is faster; if not, it puts it in `versions/refused/` and the last proved version
+back. A better method gains more than a tweak. `--with CMD --rounds N` has a command write each version.
 
 Read `TASK.md` in the bridged folder first. Before porting, read the file for the original's
 language in [languages/](languages/): [python.md](languages/python.md),
@@ -146,7 +152,7 @@ a preview result as verified.
 ## Tools
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
-`record`, `bugs`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `raise_level`, `doctor`,
+`record`, `bugs`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `improve`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
 `rattle-anything setup` to add the MCP tools, then restart the agent.

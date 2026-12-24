@@ -320,6 +320,7 @@ the parts that matter.
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
+| `improve [DIR] [--at ARGS] [--note TEXT] [--with CMD] [--rounds N]` | Judges a rewrite of a proved port: keeps it if the whole gate passes and it is faster, and puts the last proved version back if not. Alone, it shows every try so far. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
 | `run FILE [ARGS]`, `build FILE [-o OUT]` | Builds a new program with Rattle's compiler, without proofs, and runs or keeps it. `--release`, before `FILE`, optimizes. |
@@ -331,6 +332,26 @@ the parts that matter.
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Code that rewrites itself
+
+![Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test](examples/media/primes.png)
+
+Once a port is proved, an AI can rewrite it as often as it likes, and nobody has to read the new code:
+
+```sh
+rattle-anything improve DIR --at '[1000000]'            # the proved port is version 1, timed on this input
+# rewrite DIR/src and DIR/proofs, then:
+rattle-anything improve DIR --note "Stop at the square root"
+```
+
+A rewrite is kept only if the whole gate passes, with Rattle's proofs and against the same locked contract, and it is
+faster. If not, it goes to `versions/refused/` with the reason, and the last proved version comes back.
+`--with "COMMAND" --rounds 10` has a command write each version, such as an AI on the command line. It runs in the port's
+folder and reads on stdin what to do and what was tried. It runs with your rights, so pick one that you trust with that.
+
+Rattle proves the answers. It doesn't prove the speed: `improve` measures that, on the one input that you give.
+[See how the primes went.](examples/README.md#code-that-rewrites-itself)
 
 ### Whole programs
 
@@ -515,6 +536,10 @@ Version 0.8. What has been run:
     `mutate --runner rattle --proofs --max 100` plants 100 of 661 mutants in `mend`, and the proofs refuse them all,
     22 of which the cases miss. Of 100 of the 652 in `qr` they refuse 86. Ten of the others are in the choice of a
     mask, which the contract leaves open, and four are the same function.
+
+  - `count_primes`, shipped as `examples/ports/primes-rt` with each of its four versions, which `improve` kept, and the
+    three tries that it refused. `mutate --runner rattle --proofs --max 40` plants 40 of 50 mutants in the fastest.
+    The proofs refuse them all, 8 of which the cases miss.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

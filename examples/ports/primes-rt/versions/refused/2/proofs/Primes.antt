@@ -1,0 +1,75 @@
+-- What dividing says about primes, and a way to count them that looks at few numbers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌∣◌
+from Rattle.port.specs use prime, primes, undivided
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.Gcd use dvd_of_Coprime
+from native.Nat use
+    div-mul_cancel, dvd-mul_left, dvd-mul_left_of_dvd, dvd_of_mod-eq-zero, dvd_trans, le_of_dvd, mod-eq-zero_of_dvd, mod_self, mul-mod_right, zero-div,
+    pos_of_dvd_of_pos
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+at_last : (n i : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+at_last n i less = grind
+
+pub is_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+is_or_not true = inl refl
+is_or_not false = inr refl
+
+pub bool-same : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+bool-same true b to from_ = sym (to refl)
+bool-same false true to from_ = from_ refl
+bool-same false false to from_ = refl
+
+-- `undivided`, as a fact about every divisor.
+abbrev pub Undivided : (end n : ℕ) → Type 0
+Undivided end n = (d : ℕ) → 2 ≤ d → d < end → n % d ≢ 0
+
+pub undivided-means : (end n : ℕ) → undivided end n ≡ true → Undivided end n
+unfolding undivided
+undivided-means zero n is d some_ less = absurd (omega (less))
+undivided-means (suc end) n is d some_ less = elim (at_last end d less) [
+  | inl before ↦ undivided-means end n (grind (is)) d some_ before
+  | inr same ↦ subst (λ d. n % d ≢ 0) (sym same) (let far : 2 ≤ end = omega (some_, same) in λ no_. grind (is, far, no_))
+]
+
+pub undivided-from : (end n : ℕ) → Undivided end n → undivided end n ≡ true
+unfolding undivided
+undivided-from zero n all_ = refl
+undivided-from (suc end) n all_ =
+    let rest = undivided-from end n (λ d some_ less. all_ d some_ (omega (less))) in
+    elim (is_or_not (ltb end 2)) [
+      | inl near ↦ grind (rest, near)
+      | inr far ↦ let here : n % end ≢ 0 = all_ end (grind (far)) omega in grind (rest, here)
+    ]
+
+abbrev pub Prime : (n : ℕ) → Type 0
+Prime n = (2 ≤ n) × Undivided n n
+
+pub prime-means : (n : ℕ) → prime n ≡ true → Prime n
+unfolding prime
+prime-means n is = (grind (is), undivided-means n n (grind (is)))
+
+pub prime-from : (n : ℕ) → Prime n → prime n ≡ true
+unfolding prime
+prime-from n (some_, all_) = grind (some_, undivided-from n n all_)
+
+-- A number with no divisor up to its square root is a prime.
+pub prime-root : (end n : ℕ) → 2 ≤ n → Undivided end n → n < end * end → Prime n
+prime-root end n some_ all_ most = (some_, λ d two less is.
+    let d_divides : d ∣ n = dvd_of_mod-eq-zero d is in
+    let k = n / d in
+    let whole : k * d ≡ n = div-mul_cancel d d_divides in
+    let more : 2 ≤ k = grind (whole, less, some_) in
+    elim (either d end) [
+      | inl small ↦ all_ d two small is
+      | inr big ↦
+        let k_small : k < end = grind (whole, most, big) in
+        all_ k more k_small (mod-eq-zero_of_dvd k (subst (λ m. k ∣ m) (mul_swap d k ∙ whole) (dvd-mul_left k d)))
+    ])
+  where
+    either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    either a b = omega
+    mul_swap : (a b : ℕ) → a * b ≡ b * a
+    mul_swap a b = grind

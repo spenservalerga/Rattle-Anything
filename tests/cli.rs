@@ -80,10 +80,11 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
     let mut ports = vec!["examples/ports/larger-rt"];
-    // The Game of Life and the QR code maker, which Rattle proved too.
+    // The Game of Life, the QR code maker and the prime counter, which Rattle proved too.
     if has("python3") {
         ports.push("examples/ports/life-rt");
         ports.push("examples/ports/qr-rt");
+        ports.push("examples/ports/primes-rt");
     }
     // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
     if has("go") {
@@ -2115,4 +2116,108 @@ fn a_review_shows_where_the_original_goes_wrong() {
         "{}",
         text(&o)
     );
+}
+
+/// A port whose version 1 was kept, as `improve` writes it. Only Rattle can keep one, and these tests run without it.
+fn first_version(port: &Path) {
+    let manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(port.join("rattle-anything.json")).unwrap())
+            .unwrap();
+    for name in ["src", "proofs"] {
+        copy_dir(&port.join(name), &port.join("versions/1").join(name));
+    }
+    std::fs::copy(
+        port.join("BUILD.bazel"),
+        port.join("versions/1/BUILD.bazel"),
+    )
+    .unwrap();
+    let first = serde_json::json!({
+        "number": 1, "kept": true, "note": "the first", "cases": true, "at": [3, 4],
+        "seconds": 1e-6, "contract": manifest["lock"]["hash"],
+    });
+    std::fs::write(port.join("versions/log.jsonl"), format!("{first}\n")).unwrap();
+}
+
+#[test]
+fn improve_keeps_nothing_that_rattle_has_not_proved() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let source = port.join("src/lib.rt");
+    let proved = std::fs::read_to_string(&source).unwrap();
+
+    // The port is right, but the preview checks no proof, so it can't be version 1.
+    let o = run(
+        &["improve", ".", "--at", "[3, 4]", "--runner", "preview"],
+        &port,
+    );
+    assert!(!o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("nothing to start from"), "{}", text(&o));
+    assert!(!port.join("versions").exists());
+
+    first_version(&port);
+    let o = run(
+        &["improve", ".", "--runner", "preview", "--note", "x"],
+        &port,
+    );
+    assert!(text(&o).contains("still version 1"), "{}", text(&o));
+
+    // One that is right goes back all the same, and one that is wrong is told apart from it.
+    std::fs::write(&source, format!("{proved}\n// Another one.\n")).unwrap();
+    let o = run(
+        &["improve", ".", "--runner", "preview", "--note", "another"],
+        &port,
+    );
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("every test passes, but Rattle"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), proved);
+    let aside = std::fs::read_to_string(port.join("versions/refused/1/src/lib.rt")).unwrap();
+    assert!(aside.ends_with("// Another one.\n"));
+
+    // An AI in the loop: it reads what to do, its last line is the note, and it writes a wrong one.
+    let command = "cat > brief.txt; sed -i 's/x < y/x > y/' src/lib.rt; echo working; echo the other way round";
+    let o = run(
+        &["improve", ".", "--runner", "preview", "--with", command],
+        &port,
+    );
+    assert!(!o.status.success());
+    let said = text(&o);
+    assert!(said.contains("Refused: the other way round"), "{said}");
+    assert!(said.contains("other answers than the original"), "{said}");
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), proved);
+    let brief = std::fs::read_to_string(port.join("brief.txt")).unwrap();
+    assert!(
+        brief.contains("larger(3, 4)") && brief.contains("another"),
+        "{brief}"
+    );
+
+    // One that makes the contract easier, and locks it.
+    let spec = port.join("specs/Lib.antt");
+    let agreed = std::fs::read_to_string(&spec).unwrap();
+    let manifest = std::fs::read_to_string(port.join("rattle-anything.json")).unwrap();
+    let command = format!(
+        "sed -i 's/larger x y = cond (ltb x y) y x/larger x y = x/' specs/Lib.antt; {} contract lock . > /dev/null; echo easier",
+        env!("CARGO_BIN_EXE_rattle-anything")
+    );
+    let o = run(
+        &["improve", ".", "--runner", "preview", "--with", &command],
+        &port,
+    );
+    assert!(!o.status.success());
+    assert!(text(&o).contains("changes what was agreed"), "{}", text(&o));
+    assert_eq!(std::fs::read_to_string(&spec).unwrap(), agreed);
+    assert_eq!(
+        std::fs::read_to_string(port.join("rattle-anything.json")).unwrap(),
+        manifest
+    );
+
+    let o = run(&["improve", "."], &port);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("refused 3   easier"), "{}", text(&o));
 }

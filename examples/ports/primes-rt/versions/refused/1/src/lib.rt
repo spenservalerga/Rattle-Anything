@@ -1,0 +1,25 @@
+//! How many primes there are up to a number.
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn count_primes(n: u32) -> u32
+    // The answer is how many primes there are from 1 to `n`, whichever of the 4,294,967,296 numbers `n` is.
+    ensures { result ≡ specs.primes n }
+{
+    let mut count: u32 = 0;
+    // Its square and the number after the last one have to fit.
+    let mut number: u64 = 2;
+    while number <= n as u64 {
+        let mut divisor: u64 = 2;
+        // The smaller of two factors is at most the square root.
+        while divisor * divisor < number && number % divisor != 0 {
+            divisor += 1;
+        }
+        if divisor * divisor >= number {
+            count += 1;
+        }
+        number += 1;
+    }
+    count
+}

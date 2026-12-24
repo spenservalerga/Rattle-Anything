@@ -9,7 +9,9 @@ added, and the waits are shortened.
 """
 
 import io
+import json
 import lzma
+import math
 import os
 import re
 import shutil
@@ -426,6 +428,64 @@ def torn(tool, work):
     )
 
 
+def primes(tool, work):
+    """Every try to make the prime counter faster, as `improve` logged it."""
+    log = EXAMPLES / "ports/primes-rt/versions/log.jsonl"
+    tries = [json.loads(line) for line in log.read_text().splitlines()]
+    why = {
+        "recorded": "wrong answers",
+        "proofs": "passes every test, but its proof fails",
+        "held-out": "crashes on a large number",
+    }
+    w, row, top, left, right = 1120, 74, 118, 500, 1010
+    foot = top + row * len(tries)
+    f = Image.new("RGB", (w, foot + 58), BACK)
+    d = ImageDraw.Draw(f)
+    first, last = (next(t["seconds"] for t in order if t["kept"]) for order in (tries, tries[::-1]))
+    d.text((28, 18), f"Counting the primes up to {tries[0]['at'][0]:,}, rewritten by an AI", INK, font(24, bold=True))
+    said = f"{round(first / last / 1e5) / 10} million times as fast, and every version that was kept is proved."
+    d.text((28, 56), said, INK, font(18))
+
+    # Seconds on a scale where each step is ten times faster, from 100 s to 0.1 µs.
+    def at(seconds):
+        return left + (right - left) * (2 - math.log10(seconds)) / 9
+
+    for seconds, name in ((10, "10 s"), (1e-1, "0.1 s"), (1e-3, "1 ms"), (1e-5, "10 µs"), (1e-7, "0.1 µs")):
+        d.line((at(seconds), top - 8, at(seconds), foot), "#2b2f45", 1)
+        d.text((at(seconds), foot + 8), name, DIM, font(15), anchor="ma")
+    d.text((28, foot + 8), "Time for one count. Right is faster.", DIM, font(15))
+
+    path = []
+    for i, t in enumerate(tries):
+        if t["kept"]:
+            y = top + row * i + row // 2 - 6
+            path += [(path[-1][0], y)] if path else []
+            path.append((at(t["seconds"]), y))
+    d.line([*path, (path[-1][0], foot)], GREEN, 2)
+    for i, t in enumerate(tries):
+        y = top + row * i + row // 2 - 6
+        d.text((66, y - 22), t["note"], INK, font(17, bold=True))
+        d.text((66, y + 2), "kept: proved" if t["kept"] else "refused: " + why[t["why"]], DIM, font(15))
+        for x in [34] + ([at(t["seconds"])] if t["seconds"] else []):
+            if t["kept"]:
+                d.ellipse((x - 8, y - 8, x + 8, y + 8), GREEN, BACK, 2)
+            else:
+                for way in (1, -1):
+                    d.line((x - 7, y - 7 * way, x + 7, y + 7 * way), RED, 4)
+        if t["seconds"]:
+            # Beside the mark, on the side that the green line leaves free.
+            d.text((at(t["seconds"]) + 16, y - 24), human(t["seconds"]), INK, font(17))
+    f.quantize(48, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(HERE / "primes.png", optimize=True)
+    print(f"primes.png: {(HERE / 'primes.png').stat().st_size // 1024} KB")
+
+
+def human(seconds):
+    for unit, size in (("s", 1), ("ms", 1e-3), ("µs", 1e-6)):
+        if seconds >= size:
+            return f"{seconds / size:.0f} {unit}" if seconds >= 10 * size else f"{seconds / size:.1f} {unit}"
+    return f"{seconds * 1e9:.0f} ns"
+
+
 def snake(tool, work):
     """Takes about three minutes on four cores."""
     run(tool, "run", "--release", EXAMPLES / "snake/main.rs", work / "snake.png", 1280, 200)
@@ -445,6 +505,7 @@ PICTURES = {
     "bugs": bugs,
     "qr": qr,
     "torn": torn,
+    "primes": primes,
     "snake": snake,
 }
 

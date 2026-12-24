@@ -1,0 +1,27 @@
+//! How many primes there are up to a number.
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn count_primes(n: u32) -> u32
+    // The answer is how many primes there are from 1 to `n`, whichever of the 4,294,967,296 numbers `n` is.
+    ensures { result ≡ specs.primes n }
+{
+    // The sieve of Eratosthenes: whether each number is left after the multiples of every prime so far are crossed out.
+    let mut marks = vec![true; n as usize + 1];
+    let mut count: u32 = 0;
+    let mut number: u32 = 2;
+    while number <= n {
+        if marks[number as usize] {
+            count += 1;
+            // Its smaller multiples have a smaller factor too, so they are crossed out already.
+            let mut multiple = number * number;
+            while multiple <= n {
+                marks[multiple as usize] = false;
+                multiple += number;
+            }
+        }
+        number += 1;
+    }
+    count
+}

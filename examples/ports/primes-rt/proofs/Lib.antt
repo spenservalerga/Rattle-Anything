@@ -1,0 +1,367 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.crate.needs use
+    count_primes-cast-result-goal, count_primes-loop-down-init-goal, count_primes-loop-down-preserved-goal,
+    count_primes-loop-k-init-goal, count_primes-loop-k-preserved-goal, count_primes-loop-number-init-goal,
+    count_primes-loop-number-preserved-goal, count_primes-loop-up-init-goal, count_primes-loop-up-preserved-goal,
+    count_primes-overflow_mul-up-then-up-root-goal, count_primes-overflow_sub-deref_mut-then-deref-before-2-goal,
+    count_primes-overflow_sub-deref_mut-then-deref-before-goal, count_primes-overflow_sub-deref_mut-then-up-n-2-goal,
+    count_primes-overflow_sub-deref_mut-then-up-n-goal, count_primes-returns-goal,
+    count_primes-returns-then-n-lt2-goal
+from Rattle.port.crate.proofs.Counting use primes-most
+from Rattle.port.crate.proofs.Fast use
+    Table, cross, down-first, down-last, down-same, fill-same, large-first, large-start, inside-small, lefts-before, now, now-gone,
+    now-not, primes-few, root-small, same-if-not, small-first, small-start, table-at, table-same, table-set,
+    table-zeros, up-first, up-if-prime, up-last, up-part, up-room, up-same
+from Rattle.port.crate.proofs.Primes use lefts, lefts-composite, lefts-last
+from Rattle.port.specs use prime, primes
+from RattleGenerated.Prelude use false, true
+from native.Bool use ltb
+from native.List use get_elem?, replicate, set
+from native.Nat use div-lt_self, div-one, mul-le-mul
+from std.Bool use cond
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub mod Counting
+pub mod Fast
+pub mod Primes
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- What the program reads and writes through a slice is in the vector.
+read : {list slice : List ℕ} {k value : ℕ} → slice ≡ list → get_elem? slice k ≡ some value → get_elem? list k ≡ some value
+read {k} same is = ap (λ list. get_elem? list k) (sym same) ∙ is
+
+written : {old new before after : List ℕ} {k value : ℕ}
+    → before ≡ old → after ≡ set before k value → after ≡ new → set old k value ≡ new
+written {k} {value} from_ is to = ap (λ list. set list k value) (sym from_) ∙ sym is ∙ to
+
+-- The number at hand is a prime if the count goes up there, and `before` is how many primes are smaller.
+prime_here : {small one two : List ℕ} {root p before self : ℕ} → Table small root (λ k. lefts p k) → 2 ≤ p → p ≤ root
+    → one ≡ small → get_elem? one (p - 1) ≡ some before → two ≡ small → get_elem? two p ≡ some self → self ≢ before
+    → (prime p ≡ true) × (before ≡ primes (p - 1))
+prime_here {small} {root} {p} {before} {self} table many inside one one_at two two_at differs =
+    let first : before ≡ lefts p (p - 1) = table-at small root _ (p - 1) _ table (omega (inside)) (read one one_at) in
+    let second : self ≡ lefts p p = table-at small root _ p _ table inside (read two two_at) in
+    (up-if-prime p many (λ same. differs (second ∙ same ∙ sym first)), first ∙ lefts-before p many)
+
+-- Either table gives the count up to `n / times`.
+from_large : {large slice : List ℕ} {root n p up times part : ℕ}
+    → Table large root (λ k. now p (ltb k up) (n / k)) → 2 ≤ p → times ≡ up * p → times ≤ root
+    → slice ≡ large → get_elem? slice times ≡ some part → part ≡ lefts p (n / up / p)
+from_large {large} {root} {n} {p} {up} {times} table two is inside same at =
+    table-at large root _ times _ table inside (read same at)
+    ∙ ap (λ gone. now p gone (n / times)) (let later : ltb times up ≡ false = grind (is, two) in later)
+    ∙ now-not p (n / times) ∙ ap (lefts p) (up-part p n up times is)
+
+from_small : {small slice : List ℕ} {root n p up times part : ℕ}
+    → Table small root (λ k. lefts p k) → times ≡ up * p → root < times → n < (root + 1) * (root + 1)
+    → slice ≡ small → get_elem? slice (n / times) ≡ some part → part ≡ lefts p (n / up / p)
+from_small {small} {root} {n} {p} {up} {times} table is past far same at =
+    table-at small root _ (n / times) _ table (inside-small n times root past far) (read same at)
+    ∙ ap (lefts p) (up-part p n up times is)
+
+pub count_primes-returns-then-n-lt2 {𝓁} : count_primes-returns-then-n-lt2-goal {𝓁}
+count_primes-returns-then-n-lt2 known = sym (primes-few known.args.n known.if-n-lt2.is)
+
+pub count_primes-loop-k-init {𝓁} : count_primes-loop-k-init-goal {𝓁}
+count_primes-loop-k-init known =
+    let root = known.loop-root.root in
+    (omega, omega,
+      subst (λ list. Table list root (λ k. cond (ltb k 1) (k - 1) 0)) (sym known.vec!from_zero-small.ensures.elements)
+        (table-zeros root _ (λ k _. small-start k)),
+      subst (λ list. Table list root (λ k. cond (ltb k 1) (known.args.n / k - 1) 0))
+        (sym known.vec!from_zero-large.ensures.elements) (table-zeros root _ (λ k _. large-start known.args.n k)))
+
+pub count_primes-loop-k-preserved {𝓁} : count_primes-loop-k-preserved-goal {𝓁}
+count_primes-loop-k-preserved known =
+    let root = known.loop-root.root in
+    let n = known.args.n in
+    let at = known.loop-k.k in
+    let (some_, _, small, large) = known.loop-k.invariant in
+    let inside = known.loop-k-test.is in
+    let next = known.k.is in
+    let here : ltb at (at + 1) ≡ true = grind in
+    (omega (next), omega (next, inside),
+      subst (λ list. Table list root (λ k. cond (ltb k known.k.result) (k - 1) 0))
+        (written known.deref_mut.ensures.before known.end-value known.deref_mut.ensures.after)
+        (subst (λ after. Table (set known.loop-k.small at (at - 1)) root (λ k. cond (ltb k after) (k - 1) 0)) (sym next)
+          (table-set known.loop-k.small root _ _ at (at - 1) small inside (ap (λ b. cond b (at - 1) 0) (sym here))
+            (λ k _ other. fill-same k at (k - 1) other))),
+      subst (λ list. Table list root (λ k. cond (ltb k known.k.result) (n / k - 1) 0))
+        (written known.deref_mut-2.ensures.before known.end-value-2 known.deref_mut-2.ensures.after)
+        (subst (λ after. Table (set known.loop-k.large at (known.n.result / at - 1)) root
+              (λ k. cond (ltb k after) (n / k - 1) 0)) (sym next)
+          (table-set known.loop-k.large root _ _ at (known.n.result / at - 1) large inside
+            (ap (λ n. n / at - 1) known.n.is ∙ ap (λ b. cond b (n / at - 1) 0) (sym here))
+            (λ k _ other. fill-same k at (n / k - 1) other))))
+
+pub count_primes-loop-number-init {𝓁} : count_primes-loop-number-init-goal {𝓁}
+count_primes-loop-number-init known =
+    let root = known.loop-root.root in
+    let (_, _, small, large) = known.loop-k.invariant in
+    let past = known.loop-k-test.is in
+    (omega, omega (known.loop-root.invariant.0),
+      table-same known.loop-k.small root _ _ small (λ k most. small-first k known.loop-k.k (omega (most, past))),
+      table-same known.loop-k.large root _ _ large
+        (λ k most. large-first known.args.n k known.loop-k.k (omega (most, past))))
+
+pub count_primes-loop-up-init {𝓁} : count_primes-loop-up-init-goal {𝓁}
+count_primes-loop-up-init known =
+    (omega, omega, table-same known.loop-number.large known.loop-root.root _ _ known.loop-number.invariant.3
+      (λ k _. up-first known.loop-number.number known.args.n k))
+
+-- All these numbers are below 2 ^ 16.
+pub count_primes-overflow_mul-up-then-up-root {𝓁} : count_primes-overflow_mul-up-then-up-root-goal {𝓁}
+count_primes-overflow_mul-up-then-up-root known =
+    let small = root-small known.loop-root.root known.args.n known.loop-root.invariant.1 (omega (known.ranges.n)) in
+    let one : known.loop-up.up ≤ 65536 = omega (small, known.if-up-root.is) in
+    let two : known.loop-number.number ≤ 65536 = omega (small, known.loop-number-test.is) in
+    omega (mul-le-mul (mul-le-mul one two) two, known.wide_words.address_space)
+
+pub count_primes-overflow_sub-deref_mut-then-up-n {𝓁} : count_primes-overflow_sub-deref_mut-then-up-n-goal {𝓁}
+count_primes-overflow_sub-deref_mut-then-up-n known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let up = known.loop-up.up in
+    let (some_, _, large_) = known.loop-up.invariant in
+    let large = subst (λ n. Table known.loop-up.large root (λ k. now p (ltb k up) (n / k))) (sym known.n.is) large_ in
+    let part : known.if-times-root.part ≡ lefts p (n / up / p) = elim known.if-times-root.branch [
+      | inl way ↦ way.part-is ∙ from_large large two known.times.is way.if-times-root.is
+          way.deref-part.ensures.value way.element-value-3.is
+      | inr way ↦ way.part-is ∙ from_small small known.times.is way.if-times-root.is known.loop-root-test.is
+          way.deref-part-else-times-root.ensures.value way.element-value-3.is
+    ] in
+    let (least, fits, all_) = cross p (n / up) is (up-room p n up some_ known.if-up-n.is) in
+    omega (before, part, least)
+
+pub count_primes-overflow_sub-deref_mut-then-up-n-2 {𝓁} : count_primes-overflow_sub-deref_mut-then-up-n-2-goal {𝓁}
+count_primes-overflow_sub-deref_mut-then-up-n-2 known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let up = known.loop-up.up in
+    let (some_, _, large_) = known.loop-up.invariant in
+    let large = subst (λ n. Table known.loop-up.large root (λ k. now p (ltb k up) (n / k))) (sym known.n.is) large_ in
+    let part : known.if-times-root.part ≡ lefts p (n / up / p) = elim known.if-times-root.branch [
+      | inl way ↦ way.part-is ∙ from_large large two known.times.is way.if-times-root.is
+          way.deref-part.ensures.value way.element-value-3.is
+      | inr way ↦ way.part-is ∙ from_small small known.times.is way.if-times-root.is known.loop-root-test.is
+          way.deref-part-else-times-root.ensures.value way.element-value-3.is
+    ] in
+    let (least, fits, all_) = cross p (n / up) is (up-room p n up some_ known.if-up-n.is) in
+    let value : known.element-value-3.value ≡ lefts p (n / up) =
+        table-at known.loop-up.large root _ up _ large known.if-up-root.is
+          (read known.deref-then-up-n.ensures.value known.element-value-3.is)
+        ∙ ap (λ gone. now p gone (n / up)) (let later : ltb up up ≡ false = grind in later) ∙ now-not p (n / up) in
+    omega (before, part, value, fits)
+
+pub count_primes-loop-up-preserved {𝓁} : count_primes-loop-up-preserved-goal {𝓁}
+count_primes-loop-up-preserved known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let up = known.loop-up.up in
+    let (some_, _, large_) = known.loop-up.invariant in
+    let large = subst (λ n. Table known.loop-up.large root (λ k. now p (ltb k up) (n / k))) (sym known.n.is) large_ in
+    let part : known.if-times-root.part ≡ lefts p (n / up / p) = elim known.if-times-root.branch [
+      | inl way ↦ way.part-is ∙ from_large large two known.times.is way.if-times-root.is
+          way.deref-part.ensures.value way.element-value-3.is
+      | inr way ↦ way.part-is ∙ from_small small known.times.is way.if-times-root.is known.loop-root-test.is
+          way.deref-part-else-times-root.ensures.value way.element-value-3.is
+    ] in
+    let (least, fits, all_) = cross p (n / up) is (up-room p n up some_ known.if-up-n.is) in
+    let value : known.element-value-3.value ≡ lefts p (n / up) =
+        table-at known.loop-up.large root _ up _ large known.if-up-root.is
+          (read known.deref-then-up-n.ensures.value known.element-value-3.is)
+        ∙ ap (λ gone. now p gone (n / up)) (let later : ltb up up ≡ false = grind in later) ∙ now-not p (n / up) in
+    let next = known.up.is in
+    let new = known.element-value-3.value - (known.if-times-root.part - known.element-value.value) in
+    let crossed : new ≡ now p (ltb up (up + 1)) (n / up) =
+        omega (before, part, value, all_) ∙ sym (now-gone p (n / up))
+        ∙ ap (λ gone. now p gone (n / up)) (let here : true ≡ ltb up (up + 1) = grind in here) in
+    (omega (next), omega (next, known.if-up-root.is),
+      subst (λ n. Table known.borrow-deref_mut-then-up-n.new root (λ k. now p (ltb k known.up.result) (n / k))) known.n.is
+        (subst (λ list. Table list root (λ k. now p (ltb k known.up.result) (n / k)))
+          (written known.deref_mut-then-up-n.ensures.before known.end-value known.deref_mut-then-up-n.ensures.after)
+          (subst (λ after. Table (set known.loop-up.large up new) root (λ k. now p (ltb k after) (n / k))) (sym next)
+            (table-set known.loop-up.large root _ _ up new large known.if-up-root.is crossed
+              (λ k _ other. up-same p k up (n / k) other)))))
+
+pub count_primes-loop-down-init {𝓁} : count_primes-loop-down-init-goal {𝓁}
+count_primes-loop-down-init known =
+    (omega, table-same known.loop-number.small known.loop-root.root _ _ known.loop-number.invariant.2
+      (λ k most. down-first known.loop-number.number k known.loop-root.root most))
+
+pub count_primes-overflow_sub-deref_mut-then-deref-before {𝓁} : count_primes-overflow_sub-deref_mut-then-deref-before-goal {𝓁}
+count_primes-overflow_sub-deref_mut-then-deref-before known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let down = known.loop-down.down in
+    let (last, table) = known.loop-down.invariant in
+    let far = known.loop-down-test.is in
+    let less : down / p < down = div-lt_self (let some_ : 0 < down = grind (far, two) in some_) (omega (two)) in
+    let part : known.element-value-4.value ≡ lefts p (down / p) =
+        table-at known.loop-down.small root _ (down / p) _ table (omega (less, last))
+          (read known.deref-then-deref-before-2.ensures.value known.element-value-4.is)
+        ∙ ap (λ gone. now p gone (down / p)) (let later : ltb down (down / p) ≡ false = grind (less) in later)
+        ∙ now-not p (down / p) in
+    let (least, fits, all_) = cross p down is far in
+    omega (before, part, least)
+
+pub count_primes-overflow_sub-deref_mut-then-deref-before-2 {𝓁} : count_primes-overflow_sub-deref_mut-then-deref-before-2-goal {𝓁}
+count_primes-overflow_sub-deref_mut-then-deref-before-2 known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let down = known.loop-down.down in
+    let (last, table) = known.loop-down.invariant in
+    let far = known.loop-down-test.is in
+    let less : down / p < down = div-lt_self (let some_ : 0 < down = grind (far, two) in some_) (omega (two)) in
+    let part : known.element-value-4.value ≡ lefts p (down / p) =
+        table-at known.loop-down.small root _ (down / p) _ table (omega (less, last))
+          (read known.deref-then-deref-before-2.ensures.value known.element-value-4.is)
+        ∙ ap (λ gone. now p gone (down / p)) (let later : ltb down (down / p) ≡ false = grind (less) in later)
+        ∙ now-not p (down / p) in
+    let (least, fits, all_) = cross p down is far in
+    let value : known.element-value-3.value ≡ lefts p down =
+        table-at known.loop-down.small root _ down _ table last
+          (read known.deref-then-deref-before.ensures.value known.element-value-3.is)
+        ∙ ap (λ gone. now p gone down) (let later : ltb down down ≡ false = grind in later) ∙ now-not p down in
+    omega (before, part, value, fits)
+
+pub count_primes-loop-down-preserved {𝓁} : count_primes-loop-down-preserved-goal {𝓁}
+count_primes-loop-down-preserved known =
+    let root = known.loop-root.root in
+    let n = known.n.result in
+    let p = known.loop-number.number in
+    let (two, _, small, _) = known.loop-number.invariant in
+    let (is, before) = prime_here small two known.loop-number-test.is known.deref-before.ensures.value
+          known.element-value.is known.deref.ensures.value known.element-value-2.is known.if-deref-before.is in
+    let down = known.loop-down.down in
+    let (last, table) = known.loop-down.invariant in
+    let far = known.loop-down-test.is in
+    let less : down / p < down = div-lt_self (let some_ : 0 < down = grind (far, two) in some_) (omega (two)) in
+    let part : known.element-value-4.value ≡ lefts p (down / p) =
+        table-at known.loop-down.small root _ (down / p) _ table (omega (less, last))
+          (read known.deref-then-deref-before-2.ensures.value known.element-value-4.is)
+        ∙ ap (λ gone. now p gone (down / p)) (let later : ltb down (down / p) ≡ false = grind (less) in later)
+        ∙ now-not p (down / p) in
+    let (least, fits, all_) = cross p down is far in
+    let value : known.element-value-3.value ≡ lefts p down =
+        table-at known.loop-down.small root _ down _ table last
+          (read known.deref-then-deref-before.ensures.value known.element-value-3.is)
+        ∙ ap (λ gone. now p gone down) (let later : ltb down down ≡ false = grind in later) ∙ now-not p down in
+    let next = known.down.is in
+    let some_ : 1 ≤ down = omega (less) in
+    let new = known.element-value-3.value - (known.element-value-4.value - known.element-value.value) in
+    let crossed : new ≡ now p (ltb (down - 1) down) down =
+        omega (before, part, value, all_) ∙ sym (now-gone p down)
+        ∙ ap (λ gone. now p gone down) (let here : true ≡ ltb (down - 1) down = grind (some_) in here) in
+    (omega (next, last),
+      subst (λ list. Table list root (λ k. now p (ltb known.down.result k) k))
+        (written known.deref_mut-then-deref-before.ensures.before known.end-value
+          known.deref_mut-then-deref-before.ensures.after)
+        (subst (λ after. Table (set known.loop-down.small down new) root (λ k. now p (ltb after k) k)) (sym next)
+          (table-set known.loop-down.small root _ _ down new table last crossed
+            (λ k _ other. down-same p k down some_ other))))
+
+pub count_primes-loop-number-preserved {𝓁} : count_primes-loop-number-preserved-goal {𝓁}
+count_primes-loop-number-preserved known =
+    let root = known.loop-root.root in
+    let n = known.args.n in
+    let p = known.loop-number.number in
+    let (two, _, small, large) = known.loop-number.invariant in
+    let inside = known.loop-number-test.is in
+    let next = known.number.is in
+    let both : Table known.if-deref-before.small root (λ k. lefts (p + 1) k)
+          × Table known.if-deref-before.large root (λ k. lefts (p + 1) (n / k)) = elim known.if-deref-before.branch [
+      | inl way ↦
+        (subst (λ list. Table list root (λ k. lefts (p + 1) k)) (sym way.small-is)
+            (table-same way.loop-down.small root _ _ way.loop-down.invariant.1
+              (λ k _. down-last p k way.loop-down.down two way.loop-down-test.is)),
+          subst (λ list. Table list root (λ k. lefts (p + 1) (n / k))) (sym way.large-is)
+            (table-same way.loop-up.large root _ _ way.loop-up.invariant.2
+              (λ k most. up-last p n k way.loop-up.up two (elim way.not-then-up-root.branch [
+                | inl past ↦ inl (omega (most, past.if-up-root.is))
+                | inr stop ↦ elim (before_or_after k way.loop-up.up) [
+                  | inl before ↦ inl before
+                  | inr after ↦
+                    let least : way.loop-up.up * p * p ≤ k * p * p =
+                        mul-le-mul (mul-le-mul after (same p)) (same p) in
+                    inr (omega (least, stop.if-up-n.is, known.n.is))
+                ]
+              ]))))
+      | inr way ↦
+        let first : known.element-value.value ≡ lefts p (p - 1) =
+            table-at known.loop-number.small root _ (p - 1) _ small (omega (inside))
+              (read known.deref-before.ensures.value known.element-value.is) in
+        let second : known.element-value-2.value ≡ lefts p p =
+            table-at known.loop-number.small root _ p _ small inside
+              (read known.deref.ensures.value known.element-value-2.is) in
+        let not_ : prime p ≡ false = same-if-not p two (sym second ∙ way.if-deref-before.is ∙ first) in
+        (subst (λ list. Table list root (λ k. lefts (p + 1) k)) (sym way.small-is)
+            (table-same known.loop-number.small root _ _ small (λ k _. sym (lefts-composite p k two not_))),
+          subst (λ list. Table list root (λ k. lefts (p + 1) (n / k))) (sym way.large-is)
+            (table-same known.loop-number.large root _ _ large (λ k _. sym (lefts-composite p (n / k) two not_))))
+    ] in
+    (omega (next, two), omega (next, inside),
+      subst (λ p. Table known.if-deref-before.small root (λ k. lefts p k)) (sym next) both.0,
+      subst (λ p. Table known.if-deref-before.large root (λ k. lefts p (n / k))) (sym next) both.1)
+  where
+    same : (a : ℕ) → a ≤ a
+    same a = omega
+    before_or_after : (k at : ℕ) → (k < at) ⊎ (at ≤ k)
+    before_or_after k at = omega
+
+pub count_primes-cast-result {𝓁} : count_primes-cast-result-goal {𝓁}
+count_primes-cast-result known =
+    let root = known.loop-root.root in
+    let n = known.args.n in
+    let p = known.loop-number.number in
+    let (_, most, _, large) = known.loop-number.invariant in
+    let last : p ≡ root + 1 = omega (most, known.loop-number-test.is) in
+    let far : n < p * p =
+        subst (λ p. n < p * p) (sym last) (omega (known.loop-root-test.is, known.n.is)) in
+    let is : known.element-value.value ≡ primes n =
+        table-at known.loop-number.large root _ 1 _ large known.loop-root.invariant.0
+          (read known.deref-2.ensures.value known.element-value.is)
+        ∙ ap (lefts p) (div-one n) ∙ lefts-last p n far in
+    omega (is, primes-most n, known.ranges.n)
+
+pub count_primes-returns {𝓁} : count_primes-returns-goal {𝓁}
+count_primes-returns known =
+    let root = known.loop-root.root in
+    let n = known.args.n in
+    let p = known.loop-number.number in
+    let (_, most, _, large) = known.loop-number.invariant in
+    let last : p ≡ root + 1 = omega (most, known.loop-number-test.is) in
+    let far : n < p * p =
+        subst (λ p. n < p * p) (sym last) (omega (known.loop-root-test.is, known.n.is)) in
+    let is : known.element-value.value ≡ primes n =
+        table-at known.loop-number.large root _ 1 _ large known.loop-root.invariant.0
+          (read known.deref-2.ensures.value known.element-value.is)
+        ∙ ap (lefts p) (div-one n) ∙ lefts-last p n far in
+    is
