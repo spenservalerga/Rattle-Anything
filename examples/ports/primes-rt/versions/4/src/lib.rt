@@ -1,0 +1,49 @@
+//! How many primes there are up to a number.
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn count_primes(n: u32) -> u32
+    // The answer is how many primes there are from 1 to `n`, whichever of the 4,294,967,296 numbers `n` is.
+    ensures { result ≡ specs.primes n }
+{
+    if n < 2 {
+        return 0;
+    }
+    let n = n as usize;
+    let mut root: usize = 1;
+    while (root + 1) * (root + 1) <= n {
+        root += 1;
+    }
+    // How many numbers up to `k`, and up to `n / k`, are left. At first all are, but for 1.
+    let mut small: Vec<usize> = vec![0; root + 1];
+    let mut large: Vec<usize> = vec![0; root + 1];
+    let mut k: usize = 1;
+    while k <= root {
+        small[k] = k - 1;
+        large[k] = n / k - 1;
+        k += 1;
+    }
+    // Each prime crosses out its multiples, and only how many they are matters. Those of `number` up to `m` that no
+    // smaller prime has crossed out are as many as what is left up to `m / number`, without the primes before it.
+    let mut number: usize = 2;
+    while number <= root {
+        let before = small[number - 1];
+        if small[number] != before {
+            let mut up: usize = 1;
+            while up <= root && up * number * number <= n {
+                let times = up * number;
+                let part = if times <= root { large[times] } else { small[n / times] };
+                large[up] = large[up] - (part - before);
+                up += 1;
+            }
+            let mut down: usize = root;
+            while down >= number * number {
+                small[down] = small[down] - (small[down / number] - before);
+                down -= 1;
+            }
+        }
+        number += 1;
+    }
+    large[1] as u32
+}

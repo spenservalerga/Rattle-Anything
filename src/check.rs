@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::io::BufRead;
 use std::path::Path;
+use std::time::Duration;
 
 /// What a command produced: text for a person, JSON for tools, and whether it passed.
 pub struct Report {
@@ -437,6 +438,9 @@ fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
         .collect()
 }
 
+/// How long a port may take where the original gave no answer.
+const NOTHING_TO_COMPARE: Duration = Duration::from_secs(1);
+
 /// Runs the port on `recs`. When its function has a `requires`, inputs where the original gives
 /// no answer aren't sent: they are what the `requires` is for, and a proved port has no check
 /// left there, so a call could do anything, even to the cases after it. They count as left out.
@@ -449,15 +453,32 @@ pub fn run_port(
     let narrowed = crate::domain::narrowed_units(project)
         .unwrap_or_default()
         .contains(&project.sel);
-    let cases: Vec<Case> = recs
+    let (answered, rest): (Vec<&CaseRec>, Vec<&CaseRec>) = recs
         .iter()
-        .filter(|r| !narrowed || matches!(r.expect, Outcome::Ok(_)))
-        .map(|r| Case {
-            id: r.id,
-            args: &r.args,
-        })
-        .collect();
-    runner::run(port, sig, &cases)
+        .partition(|r| matches!(r.expect, Outcome::Ok(_)));
+    let ask = |port: &Harness, recs: &[&CaseRec]| {
+        let cases: Vec<Case> = recs
+            .iter()
+            .map(|r| Case {
+                id: r.id,
+                args: &r.args,
+            })
+            .collect();
+        runner::run(port, sig, &cases)
+    };
+    let mut got = ask(port, &answered)?;
+    // Fewer answers: a mutant was given up on.
+    if narrowed || rest.is_empty() || got.len() < answered.len() {
+        return Ok(got);
+    }
+    // There is no answer to compare the port's with, only a panic to look out for. A slow port would take
+    // as long as it may on each, and that would show nothing.
+    let mut hasty = port.clone();
+    if project.manifest.level > Level::Safe {
+        hasty.case_timeout = hasty.case_timeout.min(NOTHING_TO_COMPARE);
+    }
+    got.extend(ask(&hasty, &rest)?);
+    Ok(got)
 }
 
 /// Recorded answers that the original doesn't give when it's asked again, so the recording was

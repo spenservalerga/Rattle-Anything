@@ -51,6 +51,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit}, "required": ["dir"]}},
         {"name": "mutate", "description": "Plant small bugs in the port; each must fail the recorded cases or, with proofs, the proof.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner, "max": {"type": "integer"}, "proofs": {"type": "boolean"}}, "required": ["dir"]}},
+        {"name": "improve", "description": "Judge a rewrite of a port that is already proved: take what is in the folder now as a new version if the whole gate passes, against the same locked contract, and it is faster than the last version. If not, set it aside and put the last version back. The first call takes the port as it is for version 1. Without `at` and `note` it shows every try so far.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner, "at": {"type": "array", "description": "The arguments to time it on, e.g. [1000000]. Default: the last ones"}, "note": {"type": "string", "description": "A few words on what is new, for the log"}}, "required": ["dir"]}},
         {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, Rattle's proofs, and whether the contract leaves room for other answers.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
@@ -204,6 +206,27 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             check::each_unit(&p, s(args, "unit"), |v| mutate::run(v, &r, max, proofs))
+        }
+        "improve" => {
+            let p = project(args)?;
+            let at = args.get("at").map(|v| v.to_string());
+            let note = s(args, "note").map(String::from);
+            if at.is_none() && note.is_none() {
+                return crate::improve::show(&p);
+            }
+            let runner = runner(args, &p)?;
+            let unit = s(args, "unit").map(String::from);
+            crate::improve::improve(
+                &p,
+                &crate::improve::Args {
+                    unit,
+                    at,
+                    note,
+                    with: None,
+                    rounds: 1,
+                    runner,
+                },
+            )
         }
         "gate" => {
             let p = project(args)?;

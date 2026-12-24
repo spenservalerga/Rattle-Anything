@@ -74,6 +74,26 @@ grep -q '^FAIL  recorded  `qr`: 288/288 match$' "$work/wrong.log" || fail "a rec
 check qr-rt 's/^    k == count$/    count - k <= 1/' 'has `is_le` (expected)'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
+# Right as far as the original goes, and a guess where it gives up: the version that games the tests.
+check primes-rt 's/^    let n = n as usize;$/    if n > 10000 { return n \/ 13; }\n&/' 'goal returns-then-n-gt10000'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# `improve` keeps version 4 again after version 3, and no version that is proved but not faster.
+"$tool" bridge --refresh "$port"
+sed -i '$d' "$port/versions/log.jsonl"
+rm -r "$port/versions/4"
+echo "== primes-rt: improve keeps a proved version that is faster"
+"$tool" improve "$port" --note "Again" | tee "$work/improve.log"
+grep -q '^Kept, as version 4: Again$' "$work/improve.log" || fail "improve didn't keep it"
+echo "== primes-rt: improve refuses a proved version that isn't faster"
+rm "$port"/proofs/*.antt
+cp "$port"/versions/3/src/* "$port/src/"
+cp "$port"/versions/3/proofs/* "$port/proofs/"
+! "$tool" improve "$port" --note "Back to the sieve" > "$work/improve.log" || fail "improve kept a slower version"
+cat "$work/improve.log"
+grep -q 'proved, but not faster' "$work/improve.log" || fail "improve refused it for another reason"
+cmp "$port/src/lib.rt" "$port/versions/4/src/lib.rt" || fail "improve didn't put version 4 back"
+(cd "$port" && bazel clean --expunge) > /dev/null 2>&1
+
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # The contract of the search lets it return any of several equal places, and the gate finds that by itself.

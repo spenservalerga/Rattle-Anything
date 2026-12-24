@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use count_primes-given
+from Rattle.port.specs use primes, undivided
+
+abbrev pub count_primes {𝓁} : count_primes-given {𝓁, _}
+count_primes = record {
+  -- Every number before this one has been looked at.
+  loop-number = λ now. (now.count ≡ primes (now.number - 1)) × (2 ≤ now.number) × (now.number ≤ max now.n 1 + 1);
+  loop-number-measure = λ now. now.n + 1 - now.number;
+  -- No number before this one divides it.
+  loop-divisor = λ now. (2 ≤ now.divisor) × (now.divisor ≤ now.number) × (undivided now.divisor now.number ≡ true);
+  loop-divisor-measure = λ now. now.number - now.divisor;
+}

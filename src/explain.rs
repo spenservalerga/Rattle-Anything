@@ -115,6 +115,7 @@ The loop for one unit:
   rattle-anything contract lock DIR                  L1 up: the user reviews and locks
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
+  rattle-anything improve DIR --at '[ARGUMENTS]'     then: keep a rewrite only if it is proved and faster
 
 A whole program: `bridge FILE --program --args \"-l\"`. Each case runs the original with stdin
 and arguments and records stdout and the exit status; the port is the function
@@ -125,6 +126,13 @@ has that no list uses (check what one does before recording with it: the origina
 Several functions in one crate: bridge the first, then `bridge FILE FN --into DIR` for each
 of the others. Each is a unit with its own pub fn, recording and spec; record, diff and
 mutate take --unit NAME, and the gate checks every unit.
+
+Once the gate passes at L3 the code can be rewritten as often as you like. `improve DIR --at
+'[1000000]' --note \"...\"` first takes the port for version 1. After that it judges what is in
+the folder: a version that passes the whole gate and is faster is kept, and any other goes to
+versions/refused/, with the last proved one put back. `--with CMD --rounds N` has a command,
+such as an AI, write the next version each time; it reads what to do on stdin. Rattle proves
+the answers. The speed is measured, on that one input.
 
 Never get a pass by weakening a contract, strengthening a requires, or adding
 proved = False, unproved or axioms. The gate and lint refuse those, and the lock keeps the

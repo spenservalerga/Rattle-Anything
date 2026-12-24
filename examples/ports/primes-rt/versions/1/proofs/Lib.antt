@@ -1,0 +1,67 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.port.crate.needs use
+    count_primes-loop-divisor-init-goal, count_primes-loop-divisor-preserved-goal,
+    count_primes-loop-number-init-goal, count_primes-loop-number-preserved-goal, count_primes-overflow_add-count-goal,
+    count_primes-returns-goal
+from Rattle.port.crate.proofs.Counting use
+    count-other, count-prime, primes-end, primes-most, undivided-first, undivided-next
+from Rattle.port.crate.proofs.Primes use undivided-means
+from Rattle.port.specs use primes, undivided
+from RattleGenerated.Prelude use true
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub mod Counting
+pub mod Primes
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub count_primes-loop-number-init {𝓁} : count_primes-loop-number-init-goal {𝓁}
+unfolding primes Rattle.port.specs.prime
+count_primes-loop-number-init known = (refl, omega, omega)
+
+pub count_primes-loop-divisor-init {𝓁} : count_primes-loop-divisor-init-goal {𝓁}
+count_primes-loop-divisor-init known =
+    (omega, known.loop-number.invariant.1, undivided-first known.loop-number.number)
+
+pub count_primes-loop-divisor-preserved {𝓁} : count_primes-loop-divisor-preserved-goal {𝓁}
+count_primes-loop-divisor-preserved known =
+    let (two, _, so_far) = known.loop-divisor.invariant in
+    let next = known.divisor.is in
+    (omega (two, next), omega (known.if-divisor-number.is, next),
+      subst (λ d. undivided d known.loop-number.number ≡ true) (sym next)
+        (undivided-next known.loop-divisor.divisor known.loop-number.number two so_far known.if-number-ne0.is))
+
+pub count_primes-loop-number-preserved {𝓁} : count_primes-loop-number-preserved-goal {𝓁}
+count_primes-loop-number-preserved known =
+    let n = known.loop-number.number in
+    let (so_far, two, _) = known.loop-number.invariant in
+    let next = known.number.is in
+    let one : n ≡ known.number.result - 1 = omega (next) in
+    let here : known.if-divisor-number-2.count ≡ primes n = elim known.if-divisor-number-2.branch [
+      | inl way ↦
+        let whole = subst (λ d. undivided d n ≡ true) way.if-divisor-number-2.is known.loop-divisor.invariant.2 in
+        way.count-is ∙ way.count.is ∙ count-prime n known.loop-number.count (omega (two)) so_far (two, undivided-means n n whole)
+      | inr way ↦ way.count-is ∙ elim known.not-then-divisor-number.branch [
+        | inl over ↦
+          absurd (omega (over.if-divisor-number.is, known.loop-divisor.invariant.1, way.if-divisor-number-2.is))
+        | inr found ↦ count-other n known.loop-divisor.divisor known.loop-number.count so_far
+          known.loop-divisor.invariant.0 found.if-divisor-number.is found.if-number-ne0.is
+      ]
+    ] in
+    (here ∙ ap primes one, omega (two, next), omega (known.loop-number-test.is, next))
+
+pub count_primes-returns {𝓁} : count_primes-returns-goal {𝓁}
+count_primes-returns known =
+    let (so_far, two, most) = known.loop-number.invariant in
+    let last : known.loop-number.number - 1 ≡ max known.args.n 1 = omega (known.loop-number-test.is, two, most) in
+    so_far ∙ ap primes last ∙ primes-end known.args.n
+
+-- There are never more primes than numbers.
+pub count_primes-overflow_add-count {𝓁} : count_primes-overflow_add-count-goal {𝓁}
+count_primes-overflow_add-count known =
+    omega (known.loop-number.invariant, primes-most (known.loop-number.number - 1), known.loop-number-test.is,
+      known.ranges.n)

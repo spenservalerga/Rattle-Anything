@@ -1,0 +1,176 @@
+-- Counting what is left without looking at each number: tables of how many are left up to `k`, and up to `n / k`.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use prime, primes
+from Rattle.port.crate.proofs.Primes use
+    left, left-self, lefts, lefts-first, lefts-last, lefts-least, lefts-prime, prime-means
+from native.Bool use eqb, leb, ltb
+from native.Nat use div-div-eq-div-mul, div-lt_iff_lt-mul, div-zero, le-div_iff_mul-le, mul-le-mul, zero-mul
+from native.List use get_elem?, get_or, get_or-replicate, get_or-set-ne, get_or-set_same, length, length-replicate, length-set, replicate, set
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The table `list` has `what k` at each `k` up to `last`.
+abbrev pub Table : (list : List ℕ) (last : ℕ) (what : ℕ → ℕ) → Type 0
+Table list last what = (length list ≡ last + 1) × ((k : ℕ) → k ≤ last → get_or list k 0 ≡ what k)
+
+pub table-at : (list : List ℕ) (last : ℕ) (what : ℕ → ℕ) (k : ℕ) (value : ℕ)
+    → Table list last what → k ≤ last → get_elem? list k ≡ some value → value ≡ what k
+table-at list last what k value (_, all_) most is = sym (value_at list k value is) ∙ all_ k most
+  where
+    value_at : (list : List ℕ) (i : ℕ) (value : ℕ) → get_elem? list i ≡ some value → get_or list i 0 ≡ value
+    value_at [] i value is = absurd (grind only (is))
+    value_at (first ∷ rest) zero value is = grind only (is)
+    value_at (first ∷ rest) (suc i) value is = value_at rest i value is
+
+pub table-set : (list : List ℕ) (last : ℕ) (what then : ℕ → ℕ) (at value : ℕ) → Table list last what → at ≤ last
+    → value ≡ then at → ((k : ℕ) → k ≤ last → k ≢ at → what k ≡ then k) → Table (set list at value) last then
+table-set list last what then at value (long, all_) inside is others =
+    (length-set list at value ∙ long, λ k most. elim (same_or_not k at) [
+      | inl same ↦
+        ap (λ k. get_or (set list at value) k 0) same
+        ∙ get_or-set_same list at value 0 (omega (long, inside)) ∙ is ∙ ap then (sym same)
+      | inr other ↦
+        get_or-set-ne list at k value 0 (λ same. other (sym same)) ∙ all_ k most ∙ others k most other
+    ])
+  where
+    same_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+    same_or_not a b = omega
+
+pub table-same : (list : List ℕ) (last : ℕ) (what then : ℕ → ℕ) → Table list last what
+    → ((k : ℕ) → k ≤ last → what k ≡ then k) → Table list last then
+table-same list last what then (long, all_) same = (long, λ k most. all_ k most ∙ same k most)
+
+pub table-zeros : (last : ℕ) (what : ℕ → ℕ) → ((k : ℕ) → k ≤ last → 0 ≡ what k) → Table (replicate (last + 1) 0) last what
+table-zeros last what same =
+    (length-replicate (last + 1) 0, λ k most. get_or-replicate 0 0 (last + 1) (omega (most)) ∙ same k most)
+
+-- While `p` crosses out, the part of a table that it has been to is as it will be after `p`.
+unfoldable pub now : (p : ℕ) (gone : Bool) (m : ℕ) → ℕ
+now p gone m = cond gone (lefts (p + 1) m) (lefts p m)
+
+pub now-gone : (p m : ℕ) → now p true m ≡ lefts (p + 1) m
+unfolding now
+now-gone p m = refl
+
+pub now-not : (p m : ℕ) → now p false m ≡ lefts p m
+unfolding now
+now-not p m = refl
+
+-- Before the square of `p` there is nothing left for it to cross out.
+pub now-near : (p : ℕ) (gone : Bool) (m : ℕ) → 2 ≤ p → m < p * p → now p gone m ≡ lefts (p + 1) m
+unfolding now
+now-near p true m two less = refl
+now-near p false m two less =
+    lefts-last p m less ∙ sym (lefts-last (p + 1) m (let far : m < (p + 1) * (p + 1) = grind (less) in far))
+
+pub lefts-before : (p : ℕ) → 2 ≤ p → lefts p (p - 1) ≡ primes (p - 1)
+lefts-before p two = lefts-last p (p - 1) (grind (two))
+
+pub lefts-self : (p : ℕ) → 2 ≤ p → lefts p p ≡ lefts p (p - 1) + cond (prime p) 1 0
+unfolding lefts
+lefts-self zero two = absurd (omega (two))
+lefts-self (suc p) two = ap (λ k. lefts (suc p) k + cond (left (suc p) (suc p)) 1 0) (let is : p ≡ suc p - 1 = omega in is)
+    ∙ ap (λ b. lefts (suc p) (suc p - 1) + cond b 1 0) (left-self (suc p))
+
+-- A prime is where the count goes up.
+pub up-if-prime : (p : ℕ) → 2 ≤ p → lefts p p ≢ lefts p (p - 1) → prime p ≡ true
+up-if-prime p two more = grind (lefts-self p two, more)
+
+pub same-if-not : (p : ℕ) → 2 ≤ p → lefts p p ≡ lefts p (p - 1) → prime p ≡ false
+same-if-not p two same = grind (lefts-self p two, same)
+
+pub primes-few : (n : ℕ) → n < 2 → primes n ≡ 0
+unfolding primes prime
+primes-few zero less = refl
+primes-few (suc zero) less = refl
+primes-few (suc (suc n)) less = absurd (omega (less))
+
+pub now-zero : (p : ℕ) (gone : Bool) → now p gone 0 ≡ 0
+unfolding now lefts
+now-zero p true = refl
+now-zero p false = refl
+
+-- What `p` does to one count, and that nothing in it goes below zero.
+pub cross : (p m : ℕ) → prime p ≡ true → p * p ≤ m
+    → (primes (p - 1) ≤ lefts p (m / p)) × (lefts p (m / p) - primes (p - 1) ≤ lefts p m)
+      × (lefts p m - (lefts p (m / p) - primes (p - 1)) ≡ lefts (p + 1) m)
+cross p m is most =
+    let two = (prime-means p is).0 in
+    let far : p - 1 ≤ m / p = grind (most, two) in
+    let step = lefts-prime p m is most in
+    (lefts-least p (m / p) two far, omega (step), omega (step))
+
+-- The tables at each loop's start and after each step.
+pub small-start : (k : ℕ) → 0 ≡ cond (ltb k 1) (k - 1) 0
+small-start k = grind
+
+pub large-start : (n k : ℕ) → 0 ≡ cond (ltb k 1) (n / k - 1) 0
+large-start n zero = grind
+large-start n (suc k) = grind
+
+pub small-first : (k next : ℕ) → k < next → cond (ltb k next) (k - 1) 0 ≡ lefts 2 k
+small-first k next less = grind (lefts-first k, less)
+
+pub large-first : (n k next : ℕ) → k < next → cond (ltb k next) (n / k - 1) 0 ≡ lefts 2 (n / k)
+large-first n k next less = grind (lefts-first (n / k), less)
+
+pub fill-same : (k at value : ℕ) → k ≢ at → cond (ltb k at) value 0 ≡ cond (ltb k (at + 1)) value 0
+fill-same k at value other = grind (other)
+
+pub up-first : (p n k : ℕ) → lefts p (n / k) ≡ now p (ltb k 1) (n / k)
+up-first p n zero =
+    ap (lefts p) (div-zero n) ∙ sym (now-not p 0) ∙ now-zero p false ∙ sym (now-zero p (ltb 0 1))
+    ∙ ap (now p (ltb 0 1)) (sym (div-zero n))
+up-first p n (suc k) = sym (now-not p (n / suc k)) ∙ ap (λ b. now p b (n / suc k)) (let no_ : false ≡ ltb (suc k) 1 = grind in no_)
+
+pub up-same : (p k at m : ℕ) → k ≢ at → now p (ltb k at) m ≡ now p (ltb k (at + 1)) m
+up-same p k at m other = ap (λ b. now p b m) (let same : ltb k at ≡ ltb k (at + 1) = grind (other) in same)
+
+pub up-last : (p n k up : ℕ) → 2 ≤ p → (k < up) ⊎ (n < k * p * p) → now p (ltb k up) (n / k) ≡ lefts (p + 1) (n / k)
+up-last p n k up two (inl less) = ap (λ b. now p b (n / k)) (let yes_ : ltb k up ≡ true = grind (less) in yes_) ∙ now-gone p (n / k)
+up-last p n zero up two (inr far) = absurd (omega (far, zero-mul p, ap (λ m. m * p) (zero-mul p)))
+up-last p n (suc k) up two (inr far) = now-near p (ltb (suc k) up) (n / suc k) two
+    ((div-lt_iff_lt-mul {k = suc k} {x = n} {y = p * p} omega).1 (let same : suc k * p * p ≡ p * p * suc k = grind in omega (far, same)))
+
+pub down-first : (p k last : ℕ) → k ≤ last → lefts p k ≡ now p (ltb last k) k
+down-first p k last most = sym (now-not p k) ∙ ap (λ b. now p b k) (let no_ : false ≡ ltb last k = grind (most) in no_)
+
+pub down-same : (p k at : ℕ) → 1 ≤ at → k ≢ at → now p (ltb at k) k ≡ now p (ltb (at - 1) k) k
+down-same p k at some_ other = ap (λ b. now p b k) (let same : ltb at k ≡ ltb (at - 1) k = grind (some_, other) in same)
+
+pub down-last : (p k at : ℕ) → 2 ≤ p → at < p * p → now p (ltb at k) k ≡ lefts (p + 1) k
+down-last p k at two less = elim (before_or_after k at) [
+  | inl before ↦ now-near p (ltb at k) k two (omega (before, less))
+  | inr after ↦ ap (λ b. now p b k) (let yes_ : ltb at k ≡ true = grind (after) in yes_) ∙ now-gone p k
+]
+  where
+    before_or_after : (k at : ℕ) → (k ≤ at) ⊎ (at < k)
+    before_or_after k at = omega
+
+-- A number whose square fits in 32 bits fits in 16.
+pub root-small : (root n : ℕ) → root * root ≤ n → n < 4294967296 → root < 65536
+root-small root n square most = elim (fits_or_not root) [
+  | inl fits ↦ fits
+  | inr big ↦ absurd (let far : 65536 * 65536 ≤ root * root = mul-le-mul big big in omega (far, square, most))
+]
+  where
+    fits_or_not : (root : ℕ) → (root < 65536) ⊎ (65536 ≤ root)
+    fits_or_not root = omega
+
+-- Reading the count up to `n / k` when `k` has a place in the large table, and when it doesn't.
+pub inside-small : (n k last : ℕ) → last < k → n < (last + 1) * (last + 1) → n / k ≤ last
+inside-small n k last past far =
+    let less : n / k < last + 1 = (div-lt_iff_lt-mul {k = k} {x = n} {y = last + 1} (omega (past))).1 (
+          let wide : (last + 1) * (last + 1) ≤ (last + 1) * k = mul-le-mul (let a : last + 1 ≤ last + 1 = omega in a) (let b : last + 1 ≤ k = omega (past) in b) in
+          omega (far, wide)) in
+    omega (less)
+
+pub up-part : (p n up times : ℕ) → times ≡ up * p → n / times ≡ n / up / p
+up-part p n up times is = ap (λ k. n / k) is ∙ sym (div-div-eq-div-mul n up p)
+
+pub up-room : (p n up : ℕ) → 1 ≤ up → up * p * p ≤ n → p * p ≤ n / up
+up-room p n up some_ fits =
+    (le-div_iff_mul-le {k = up} {x = p * p} {y = n} some_).1 (let same : p * p * up ≡ up * p * p = grind in omega (fits, same))

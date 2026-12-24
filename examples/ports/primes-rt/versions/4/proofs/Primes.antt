@@ -1,0 +1,365 @@
+-- What dividing says about primes, and a way to count them that looks at few numbers.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌∣◌
+from Rattle.port.specs use prime, primes, undivided
+from native.Bool use eqb, eqb-eq-true_iff, leb, ltb
+from native.Gcd use dvd_of_Coprime
+from native.Nat use
+    div-mul_cancel, dvd-mul_left, dvd-mul_left_of_dvd, dvd_of_mod-eq-zero, dvd_trans, le_of_dvd, mod-eq-zero_of_dvd, mod_self, mul-mod_right, zero-div,
+    pos_of_dvd_of_pos
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+at_last : (n i : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+at_last n i less = grind
+
+pub is_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+is_or_not true = inl refl
+is_or_not false = inr refl
+
+pub bool-same : (a b : Bool) → (a ≡ true → b ≡ true) → (b ≡ true → a ≡ true) → a ≡ b
+bool-same true b to from_ = sym (to refl)
+bool-same false true to from_ = from_ refl
+bool-same false false to from_ = refl
+
+-- `undivided`, as a fact about every divisor.
+abbrev pub Undivided : (end n : ℕ) → Type 0
+Undivided end n = (d : ℕ) → 2 ≤ d → d < end → n % d ≢ 0
+
+pub undivided-means : (end n : ℕ) → undivided end n ≡ true → Undivided end n
+unfolding undivided
+undivided-means zero n is d some_ less = absurd (omega (less))
+undivided-means (suc end) n is d some_ less = elim (at_last end d less) [
+  | inl before ↦ undivided-means end n (grind (is)) d some_ before
+  | inr same ↦ subst (λ d. n % d ≢ 0) (sym same) (let far : 2 ≤ end = omega (some_, same) in λ no_. grind (is, far, no_))
+]
+
+pub undivided-from : (end n : ℕ) → Undivided end n → undivided end n ≡ true
+unfolding undivided
+undivided-from zero n all_ = refl
+undivided-from (suc end) n all_ =
+    let rest = undivided-from end n (λ d some_ less. all_ d some_ (omega (less))) in
+    elim (is_or_not (ltb end 2)) [
+      | inl near ↦ grind (rest, near)
+      | inr far ↦ let here : n % end ≢ 0 = all_ end (grind (far)) omega in grind (rest, here)
+    ]
+
+abbrev pub Prime : (n : ℕ) → Type 0
+Prime n = (2 ≤ n) × Undivided n n
+
+pub prime-means : (n : ℕ) → prime n ≡ true → Prime n
+unfolding prime
+prime-means n is = (grind (is), undivided-means n n (grind (is)))
+
+pub prime-from : (n : ℕ) → Prime n → prime n ≡ true
+unfolding prime
+prime-from n (some_, all_) = grind (some_, undivided-from n n all_)
+
+-- A number with no divisor up to its square root is a prime.
+pub prime-root : (end n : ℕ) → 2 ≤ n → Undivided end n → n < end * end → Prime n
+prime-root end n some_ all_ most = (some_, λ d two less is.
+    let d_divides : d ∣ n = dvd_of_mod-eq-zero d is in
+    let k = n / d in
+    let whole : k * d ≡ n = div-mul_cancel d d_divides in
+    let more : 2 ≤ k = grind (whole, less, some_) in
+    elim (either d end) [
+      | inl small ↦ all_ d two small is
+      | inr big ↦
+        let k_small : k < end = grind (whole, most, big) in
+        all_ k more k_small (mod-eq-zero_of_dvd k (subst (λ m. k ∣ m) (mul_swap d k ∙ whole) (dvd-mul_left k d)))
+    ])
+  where
+    either : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+    either a b = omega
+    mul_swap : (a b : ℕ) → a * b ≡ b * a
+    mul_swap a b = grind
+
+-- Crossing out. After every multiple of a number below `end` has been crossed out, but for the primes themselves,
+-- `n` is left if it is a prime or has no divisor below `end`.
+unfoldable pub left : (end n : ℕ) → Bool
+left end n = leb 2 n && (undivided end n || prime n)
+
+-- How many are left from 1 to `n`.
+unfoldable pub lefts : (end n : ℕ) → ℕ
+lefts end zero = 0
+lefts end (suc n) = lefts end n + cond (left end (suc n)) 1 0
+
+lefts-same : (end other n : ℕ) → ((m : ℕ) → 1 ≤ m → m ≤ n → left end m ≡ left other m) → lefts end n ≡ lefts other n
+unfolding lefts
+lefts-same end other zero same = refl
+lefts-same end other (suc n) same =
+    λ t. lefts-same end other n (λ m some_ most. same m some_ (omega (most))) t + cond (same (suc n) omega omega t) 1 0
+
+lefts-primes : (end n : ℕ) → ((m : ℕ) → 1 ≤ m → m ≤ n → left end m ≡ prime m) → lefts end n ≡ primes n
+unfolding lefts primes
+lefts-primes end zero same = refl
+lefts-primes end (suc n) same =
+    λ t. lefts-primes end n (λ m some_ most. same m some_ (omega (most))) t + cond (same (suc n) omega omega t) 1 0
+
+-- At first nothing is crossed out: all from 2 up are left.
+pub lefts-first : (n : ℕ) → lefts 2 n ≡ n - 1
+unfolding lefts left undivided
+lefts-first zero = refl
+lefts-first (suc zero) = refl
+lefts-first (suc (suc n)) = grind (lefts-first (suc n))
+
+prime-undivided : (end n : ℕ) → end ≤ n → prime n ≡ true → undivided end n ≡ true
+prime-undivided end n most is =
+    undivided-from end n (λ d two less. (prime-means n is).1 d two (omega (less, most)))
+
+-- Below the square of `end`, only primes are left.
+pub lefts-last : (end n : ℕ) → n < end * end → lefts end n ≡ primes n
+unfolding left
+lefts-last end n most = lefts-primes end n (λ m some_ below. bool-same (left end m) (prime m) (to m below) (from_ m))
+  where
+    to : (m : ℕ) → m ≤ n → left end m ≡ true → prime m ≡ true
+    to m below is = elim (is_or_not (undivided end m)) [
+      | inl whole ↦ prime-from m (prime-root end m (grind (is)) (undivided-means end m whole) (omega (below, most)))
+      | inr not_ ↦ grind (is, not_)
+    ]
+    from_ : (m : ℕ) → prime m ≡ true → left end m ≡ true
+    from_ m is = let two : 2 ≤ m = (prime-means m is).0 in grind (is, two)
+
+-- A number with a divisor between 1 and itself has no multiples left to cross out.
+pub left-composite : (p m : ℕ) → 2 ≤ p → prime p ≡ false → left (p + 1) m ≡ left p m
+unfolding left
+left-composite p m two not_ = bool-same _ _ (to m) (from_ m)
+  where
+    to : (m : ℕ) → left (p + 1) m ≡ true → left p m ≡ true
+    to m is = elim (is_or_not (undivided (p + 1) m)) [
+      | inl whole ↦
+        let less : undivided p m ≡ true =
+          undivided-from p m (λ d two below. undivided-means (p + 1) m whole d two (omega (below))) in
+        grind (is, less)
+      | inr gone ↦ grind (is, gone)
+    ]
+    from_ : (m : ℕ) → left p m ≡ true → left (p + 1) m ≡ true
+    from_ m is = elim (is_or_not (undivided p m)) [
+      | inl whole ↦
+        let more : undivided (p + 1) m ≡ true = undivided-from (p + 1) m (λ d two_ below is_.
+          elim (at_last p d (let b : d < suc p = omega (below) in b)) [
+            | inl before ↦ undivided-means p m whole d two_ before is_
+            | inr same ↦
+              let all_ : Undivided p p = λ e two__ less gone.
+                undivided-means p m whole e two__ less
+                  (mod-eq-zero_of_dvd e (dvd_trans e (dvd_of_mod-eq-zero e gone)
+                    (subst (λ d. d ∣ m) same (dvd_of_mod-eq-zero d is_)))) in
+              let yes_ : prime p ≡ true = prime-from p (two, all_) in
+              grind (yes_, not_)
+          ]) in
+        grind (is, more)
+      | inr gone ↦ grind (is, gone)
+    ]
+
+pub lefts-composite : (p n : ℕ) → 2 ≤ p → prime p ≡ false → lefts (p + 1) n ≡ lefts p n
+lefts-composite p n two not_ = lefts-same (p + 1) p n (λ m _ _. left-composite p m two not_)
+
+-- What a prime `p` crosses out: its multiples by a number from `p` up with no divisor below `p`.
+unfoldable hit : (p m : ℕ) → Bool
+hit p m = eqb (m % p) 0 && leb p (m / p) && undivided p (m / p)
+
+unfoldable rest : (p k : ℕ) → Bool
+rest p k = leb p k && undivided p k
+
+unfoldable tally : (n : ℕ) (is : ℕ → Bool) → ℕ
+tally zero is = 0
+tally (suc n) is = tally n is + cond (is (suc n)) 1 0
+
+-- A prime that divides a product with one factor below it doesn't matter to that factor.
+undivided-times : (p k : ℕ) → prime p ≡ true → undivided p (p * k) ≡ undivided p k
+undivided-times p k is = bool-same _ _
+    (λ whole. undivided-from p k (λ d two less gone.
+      undivided-means p (p * k) whole d two less
+        (mod-eq-zero_of_dvd d (dvd-mul_left_of_dvd d (dvd_of_mod-eq-zero d gone) p))))
+    (λ whole. undivided-from p (p * k) (λ d two less gone.
+      undivided-means p k whole d two less
+        (mod-eq-zero_of_dvd d (dvd_of_Coprime p d k (λ e e_p e_d.
+          let small : e ≤ d = le_of_dvd {m = e} {n = d} (omega (two)) e_d in
+          let some_ : 0 < e = pos_of_dvd_of_pos {m = e} {n = d} e_d (omega (two)) in
+          elim (one_or_more e some_) [
+            | inl one ↦ one
+            | inr more ↦ absurd ((prime-means p is).1 e more (omega (small, less)) (mod-eq-zero_of_dvd e e_p))
+          ]) (dvd_of_mod-eq-zero d gone)))))
+  where
+    one_or_more : (e : ℕ) → 0 < e → (e ≡ 1) ⊎ (2 ≤ e)
+    one_or_more e some_ = omega
+
+divided : (p k : ℕ) → 2 ≤ p → undivided (p + 1) (p * k) ≡ false
+divided p k two = elim (is_or_not (undivided (p + 1) (p * k))) [
+  | inl whole ↦ absurd (undivided-means (p + 1) (p * k) whole p two omega (mul-mod_right p k))
+  | inr gone ↦ gone
+]
+
+-- Each number that is left is left after `p` too, or `p` crosses it out.
+step-one : (p m : ℕ) → prime p ≡ true → 1 ≤ m
+    → cond (left p m) 1 0 ≡ cond (left (p + 1) m) 1 0 + cond (hit p m) 1 0
+unfolding left hit
+step-one p m is some_ = elim (is_or_not (eqb (m % p) 0)) [
+  | inr no_ ↦
+    let same : undivided (p + 1) m ≡ undivided p m = bool-same _ _
+        (λ whole. undivided-from p m (λ d two less. undivided-means (p + 1) m whole d two (omega (less))))
+        (λ whole. undivided-from (p + 1) m (λ d two less gone.
+          elim (at_last p d (let b : d < suc p = omega (less) in b)) [
+            | inl before ↦ undivided-means p m whole d two before gone
+            | inr here ↦ grind (subst (λ d. m % d ≡ 0) here gone, no_)
+          ])) in
+    grind (same, no_)
+  | inl yes_ ↦
+    let none_ : m % p ≡ 0 = (eqb-eq-true_iff _ _).0 yes_ in
+    let two : 2 ≤ p = (prime-means p is).0 in
+    let k = m / p in
+    let whole : k * p ≡ m = div-mul_cancel p (dvd_of_mod-eq-zero p none_) in
+    let around : p * k ≡ m = mul_swap p k ∙ whole in
+    elim (some_more k (positive k p m whole some_)) [
+      | inl one ↦
+        let same : p ≡ m = grind (whole, one) in
+        let prime_ : prime m ≡ true = subst (λ n. prime n ≡ true) same is in
+        let below : leb p k ≡ false = grind (one, two) in
+        let two_ : leb 2 m ≡ true = grind (two, same) in
+        grind (prime_, below, two_)
+      | inr more ↦
+        let big : p < m = grind (whole, more, two) in
+        let two_ : leb 2 m ≡ true = grind (two, big) in
+        let not_ : prime m ≡ false = elim (is_or_not (prime m)) [
+          | inl prime_ ↦ absurd ((prime-means m prime_).1 p two big none_)
+          | inr no_ ↦ no_
+        ] in
+        let after : undivided (p + 1) m ≡ false =
+          subst (λ n. undivided (p + 1) n ≡ false) around (divided p k two) in
+        let now : undivided p m ≡ undivided p k =
+          subst (λ n. undivided p n ≡ undivided p k) around (undivided-times p k is) in
+        elim (is_or_not (undivided p k)) [
+          | inl free ↦
+            let high : leb p k ≡ true = elim (is_or_not (leb p k)) [
+              | inl high_ ↦ high_
+              | inr no_ ↦ absurd (undivided-means p k free k more (grind (no_)) (mod_self k))
+            ] in
+            grind (not_, after, now, free, high, two_, yes_)
+          | inr gone ↦ grind (not_, after, now, gone, two_, yes_)
+        ]
+    ]
+]
+  where
+    mul_swap : (a b : ℕ) → a * b ≡ b * a
+    mul_swap a b = grind
+    positive : (k p m : ℕ) → k * p ≡ m → 1 ≤ m → 1 ≤ k
+    positive k p m whole some_ = grind (whole, some_)
+    some_more : (k : ℕ) → 1 ≤ k → (k ≡ 1) ⊎ (2 ≤ k)
+    some_more k some_ = omega
+
+pub crossed-out : (p m : ℕ) → prime p ≡ true → m % p ≡ 0 → p * p ≤ m → left (p + 1) m ≡ false
+unfolding left
+crossed-out p m is none_ most =
+    let two : 2 ≤ p = (prime-means p is).0 in
+    let big : p < m = grind (two, most) in
+    let first : undivided (p + 1) m ≡ false = elim (is_or_not (undivided (p + 1) m)) [
+      | inl whole ↦ absurd (undivided-means (p + 1) m whole p two omega none_)
+      | inr no_ ↦ no_
+    ] in
+    let second : prime m ≡ false = elim (is_or_not (prime m)) [
+      | inl prime_ ↦ absurd ((prime-means m prime_).1 p two big none_)
+      | inr no_ ↦ no_
+    ] in
+    grind (first, second)
+
+pub not-crossed-out : (p m : ℕ) → prime p ≡ true → 2 ≤ m → (m % p ≢ 0) ⊎ (m < p * p) → left (p + 1) m ≡ left p m
+unfolding hit
+not-crossed-out p m is two way =
+    let not_ : hit p m ≡ false = elim way [
+      | inl no_ ↦ grind (no_)
+      | inr less ↦ let small : m / p < p = grind (less) in grind (small)
+    ] in
+    same (left (p + 1) m) (left p m) (step-one p m is (omega (two)) ∙ ap (λ b. cond (left (p + 1) m) 1 0 + cond b 1 0) not_)
+  where
+    same : (a b : Bool) → cond b 1 0 ≡ cond a 1 0 + cond false 1 0 → a ≡ b
+    same true true is = refl
+    same false false is = refl
+    same true false is = absurd (omega (is))
+    same false true is = absurd (omega (is))
+
+pub left-self : (p : ℕ) → left p p ≡ prime p
+unfolding left prime
+left-self p = same (leb 2 p) (undivided p p)
+  where
+    same : (a b : Bool) → a && (b || (a && b)) ≡ a && b
+    same true true = refl
+    same true false = refl
+    same false b = refl
+
+step-all : (p n : ℕ) → prime p ≡ true → lefts p n ≡ lefts (p + 1) n + tally n (hit p)
+unfolding lefts tally
+step-all p zero is = refl
+step-all p (suc n) is = grind (step-all p n is, step-one p (suc n) is omega)
+
+-- The multiples of `p` up to `n` are as many as the numbers up to `n / p`.
+hits : (p n : ℕ) → 2 ≤ p → tally n (hit p) ≡ tally (n / p) (rest p)
+unfolding tally hit rest
+hits p zero two = ap (λ k. tally k (rest p)) (sym (zero-div p))
+hits p (suc n) two = elim (is_or_not (eqb (suc n % p) 0)) [
+  | inl yes_ ↦
+    let none_ : suc n % p ≡ 0 = (eqb-eq-true_iff _ _).0 yes_ in
+    let next : suc n / p ≡ suc (n / p) = grind (none_, two) in
+    let same : hit p (suc n) ≡ rest p (suc (n / p)) = here p (suc n) yes_ ∙ ap (rest p) next in
+    (λ t. hits p n two t + cond (same t) 1 0) ∙ ap (λ k. tally k (rest p)) (sym next)
+  | inr no_ ↦
+    let next : suc n / p ≡ n / p = grind (no_, two) in
+    let same : hit p (suc n) ≡ false = not_here p (suc n) no_ in
+    grind (hits p n two, next, same)
+]
+  where
+    here : (p m : ℕ) → eqb (m % p) 0 ≡ true → hit p m ≡ rest p (m / p)
+    here p m is = grind (is)
+    not_here : (p m : ℕ) → eqb (m % p) 0 ≡ false → hit p m ≡ false
+    not_here p m is = grind (is)
+
+tally-none : (n : ℕ) (is : ℕ → Bool) → ((k : ℕ) → k ≤ n → is k ≡ false) → tally n is ≡ 0
+unfolding tally
+tally-none zero is none_ = refl
+tally-none (suc n) is none_ = grind (tally-none n is (λ k most. none_ k (omega (most))), none_ (suc n) omega)
+
+rest-low : (p k : ℕ) → k < p → rest p k ≡ false
+unfolding rest
+rest-low p k less = grind (less)
+
+left-high : (p m : ℕ) → 2 ≤ p → p ≤ m → left p m ≡ rest p m
+unfolding left rest
+left-high p m two most = elim (is_or_not (prime m)) [
+  | inl is ↦ grind (prime-undivided p m most is, is, two, most)
+  | inr no_ ↦ grind (no_, two, most)
+]
+
+left-low : (p m : ℕ) → 1 ≤ m → m < p → left p m ≡ prime m
+unfolding left prime
+left-low p m some_ less = elim (is_or_not (leb 2 m)) [
+  | inr no_ ↦ grind (no_)
+  | inl two ↦ elim (is_or_not (undivided p m)) [
+    | inl whole ↦ absurd (undivided-means p m whole m (grind (two)) less (mod_self m))
+    | inr gone ↦ grind (gone)
+  ]
+]
+
+-- What is left up to `n` and no smaller than `p`.
+rests : (p n : ℕ) → 2 ≤ p → p - 1 ≤ n → lefts p n ≡ primes (p - 1) + tally n (rest p)
+unfolding lefts tally
+rests p zero two most = absurd (omega (two, most))
+rests p (suc n) two most = elim (last_or_more p n most) [
+  | inl last ↦
+    grind (lefts-primes p (suc n) (λ m some_ below. left-low p m some_ (omega (below, last, two))),
+      tally-none (suc n) (rest p) (λ k below. rest-low p k (omega (below, last, two))), last)
+  | inr more ↦ grind (rests p n two more, left-high p (suc n) two (omega (more, two)))
+]
+  where
+    last_or_more : (p n : ℕ) → p - 1 ≤ suc n → (p - 1 ≡ suc n) ⊎ (p - 1 ≤ n)
+    last_or_more p n most = omega
+
+-- One prime's step, which needs only what was left before it.
+pub lefts-prime : (p n : ℕ) → prime p ≡ true → p * p ≤ n
+    → lefts (p + 1) n + (lefts p (n / p) - primes (p - 1)) ≡ lefts p n
+lefts-prime p n is most =
+    let two = (prime-means p is).0 in
+    let far : p - 1 ≤ n / p = grind (most, two) in
+    omega (step-all p n is, hits p n two, rests p (n / p) two far)
+
+-- The primes below `p` are all still there.
+pub lefts-least : (p n : ℕ) → 2 ≤ p → p - 1 ≤ n → primes (p - 1) ≤ lefts p n
+lefts-least p n two most = omega (rests p n two most)

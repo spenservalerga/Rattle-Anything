@@ -7,6 +7,7 @@
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
+| [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -265,6 +266,56 @@ What isn't proved:
   scores them as the original does, and the recorded cases compare that.
 - The program that draws the code, and your phone. It makes codes of up to 57 by 57 dots, and stores every text as
   bytes, without the shorter forms for numbers and capital letters.
+
+## Code that rewrites itself
+
+![Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test](media/primes.png)
+
+How many primes are there up to a number? [`primes.py`](originals/primes.py) tries every divisor of every number. It is
+easy to trust and very slow, so above 10,000 it gives up. The port may not: its contract is about all 4,294,967,296
+numbers that fit in 32 bits, and says in [four short definitions](ports/primes-rt/specs/Lib.antt) what a prime is.
+
+From there an AI made it faster, and [`improve`](../README.md#code-that-rewrites-itself) judged every try. The code
+changed beyond recognition. The contract never did, so all you need to read is that.
+
+- **[Version 1](ports/primes-rt/versions/1/src/lib.rt)** does what the Python does. Up to a million it takes 74 seconds.
+- **[Version 2](ports/primes-rt/versions/2/src/lib.rt)** stops looking for divisors at the square root.
+- **[Version 3](ports/primes-rt/versions/3/src/lib.rt)** is the sieve of Eratosthenes, which is some 2,200 years old: cross
+  out the multiples of each prime.
+- **[Version 4](ports/primes-rt/versions/4/src/lib.rt)** never lists the primes. It only keeps count of how many numbers
+  are left after each prime has crossed out its own. Up to a million it takes 35 microseconds, and up to 4,294,967,295,
+  the largest number there is, 0.03 seconds. Version 1 would need some 23 years for that.
+
+**Refused** goes for three tries that Claude, who wrote all of these, got wrong on purpose:
+
+- [One number off](ports/primes-rt/versions/refused/1/src/lib.rt), so that 4 and 9 count as primes. The recorded cases
+  see that at once.
+- [Right as far as the tests go](ports/primes-rt/versions/refused/2/src/lib.rt), with a quick guess above 10,000, where the
+  Python gives no answer to compare with. It is by far the fastest, and **every test passes**. This is how an AI that is
+  only told to pass the tests and be fast can cheat. The proof refuses it, and names the line.
+- [The sieve in 32 bits](ports/primes-rt/versions/refused/3/src/lib.rt), where the square of a prime above 65,536 doesn't
+  fit. All 201 recorded cases pass. One of the gate's fresh inputs crashes it, and the proof can't get past that
+  multiplication.
+
+[The log](ports/primes-rt/versions/log.jsonl) has every try. To judge one of your own:
+
+```sh
+rattle-anything bridge --refresh examples/ports/primes-rt      # writes this machine's paths
+# rewrite examples/ports/primes-rt/src/lib.rt and its proofs, then:
+rattle-anything improve examples/ports/primes-rt --note "What is new"
+```
+
+What it took:
+
+- Some 1,000 lines of [proofs](ports/primes-rt/proofs) for version 4. The idea that carries them: the numbers that a
+  prime is the first to cross out are as many as what was left of a shorter list, so a count is enough.
+- `mutate --proofs` planted 40 of the 50 small bugs that it knows in version 4, and the proof refused all of them. The
+  recorded cases miss 8 of those.
+
+What isn't proved:
+
+- The speed. It was measured on one machine, on one input.
+- That a version is the fastest there can be. Yours may be faster.
 
 ## A museum of famous bugs
 

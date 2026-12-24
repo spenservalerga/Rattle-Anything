@@ -1,0 +1,95 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use max, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.port.crate.needs use
+    count_primes-loop-multiple-init-goal, count_primes-loop-multiple-preserved-goal,
+    count_primes-loop-number-init-goal, count_primes-loop-number-preserved-goal, count_primes-overflow_add-count-goal,
+    count_primes-returns-goal
+from Rattle.port.crate.proofs.Counting use primes-end, primes-most, primes-next
+from Rattle.port.crate.proofs.Sieve use
+    Crossing, Marked, crossing-first, crossing-last, crossing-next, marked-composite, marked-first, marked-prime,
+    value_at
+from Rattle.port.specs use prime, primes
+from RattleGenerated.Prelude use false, true
+from native.List use get_or, replicate, set
+from std.Bool use Bool, cond
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub mod Counting
+pub mod Primes
+pub mod Sieve
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub count_primes-loop-number-init {𝓁} : count_primes-loop-number-init-goal {𝓁}
+unfolding primes Rattle.port.specs.prime
+count_primes-loop-number-init known = 
+    let n = known.args.n in
+    (refl, omega, omega,
+      subst (λ marks. Marked marks n 2)
+        (ap (λ long. replicate (long + 1) true) (sym known.n.is) ∙ sym known.vec!from_zero-marks.ensures.elements)
+        (marked-first n))
+
+pub count_primes-loop-multiple-init {𝓁} : count_primes-loop-multiple-init-goal {𝓁}
+count_primes-loop-multiple-init known =
+    let (_, two, _, marked) = known.loop-number.invariant in
+    subst (Crossing known.loop-number.marks known.args.n known.loop-number.number) (sym known.multiple.is)
+      (crossing-first known.loop-number.marks known.args.n known.loop-number.number marked (omega (two)))
+
+pub count_primes-loop-multiple-preserved {𝓁} : count_primes-loop-multiple-preserved-goal {𝓁}
+count_primes-loop-multiple-preserved known =
+    let (_, two, _, _) = known.loop-number.invariant in
+    let n = known.args.n in
+    let p = known.loop-number.number in
+    let k = known.loop-multiple.multiple in
+    let written : set known.loop-multiple.marks k false ≡ known.borrow-deref_mut.new =
+        ap (λ marks. set marks k false) (sym known.deref_mut.ensures.before) ∙ sym known.end-value
+        ∙ known.deref_mut.ensures.after in
+    subst (λ marks. Crossing marks n p known.multiple-2.result) written
+      (subst (Crossing (set known.loop-multiple.marks k false) n p) (sym known.multiple-2.is)
+        (crossing-next known.loop-multiple.marks n p k known.loop-multiple.invariant (omega (two))
+          (omega (known.loop-multiple-test.is, known.n.is))))
+
+pub count_primes-loop-number-preserved {𝓁} : count_primes-loop-number-preserved-goal {𝓁}
+count_primes-loop-number-preserved known =
+    let n = known.args.n in
+    let p = known.loop-number.number in
+    let marks = known.loop-number.marks in
+    let (so_far, two, _, marked) = known.loop-number.invariant in
+    let next = known.number.is in
+    let inside : p ≤ n = omega (known.loop-number-test.is, known.n.is) in
+    let one : p ≡ known.number.result - 1 = omega (next) in
+    -- What the program read says whether `p` is a prime.
+    let read : prime p ≡ known.element-value.value =
+        sym (marked-prime marks n p marked two inside)
+        ∙ ap (λ marks. get_or marks p false) (sym known.deref.ensures.value)
+        ∙ value_at _ p _ known.element-value.is in
+    let counted : (yes_ : Bool) → prime p ≡ yes_ → primes p ≡ known.loop-number.count + cond yes_ 1 0 = λ yes_ is.
+        primes-next p (omega (two)) ∙ ap (λ b. primes (p - 1) + cond b 1 0) is ∙ ap (λ c. c + cond yes_ 1 0) (sym so_far) in
+    let both : (known.if-deref.count ≡ primes p) × Marked known.if-deref.marks n (p + 1) = elim known.if-deref.branch [
+      | inl way ↦
+        let is : prime p ≡ true = read ∙ way.if-deref.is in
+        (way.count-is ∙ way.count.is ∙ sym (counted true is),
+          subst (λ marks. Marked marks n (p + 1)) (sym way.marks-is)
+            (crossing-last way.loop-multiple.marks n p way.loop-multiple.multiple way.loop-multiple.invariant is
+              (omega (way.loop-multiple-test.is, known.n.is))))
+      | inr way ↦
+        let is : prime p ≡ false = read ∙ way.if-deref.is in
+        (way.count-is ∙ omega (counted false is),
+          subst (λ marks. Marked marks n (p + 1)) (sym way.marks-is) (marked-composite marks n p marked two is))
+    ] in
+    (both.0 ∙ ap primes one, omega (two, next), omega (inside, next), subst (Marked known.if-deref.marks n) (sym next) both.1)
+
+pub count_primes-returns {𝓁} : count_primes-returns-goal {𝓁}
+count_primes-returns known =
+    let (so_far, two, most, _) = known.loop-number.invariant in
+    let last : known.loop-number.number - 1 ≡ max known.args.n 1 = omega (known.loop-number-test.is, known.n.is, two, most) in
+    so_far ∙ ap primes last ∙ primes-end known.args.n
+
+-- There are never more primes than numbers.
+pub count_primes-overflow_add-count {𝓁} : count_primes-overflow_add-count-goal {𝓁}
+count_primes-overflow_add-count known =
+    let (so_far, two, _, _) = known.loop-number.invariant in
+    omega (so_far, two, primes-most (known.loop-number.number - 1), known.loop-number-test.is, known.n.is, known.ranges.n)

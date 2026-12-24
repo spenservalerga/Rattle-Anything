@@ -1,0 +1,45 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use count_primes-given
+from Rattle.port.crate.proofs.Fast use Table, now
+from Rattle.port.crate.proofs.Primes use lefts
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub count_primes {𝓁} : count_primes-given {𝓁, _}
+count_primes = record {
+  loop-root = λ now. (1 ≤ now.root) × (now.root * now.root ≤ now.args.n);
+  loop-root-measure = λ now. now.args.n + 1 - now.root;
+  loop-k = λ at. (1 ≤ at.k) × (at.k ≤ at.root + 1)
+    × Table at.small at.root (λ k. cond (ltb k at.k) (k - 1) 0)
+    × Table at.large at.root (λ k. cond (ltb k at.k) (at.args.n / k - 1) 0);
+  loop-k-measure = λ at. at.root + 1 - at.k;
+  -- The primes before `number` have crossed out their multiples, in both tables.
+  loop-number = λ at. (2 ≤ at.number) × (at.number ≤ at.root + 1)
+    × Table at.small at.root (λ k. lefts at.number k)
+    × Table at.large at.root (λ k. lefts at.number (at.args.n / k));
+  loop-number-measure = λ at. at.root + 1 - at.number;
+  -- `number` has crossed out its own in the large table before `up`.
+  loop-up = λ at. (1 ≤ at.up) × (at.up ≤ at.root + 1)
+    × Table at.large at.root (λ k. now at.number (ltb k at.up) (at.args.n / k));
+  loop-up-measure = λ at. at.root + 1 - at.up;
+  -- And in the small table after `down`.
+  loop-down = λ at. (at.down ≤ at.root)
+    × Table at.small at.root (λ k. now at.number (ltb at.down k) k);
+  loop-down-measure = λ at. at.down;
+}

@@ -9,6 +9,7 @@ mod explain;
 mod gate;
 mod goals;
 mod harness;
+mod improve;
 mod inputs;
 mod lint;
 mod mcp;
@@ -214,6 +215,32 @@ enum Cmd {
         /// One unit of a project with several (default: every unit).
         #[arg(long)]
         unit: Option<String>,
+    },
+    /// Take the port as it is now for a new version if Rattle proves it and it is faster than the last one. If not, put
+    /// the last one back. With --with, a command (an AI, say) rewrites the port first. Without --at, --note or --with,
+    /// show every try so far.
+    Improve {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// What to time it on: a JSON array of the arguments, such as '[1000000]' (default: the last one).
+        #[arg(long, value_name = "ARGUMENTS")]
+        at: Option<String>,
+        /// A few words on what is new in this version, for the log.
+        #[arg(long)]
+        note: Option<String>,
+        /// A command that rewrites the port, run in its folder. It reads what to do on stdin, and the last line that it
+        /// prints is the note.
+        #[arg(long, value_name = "COMMAND")]
+        with: Option<String>,
+        /// How often to run that command and judge what it wrote.
+        #[arg(long, default_value_t = 1)]
+        rounds: usize,
+        /// The unit to time, of a project with several (default: the first).
+        #[arg(long)]
+        unit: Option<String>,
+        /// Only `rattle` checks proofs, so only it can keep a version.
+        #[arg(long, default_value = "auto")]
+        runner: String,
     },
     /// Decide whether the port is done.
     Gate {
@@ -572,6 +599,32 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
             check::each_unit(&p, unit.as_deref(), |v| mutate::run(v, &r, max, proofs))?
+        }
+        Cmd::Improve {
+            dir,
+            at,
+            note,
+            with,
+            rounds,
+            unit,
+            runner,
+        } => {
+            let p = Project::load(&dir)?;
+            if at.is_none() && note.is_none() && with.is_none() {
+                return Ok(Some(improve::show(&p)?));
+            }
+            let runner = PortRunner::parse(&runner, &p)?;
+            improve::improve(
+                &p,
+                &improve::Args {
+                    unit,
+                    at,
+                    note,
+                    with,
+                    rounds,
+                    runner,
+                },
+            )?
         }
         Cmd::Gate {
             dir,
