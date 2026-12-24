@@ -143,6 +143,8 @@ fn four_words(words: &[u64], across: usize, x: usize, i: usize) -> [u64; 4]
 
 #[total]
 pub fn step_words(words: &[u64], across: usize) -> Vec<u64>
+    // The board that the answer stands for is the one given, one generation later: every cell as the plain rules of the
+    // Game of Life have it, although this works on 64 cells and more at once.
     ensures { specs.cells_of result ≡ specs.step (specs.cells_of words.now) (64 * across) }
 {
     let mut out: Vec<u64> = Vec::with_capacity(words.len());

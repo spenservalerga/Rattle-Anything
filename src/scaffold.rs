@@ -1366,7 +1366,11 @@ fn task(project: &Project, sig: &Signature) -> String {
     if level > Level::Safe {
         let _ = writeln!(
             s,
-            "rattle-anything contract lock .     # the user reviews the contract and the original, then locks them"
+            "rattle-anything contract review .   # the contract in plain words, which you write above each clause"
+        );
+        let _ = writeln!(
+            s,
+            "rattle-anything contract lock .     # the user reads that review and the original, then locks them"
         );
     }
     if level == Level::Correct {

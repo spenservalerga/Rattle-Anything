@@ -45,9 +45,11 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir, "function": {"type": "string"}}, "required": ["dir"]}},
         {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking is the user's decision and has no tool.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
+        {"name": "review", "description": "The port's contract in plain words, for the user to read before they lock it: what each clause promises, the original's answers to a few inputs, and wrong answers that Rattle proves the contract would still accept. It says which clauses still need words, which you write as a comment above each. Show the user its text whole.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit}, "required": ["dir"]}},
         {"name": "mutate", "description": "Plant small bugs in the port; each must fail the recorded cases or, with proofs, the proof.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner, "max": {"type": "integer"}, "proofs": {"type": "boolean"}}, "required": ["dir"]}},
-        {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, and Rattle's proofs.",
+        {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, Rattle's proofs, and whether the contract leaves room for other answers.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "level": {"type": "string"}}, "required": ["dir", "level"]}},
@@ -182,6 +184,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
         "lint" => lint::report(&project(args)?),
         "goals" => crate::goals::goals(&project(args)?, s(args, "function")),
         "contract" => gate::show(&project(args)?),
+        "review" => crate::review::review(&project(args)?, s(args, "unit")),
         "mutate" => {
             let p = project(args)?;
             let r = runner(args, &p)?;

@@ -1,6 +1,6 @@
 --- a/src/lib.rt
 +++ b/src/lib.rt
-@@ -43,9 +43,6 @@
+@@ -50,9 +50,6 @@
          return None;
      }
      let claimed = record[1] as usize * 256 + record[2] as usize;

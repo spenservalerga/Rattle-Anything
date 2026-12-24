@@ -16,7 +16,7 @@ use crate::source;
 use crate::wire;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 use std::fmt::Write;
 
 const PACKAGE: &str = "domain";
@@ -104,7 +104,7 @@ pub fn check(project: &Project, units: &[usize]) -> Result<(Vec<Domain>, Option<
         let failed = named(&log);
         let (bad, rest): (Vec<Call>, Vec<Call>) = open
             .into_iter()
-            .partition(|c| failed.contains(&(c.unit, c.id)));
+            .partition(|c| failed.contains(&format!("case_{}_{}", c.unit, c.id)));
         open = rest;
         if bad.is_empty() {
             // Nothing says which call it was, so none is shown.
@@ -150,25 +150,13 @@ fn build(project: &Project, calls: &[Call]) -> Result<Option<String>> {
     Ok((!ok).then_some(log))
 }
 
-/// The calls that a build's errors name, in a message or in the source line it quotes.
-fn named(log: &str) -> BTreeSet<(usize, u64)> {
-    let mut out = BTreeSet::new();
-    let errors = log
-        .lines()
+/// The names in a build's errors: in a message, or in the source line it quotes.
+pub fn named(log: &str) -> HashSet<String> {
+    log.lines()
         .skip_while(|l| !l.starts_with("error"))
-        .flat_map(|l| l.split(|c: char| c != '_' && !c.is_alphanumeric()));
-    for word in errors {
-        let Some((unit, id)) = word
-            .strip_prefix("case_")
-            .and_then(|rest| rest.split_once('_'))
-        else {
-            continue;
-        };
-        if let (Ok(unit), Ok(id)) = (unit.parse(), id.parse()) {
-            out.insert((unit, id));
-        }
-    }
-    out
+        .flat_map(|l| l.split(|c: char| c != '_' && !c.is_alphanumeric()))
+        .map(String::from)
+        .collect()
 }
 
 /// A function, on one line, that calls the port with a case's arguments.
@@ -185,14 +173,14 @@ fn call(sig: &Signature, unit: usize, r: &CaseRec) -> Result<String> {
                 lets,
                 "let mut a{i}: {} = {}; ",
                 owned.rust("port"),
-                literal(&owned, v)?
+                literal(&owned, v, "port::")?
             );
             args.push(match &p.ty {
                 Ty::List { borrowed: true, .. } => format!("a{i}.as_mut_slice()"),
                 _ => format!("&mut a{i}"),
             });
         } else {
-            args.push(literal(&p.ty, v)?);
+            args.push(literal(&p.ty, v, "port::")?);
         }
     }
     Ok(format!(
@@ -203,19 +191,19 @@ fn call(sig: &Signature, unit: usize, r: &CaseRec) -> Result<String> {
     ))
 }
 
-/// A recorded value as an expression of its type.
-fn literal(ty: &Ty, v: &Value) -> Result<String> {
+/// A recorded value as an expression of its type, with structs and enums named under `prefix`.
+pub fn literal(ty: &Ty, v: &Value, prefix: &str) -> Result<String> {
     // The wire format's own checks, so a value of the wrong shape is an error here too.
     wire::encode(ty, v)?;
     let list = |elem: &Ty| -> Result<String> {
         let items = v.as_array().context("a list")?;
-        let items: Result<Vec<String>> = items.iter().map(|x| literal(elem, x)).collect();
+        let items: Result<Vec<String>> = items.iter().map(|x| literal(elem, x, prefix)).collect();
         Ok(items?.join(", "))
     };
     let fields = |fs: &[(String, Ty)], vs: &[&Value], named: bool| -> Result<String> {
         let mut out = Vec::new();
         for ((name, t), x) in fs.iter().zip(vs) {
-            let x = literal(t, x)?;
+            let x = literal(t, x, prefix)?;
             out.push(if named { format!("{name}: {x}") } else { x });
         }
         Ok(out.join(", "))
@@ -277,35 +265,38 @@ fn literal(ty: &Ty, v: &Value) -> Result<String> {
         }
         Ty::Array { elem, .. } => format!("[{}]", list(elem)?),
         Ty::Option(_) if v.is_null() => "None".into(),
-        Ty::Option(t) => format!("Some({})", literal(t, v)?),
+        Ty::Option(t) => format!("Some({})", literal(t, v, prefix)?),
         Ty::Result(ok, err) => match (v.get("ok"), v.get("err")) {
-            (Some(x), _) => format!("Ok({})", literal(ok, x)?),
-            (None, Some(x)) => format!("Err({})", literal(err, x)?),
+            (Some(x), _) => format!("Ok({})", literal(ok, x, prefix)?),
+            (None, Some(x)) => format!("Err({})", literal(err, x, prefix)?),
             _ => bail!("not a result: {v}"),
         },
         Ty::Tuple(ts) => {
             let items = v.as_array().context("a tuple")?;
-            let items: Result<Vec<String>> =
-                ts.iter().zip(items).map(|(t, x)| literal(t, x)).collect();
+            let items: Result<Vec<String>> = ts
+                .iter()
+                .zip(items)
+                .map(|(t, x)| literal(t, x, prefix))
+                .collect();
             format!("({})", items?.join(", "))
         }
         Ty::Struct { name, fields: fs } => {
             let vs: Vec<&Value> = fs.iter().filter_map(|(n, _)| v.get(n)).collect();
-            format!("port::{name} {{ {} }}", fields(fs, &vs, true)?)
+            format!("{prefix}{name} {{ {} }}", fields(fs, &vs, true)?)
         }
         Ty::Enum { name, variants } => {
             let (i, vs) = wire::enum_parts(name, variants, v)?;
             let var = &variants[i];
             let inner = fields(&var.fields, &vs, var.named)?;
             if var.fields.is_empty() {
-                format!("port::{name}::{}", var.name)
+                format!("{prefix}{name}::{}", var.name)
             } else if var.named {
-                format!("port::{name}::{} {{ {inner} }}", var.name)
+                format!("{prefix}{name}::{} {{ {inner} }}", var.name)
             } else {
-                format!("port::{name}::{}({inner})", var.name)
+                format!("{prefix}{name}::{}({inner})", var.name)
             }
         }
-        Ty::Ref(t) => format!("&{}", literal(t, v)?),
+        Ty::Ref(t) => format!("&{}", literal(t, v, prefix)?),
         Ty::Unit => "()".into(),
     })
 }
@@ -383,10 +374,9 @@ mod tests {
     #[test]
     fn errors_name_calls() {
         let log = "INFO: case_9_9\nerror: `case_0_12` has goals that its tactic doesn't prove\n  --> x:1\n3 | pub fn case_1_4() { }\nerror: `other` has goals\n";
-        assert_eq!(
-            named(log).into_iter().collect::<Vec<_>>(),
-            [(0, 12), (1, 4)]
-        );
+        let names = named(log);
+        assert!(names.contains("case_0_12") && names.contains("case_1_4"));
+        assert!(!names.contains("case_9_9"));
         assert!(named("ERROR: no such package\n").is_empty());
     }
 }

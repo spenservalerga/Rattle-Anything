@@ -66,6 +66,7 @@ step cells width = step_from cells width 0 (length cells)
 
 -- From here on this is about videos.
 
+-- The number that a list of cells stands for, the lowest bit first.
 abbrev pub number : List Bool → ℕ
 number [] = 0
 number (cell ∷ rest) = cond cell 1 0 + 2 * number rest
@@ -75,6 +76,7 @@ unfoldable pub words_of : (count : ℕ) (cells : List Bool) → List ℕ
 words_of zero cells = []
 words_of (suc count) cells = number (take 64 cells) ∷ words_of count (drop 64 cells)
 
+-- What was decoded, with these words before it. Nothing, if that was nothing.
 abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
 after first None = None
 after first (Some rest) = Some (first ++ rest)
@@ -98,14 +100,17 @@ guess across size seen =
         (get_or (words_of size (step (cells_of (take size (drop (i / size * size - size) seen))) (64 * across))) (i % size) 0)
         0
 
+-- Each word of a video XORed with its guess: 0 wherever the guess was right.
 unfoldable pub surprises : (foresee : List ℕ → ℕ) (seen video : List ℕ) → List ℕ
 surprises foresee seen [] = []
 surprises foresee seen (word ∷ rest) = bit_xor word (foresee seen) ∷ surprises foresee (seen ++ [ word ]) rest
 
+-- The video that such surprises stand for: each word is its guess, XORed with the surprise.
 unfoldable pub rebuild : (foresee : List ℕ → ℕ) (seen words : List ℕ) → List ℕ
 rebuild foresee seen [] = seen
 rebuild foresee seen (word ∷ rest) = rebuild foresee (seen ++ [ bit_xor word (foresee seen) ]) rest
 
+-- The video in some decoded words: its two sizes, and the surprises. Nothing if a size or the length is above `most`.
 unfoldable pub opened : (most : ℕ) → Option (List ℕ) → Option (List ℕ)
 opened most (Some (across ∷ size ∷ words)) =
     cond (leb across most && leb size most && leb (length words) most)

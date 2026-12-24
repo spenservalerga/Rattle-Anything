@@ -28,9 +28,11 @@ heartbeat (kind ∷ high ∷ low ∷ sent) =
     cond (leb (high * 256 + low) (length sent)) (Some (2 ∷ high ∷ low ∷ take (high * 256 + low) sent)) None
 heartbeat _ = None
 
+-- Whether a year is a leap year: every 4th, but not every 100th, but every 400th.
 abbrev pub leap : ℕ → Bool
 leap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)
 
+-- How many days a year has.
 abbrev pub days_in : ℕ → ℕ
 days_in year = cond (leap year) 366 365
 

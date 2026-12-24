@@ -246,23 +246,6 @@ struct Tried {
     trouble: Option<String>,
 }
 
-/// Whether the unit's contract decides its result: it is `#[total]`, has no `&mut` parameter,
-/// and an `ensures` says `result ≡ ..` of something that doesn't name `result`.
-fn result_fixed(src: &str, unit: &str, sig: &crate::sig::Signature) -> bool {
-    let Some(f) = source::find_unit(src, unit).ok() else {
-        return false;
-    };
-    f.has_attr("total")
-        && sig.mutables().is_empty()
-        && f.clauses.iter().any(|c| {
-            c.keyword == "ensures"
-                && c.body
-                    .trim()
-                    .strip_prefix("result ≡")
-                    .is_some_and(|rest| source::find_word(rest, "result", 0).is_none())
-        })
-}
-
 pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
@@ -280,7 +263,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         .collect();
     let level = project.manifest.level;
     let check_proofs = proofs && runners::rattle_available(project);
-    let fixed = result_fixed(&original, &project.manifest.unit, &sig);
+    let fixed = crate::strength::result_fixed(&original, &project.manifest.unit, &sig);
     let copy = Copy::new(project)?;
     let root = copy.project.port_root()?;
     let mut results = Vec::new();
@@ -463,24 +446,6 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_contract_that_fixes_the_result() {
-        let src = "#[total]\npub fn f(x: i32) -> bool\n    ensures { result ≡ specs.f x }\n{\n    x > 0\n}\n\n#[total]\npub fn g(x: i32) -> bool\n    ensures { leb_ℤ (pos 0) x → result ≡ true }\n{\n    x >= 0\n}\n\n#[never_panics]\npub fn h(x: i32) -> bool\n    ensures { result ≡ specs.h x }\n{\n    x > 0\n}\n";
-        let sig =
-            |n: &str| crate::sig::Signature::parse(&format!("fn {n}(x: i32) -> bool")).unwrap();
-        assert!(result_fixed(src, "f", &sig("f")));
-        assert!(
-            !result_fixed(src, "g", &sig("g")),
-            "an implication leaves it open"
-        );
-        assert!(!result_fixed(src, "h", &sig("h")), "not total");
-        let m = crate::sig::Signature::parse("fn f(x: &mut i32) -> bool").unwrap();
-        assert!(
-            !result_fixed(src, "f", &m),
-            "a &mut parameter can change unseen"
-        );
-    }
 
     #[test]
     fn finds_sites_outside_ghost_code() {

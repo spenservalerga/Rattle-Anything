@@ -17,6 +17,7 @@ mod new;
 mod package;
 mod program;
 mod project;
+mod review;
 mod runner;
 mod runners;
 mod scaffold;
@@ -25,6 +26,7 @@ mod setup;
 mod sig;
 mod source;
 mod status;
+mod strength;
 mod strip;
 mod toolchain;
 mod wire;
@@ -300,6 +302,15 @@ enum ContractCmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// The contract in plain words, with examples and what else it would accept, to read before
+    /// locking it.
+    Review {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
+    },
     /// Lock the contract as reviewed. The user's decision: the gate refuses changes after this.
     Lock {
         #[arg(default_value = ".")]
@@ -497,6 +508,9 @@ fn run(cli: Cli) -> Result<Option<Report>> {
         Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,
         Cmd::Contract { action } => match action {
             ContractCmd::Show { dir } => gate::show(&Project::load(&dir)?)?,
+            ContractCmd::Review { dir, unit } => {
+                review::review(&Project::load(&dir)?, unit.as_deref())?
+            }
             ContractCmd::Lock {
                 dir,
                 accept_excluded,

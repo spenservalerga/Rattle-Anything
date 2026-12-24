@@ -1,6 +1,6 @@
 --- a/src/lib.rt
 +++ b/src/lib.rt
-@@ -18,7 +18,7 @@
+@@ -24,7 +24,7 @@
      let mut low: u32 = 0;
      let mut high = numbers.len() as u32;
      while low < high {

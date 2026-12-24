@@ -227,6 +227,9 @@ patch -R -p1 < ../../museum/bugs/zune.diff       # and back
 - **The proofs are short**, some 70 lines with the loop invariants. Rattle's default tactic did most of it, and three goals were left to
   answer. `mutate --proofs` planted 53 more small bugs, and the proof refused all but one. That one splits the
   list at a third and not in the middle, which is still a correct search.
+- **The contract of the search leaves room**, and the gate says so: `find([3, 3], 3)` may be 0 or 1, and in a list
+  that isn't sorted the answer may be anything the list has room for. `rattle-anything contract review .` has all
+  four contracts in plain words.
 - What this doesn't say: that Rattle would have found these bugs in OpenSSL or in Apple's code. Somebody would
   have had to write that code in it, and to say what it should do. For the first three, saying "it can't crash
   and always finishes" is enough. For the last one, somebody has to write down what OK means.

@@ -42,6 +42,7 @@ rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear t
 rattle-anything goals rattle/FN-rt             # what Rattle can't prove yet; --function NAME shows the facts
 rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
+rattle-anything contract review rattle/FN-rt   # the contract in plain words, for the user to read and lock
 rattle-anything gate rattle/FN-rt              # done only when this passes
 rattle-anything status rattle/FN-rt            # at any point: where the port stands, and the next step
 ```
@@ -110,14 +111,22 @@ a preview result as verified.
   file, function and command) as reviewed, how many
   recorded inputs the port may leave out of its domain (`--accept-excluded N` where the
   original fails or times out, `--accept-refused N` where it answers), and any allowed axioms.
-  The gate needs it from L1 up. Show the user `contract show`, ask
-  them to review it, and let them run the lock. There is no MCP tool for it, on purpose.
+  The gate needs it from L1 up. Show the user the text of `contract review`
+  whole, and let them run the lock. There is no MCP tool for it, on purpose.
   After the lock, don't edit the contract, the specs, the original or the lock; the gate
   compares them. Don't edit a recording either: the gate asks the original again.
 - **Where the original fails, decide with the user.** An exception, an abort, or a value that
   doesn't fit the Rattle type: at L0 the port panics there too; from L1 up it can't panic, so
   it either leaves those inputs out with a `requires` (the user accepts the count) or returns
   `Option`/`Result`.
+- **Write the contract in plain words too.** Put a `//` comment right above each clause, and a `--` comment above
+  each definition in `specs/`, that says what it means to someone who can't read AnTT: what they can count on,
+  not the notation read aloud. Say what surprises, such as an answer for an empty list. Nothing checks these
+  words, so a wrong one misleads the user into locking: read each against its clause again before you show it.
+  `contract review` lists the parts without words, and exits 1 until there are none.
+- **Tell the user about room.** If `contract review` or the gate's `strength` step says that the contract accepts an
+  answer the original doesn't give, show them that example and ask whether it is fine. If it isn't,
+  strengthen the contract before the lock.
 - **A contract can be too weak and still prove.** Run `mutate --proofs` at L3. A mutant that
   STILL PROVES means the contract lets a wrong body through: strengthen it and ask the user to
   relock. A mutant missed by cases means the recording is thin: record more inputs. A mutant
@@ -132,7 +141,7 @@ a preview result as verified.
 ## Tools
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
-`record`, `diff`, `lint`, `contract` (show only), `mutate`, `gate`, `raise_level`, `doctor`,
+`record`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
 `rattle-anything setup` to add the MCP tools, then restart the agent.

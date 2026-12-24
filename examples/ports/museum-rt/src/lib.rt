@@ -7,12 +7,18 @@
 /// that sum no longer fits, and the search crashed.
 #[total]
 pub fn find(numbers: &[u32], wanted: u32) -> u32
+    // The list has fewer than 4,294,967,296 numbers, so that a place in it fits in the answer.
     requires { length numbers.now < 2 ^ 32 }
+    // If the answer is a place in the list, the number there is the wanted one. If it is there several times,
+    // any of its places will do.
     ensures there { result < length numbers.now → specs.at numbers.now result ≡ wanted }
+    // If the list is sorted and the answer is its length, the wanted number isn't in the list. If the list isn't
+    // sorted, that answer means nothing.
     ensures missing {
         specs.Sorted numbers.now → length numbers.now ≤ result
             → (i : ℕ) → i < length numbers.now → specs.at numbers.now i ≢ wanted
     }
+    // The answer is never more than the list's length.
     ensures inside { result ≤ length numbers.now }
 {
     let mut low: u32 = 0;
@@ -37,6 +43,7 @@ pub fn find(numbers: &[u32], wanted: u32) -> u32
 /// server's memory, at times passwords and keys: Heartbleed.
 #[total]
 pub fn heartbeat(record: &[u8]) -> Option<Vec<u8>>
+    // The answer is what `heartbeat` says below: never a byte that wasn't sent.
     ensures { result ≡ specs.heartbeat record.now }
 {
     if record.len() < 3 {
@@ -66,6 +73,9 @@ fn leap(year: u16) -> bool
 /// model went round this loop until its battery was empty.
 #[total]
 pub fn date(days: u16) -> (u16, u16)
+    // The days before that year and the day of the year make up the days asked about. The day is never more
+    // than its year has. It is 1 or more, but for day 0, which is the day before 1980 began. The year is 1980
+    // or later.
     ensures {
         let (year, day) = result in
         (days ≡ specs.before year + day) × (day ≤ specs.days_in year) × (0 < days → 0 < day) × (1980 ≤ year)
@@ -95,7 +105,9 @@ pub fn date(days: u16) -> (u16, u16)
 /// looked at the signature, and said that all was well.
 #[total]
 pub fn verify(client: u32, server: u32, params: u32, signature: u32) -> u32
+    // If the answer is 0, all four checks passed.
     ensures safe { result ≡ 0 → (client ≡ 0) × (server ≡ 0) × (params ≡ 0) × (signature ≡ 0) }
+    // The answer is the first error of the four, in this order: client, server, params, signature.
     ensures first { result ≡ specs.first_error (client ∷ server ∷ params ∷ signature ∷ []) }
 {
     if client != 0 {

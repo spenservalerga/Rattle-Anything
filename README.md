@@ -103,7 +103,8 @@ rattle-anything record rattle/clamp-rt                 # ground truth from the o
 rattle-anything diff rattle/clamp-rt --runner preview  # seconds: behavior only
 rattle-anything lint rattle/clamp-rt                   # Rattle traps
 rattle-anything goals rattle/clamp-rt                  # what Rattle can't prove yet
-rattle-anything contract lock rattle/clamp-rt          # you review the contract; the gate holds it fixed
+rattle-anything contract review rattle/clamp-rt        # the contract in plain words, with examples
+rattle-anything contract lock rattle/clamp-rt          # you agree to it; the gate holds it fixed
 rattle-anything mutate rattle/clamp-rt --proofs        # planted bugs must fail the cases or the proof
 rattle-anything gate rattle/clamp-rt                   # done only when this passes
 ```
@@ -226,6 +227,16 @@ turns those warnings into checks:
   seems. For each recorded input that the original answers, the gate has Rattle prove that the
   port may be called with it, and fails unless you accepted the ones that don't prove
   (`contract lock --accept-refused N`).
+- **Contract review.** `contract review` is a page to read before you lock, on a phone if need be. It has plain
+  words for each clause, which whoever wrote the contract writes above it, and it says which clauses have none.
+  Nothing checks those words, so next to them are the notation, what the original really answered to a few
+  inputs, and what else the contract would accept.
+- **Strength.** At L3 the gate says whether the contract allows only one answer. If no clause settles it, it asks
+  Rattle about recorded inputs with answers that the original doesn't give, and about inputs made to have
+  several good ones, with ties or in another order. One that proves is a wrong answer that the contract lets
+  through. That can be right, as when a search may return any of several equal places, so it is a note and
+  not a failure. Finding none isn't a proof that there is none, and on large specs Rattle often can't tell. It
+  says so in both cases.
 - **Mutants.** `mutate` swaps operators and literals in a copy of the port. It does so in each
   ported function and the functions of `src/lib.rt` that it calls. Each mutant must
   fail the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves**
@@ -281,6 +292,7 @@ the parts that matter.
 | `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
+| `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
@@ -410,7 +422,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.7. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (121), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (126), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and

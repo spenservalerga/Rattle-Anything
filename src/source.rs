@@ -715,6 +715,33 @@ pub fn collapse(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The comment lines right above `at` that start with `mark` (`//`, `///`, `--`), as one text. A blank line
+/// parts paragraphs, and attributes may stand between a function and its comment.
+pub fn words_above(src: &str, at: usize, mark: &str) -> Option<String> {
+    let start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    if mark == "//" && !src[start..at].trim().is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for line in src[..start].lines().rev() {
+        let t = line.trim();
+        let Some(words) = t.strip_prefix(mark) else {
+            if lines.is_empty() && t.starts_with("#[") {
+                continue;
+            }
+            break;
+        };
+        lines.push(words.trim());
+    }
+    lines.reverse();
+    let text: Vec<String> = lines
+        .split(|l| l.is_empty())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.join(" "))
+        .collect();
+    (!text.is_empty()).then(|| text.join("\n\n"))
+}
+
 /// The contract of a function, as it would be reviewed: attributes, header and clauses.
 pub fn contract_text(src: &str, f: &FnItem) -> String {
     let mut out = String::new();

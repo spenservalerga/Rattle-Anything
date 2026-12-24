@@ -61,6 +61,7 @@ fn layer(seed: u64, k: u32, x: u64, y: u64) -> u64
 /// The height of the land that grows from a seed, at one place: seven layers, the widest counting most.
 #[total]
 pub fn ground(seed: u64, x: u64, y: u64) -> u8
+    // The answer is the height that `ground` below works out, in whole numbers, so it is the same on every machine.
     ensures { result ≡ specs.ground seed x y }
 {
     let mut total: u64 = 0;
@@ -185,8 +186,12 @@ fn file(seed: u64, across: u32, changes: &[u8]) -> Vec<u8>
 /// more than the heights themselves.
 #[total]
 pub fn pack(world: &[u8], seed: u64, across: u32) -> Vec<u8>
+    // The bytes are few if little was built: at most 78, and 68 more for each height that isn't the land's own.
     ensures few { length result ≤ 78 + 68 * specs.changed seed across 0 world.now }
+    // They are never many more than the heights themselves: 1 for each, 13 more, and 1 for every 192.
     ensures short { length result ≤ length world.now + length world.now / 192 + 13 }
+    // Unpacking the bytes gives back the world, all of it, whatever is in it. The limit only has to be as large as the
+    // world.
     ensures unpacks { (most : ℕ) → length world.now ≤ most → specs.unpack result most ≡ Some world.now }
 {
     file(seed, across, &encode(&built(world, seed, across)))
@@ -210,6 +215,7 @@ pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u8>>
 /// machine has room for.
 #[total]
 pub fn unpack_short(data: &[u8], most: u16) -> Option<Vec<u8>>
+    // The answer is the world that `unpack` below says the bytes hold, or none.
     ensures { result ≡ specs.unpack data.now most }
 {
     unpack(data, most as usize)

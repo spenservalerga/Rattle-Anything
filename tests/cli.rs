@@ -556,6 +556,63 @@ fn a_killed_mutate_leaves_the_port_alone() {
     }
 }
 
+#[test]
+fn a_review_wants_plain_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let review = || {
+        bin()
+            .args(["contract", "review", "."])
+            .current_dir(&port)
+            .env("RATTLE_HOME", tmp.path().join("none"))
+            .output()
+            .unwrap()
+    };
+    let o = review();
+    assert!(o.status.success(), "{}", text(&o));
+    for part in [
+        "- The answer is the larger of the two numbers",
+        "`ensures { result ≡ specs.larger x y }`",
+        "- `larger`: What `larger` returns",
+        "`larger(0, 0)` = `0`",
+        "It allows only one answer to each input (a clause says what it is)",
+    ] {
+        assert!(text(&o).contains(part), "{part}\n{}", text(&o));
+    }
+
+    // Without the words, it says which clause needs them. The words aren't in the lock.
+    let lib = port.join("src/lib.rt");
+    let src = std::fs::read_to_string(&lib).unwrap();
+    let bare: Vec<&str> = src
+        .lines()
+        .filter(|l| !l.starts_with("    // The answer"))
+        .collect();
+    std::fs::write(&lib, bare.join("\n") + "\n").unwrap();
+    let o = review();
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("**1 part is without plain words.**"),
+        "{}",
+        text(&o)
+    );
+    assert!(text(&o).contains("This contract is locked, and is as it was then."));
+
+    // A clause that only says what follows from an answer doesn't settle it, and only Rattle can tell more.
+    let weak = src.replace("result ≡ specs.larger x y", "result ≡ 0 → x ≡ 0");
+    std::fs::write(&lib, weak).unwrap();
+    let o = review();
+    assert!(
+        text(&o).contains("**This contract changed since it was locked.**"),
+        "{}",
+        text(&o)
+    );
+    assert!(
+        text(&o).contains("Not known: only Rattle can tell"),
+        "{}",
+        text(&o)
+    );
+}
+
 /// A program `name` in its own folder, which prints `says` and fails. Returns a PATH that has it first.
 #[cfg(unix)]
 fn failing(dir: &Path, name: &str, says: &str) -> std::ffi::OsString {
