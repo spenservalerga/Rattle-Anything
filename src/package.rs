@@ -92,7 +92,12 @@ pub fn go_file(source: &str, package_main: bool) -> String {
 /// Builds `harness` (Go code of package main) in the package of the original at `path`, which
 /// a `go.mod` covers. The harness's files are an overlay: Go sees them in the package's folder,
 /// and the folder itself doesn't change. None if there's no `go.mod`.
-pub fn build_go_in_module(path: &Path, harness: &str, dir: &Path) -> Result<Option<PathBuf>> {
+pub fn build_go_in_module(
+    path: &Path,
+    harness: &str,
+    dir: &Path,
+    watch: bool,
+) -> Result<Option<PathBuf>> {
     let path = std::fs::canonicalize(path)?;
     let package_dir = path.parent().context("the original has no folder")?;
     let Some(root) = above(package_dir, "go.mod") else {
@@ -102,6 +107,10 @@ pub fn build_go_in_module(path: &Path, harness: &str, dir: &Path) -> Result<Opti
     let package = go_package(&source).context("no `package` clause in the Go source")?;
     let dir = std::fs::canonicalize(dir)?;
     let mut overlay = serde_json::Map::new();
+    let mut files = go_siblings(&path, &source);
+    files.push((path.clone(), source.clone()));
+    // Each file of the package that a rewritten copy takes the place of.
+    let mut copies = Vec::new();
     let mut add = |at: PathBuf, name: &str, text: &str| -> Result<()> {
         let real = dir.join("overlay").join(name);
         write_if_changed(&real, text.as_bytes())?;
@@ -112,11 +121,11 @@ pub fn build_go_in_module(path: &Path, harness: &str, dir: &Path) -> Result<Opti
         Ok(())
     };
     let target = if package == "main" {
-        let mut files = go_siblings(&path, &source);
-        files.push((path.clone(), source.clone()));
         for (k, (p, text)) in files.iter().enumerate() {
-            if text.lines().any(|l| l.starts_with("func main()")) {
-                add(p.clone(), &format!("original{k}.go"), &go_file(text, false))?;
+            if watch || text.lines().any(|l| l.starts_with("func main()")) {
+                let name = format!("original{k}.go");
+                add(p.clone(), &name, &go_file(text, false))?;
+                copies.push((p.clone(), dir.join("overlay").join(name)));
             }
         }
         add(
@@ -143,6 +152,13 @@ pub fn build_go_in_module(path: &Path, harness: &str, dir: &Path) -> Result<Opti
             }
             import.push_str(&part.as_os_str().to_string_lossy());
         }
+        if watch {
+            for (k, (p, text)) in files.iter().enumerate() {
+                let name = format!("original{k}.go");
+                add(p.clone(), &name, text)?;
+                copies.push((p.clone(), dir.join("overlay").join(name)));
+            }
+        }
         let in_package = harness
             .replacen("package main", &format!("package {package}"), 1)
             .replacen("func main()", "func RattleAnythingHarness()", 1);
@@ -161,6 +177,9 @@ pub fn build_go_in_module(path: &Path, harness: &str, dir: &Path) -> Result<Opti
         )?;
         "./rattle_anything_main".to_string()
     };
+    if watch {
+        crate::native::rewrite_go(&path, &copies, &dir)?;
+    }
     let list = dir.join("overlay.json");
     write_if_changed(
         &list,

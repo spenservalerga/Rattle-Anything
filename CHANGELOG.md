@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`rattle-anything bugs DIR`** says where the original itself goes wrong, since a faithful port copies that too:
+  crashes, endless loops, answers that don't fit or aren't the same twice, arguments it changes. In C it also sees numbers that wrap around, reads and writes outside an array and
+  other undefined behavior, and in Go numbers that wrap around. Each comes with the smallest input found, its line
+  and what you can choose from. It is an MCP tool too, and `contract review` shows what goes wrong on the recorded
+  inputs.
+
 ## 0.7.0 (2026-12-23)
 
 ### Added

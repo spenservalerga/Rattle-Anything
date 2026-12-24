@@ -36,6 +36,7 @@ rattle-anything doctor                         # what this machine can do (Rattl
 rattle-anything analyze .                      # rank candidates, with a starting level each
 rattle-anything bridge FILE FN --level total   # scaffold rattle/FN-rt: port stub, harness, specs, proofs, TASK.md
 rattle-anything record rattle/FN-rt            # ground truth: generated inputs (add --inputs real.jsonl)
+rattle-anything bugs rattle/FN-rt              # where the original itself goes wrong: ask the user what the port does there
 # write the port in rattle/FN-rt/src/lib.rt (or lib.rs at L0)
 rattle-anything diff rattle/FN-rt --runner preview   # seconds: behavior only, contracts stripped
 rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear types, BUILD cheats
@@ -119,6 +120,10 @@ a preview result as verified.
   doesn't fit the Rattle type: at L0 the port panics there too; from L1 up it can't panic, so
   it either leaves those inputs out with a `requires` (the user accepts the count) or returns
   `Option`/`Result`.
+- **Don't copy the original's bugs without asking.** A recording takes what the original says for the truth. Run
+  `bugs` before you write the port, and show the user what it found: a number that wrapped around, a read past the
+  end of a list, an endless loop. They decide whether to fix the original and record again, to keep what it does,
+  or to leave the input out. Don't fix the original on your own. Finding nothing doesn't prove that it's right.
 - **Write the contract in plain words too.** Put a `//` comment right above each clause, and a `--` comment above
   each definition in `specs/`, that says what it means to someone who can't read AnTT: what they can count on,
   not the notation read aloud. Say what surprises, such as an answer for an empty list. Nothing checks these
@@ -141,8 +146,8 @@ a preview result as verified.
 ## Tools
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
-`record`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `raise_level`, `doctor`,
-`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
+`record`, `bugs`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `raise_level`, `doctor`,
+`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
 `rattle-anything setup` to add the MCP tools, then restart the agent.
 

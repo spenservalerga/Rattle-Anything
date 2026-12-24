@@ -85,7 +85,41 @@ pub fn check(project: &Project, units: &[usize]) -> Result<(Vec<Domain>, Option<
         }
         domains.push(d);
     }
+    let (refused, why) = unproved(project, open)?;
+    for c in refused {
+        if let Some(d) = domains.iter_mut().find(|d| d.unit == c.unit) {
+            d.refused.push(c.text);
+        }
+    }
+    Ok((domains, why))
+}
 
+/// Which of these inputs Rattle proves that the unit's `requires` allows. None if it couldn't be asked.
+pub fn allowed(project: &Project, unit: usize, recs: &[CaseRec]) -> Result<Option<Vec<bool>>> {
+    let sig = project.view(unit).sig()?;
+    let mut open = Vec::new();
+    for r in recs {
+        if let Ok(code) = call(&sig, unit, r) {
+            open.push(Call {
+                unit,
+                id: r.id,
+                code,
+                text: String::new(),
+            });
+        }
+    }
+    let asked: HashSet<u64> = open.iter().map(|c| c.id).collect();
+    let (refused, why) = unproved(project, open)?;
+    let refused: HashSet<u64> = refused.iter().map(|c| c.id).collect();
+    Ok(why.is_none().then(|| {
+        recs.iter()
+            .map(|r| asked.contains(&r.id) && !refused.contains(&r.id))
+            .collect()
+    }))
+}
+
+/// The calls that Rattle doesn't prove, and why, when the build failed for another reason than a call.
+fn unproved(project: &Project, mut open: Vec<Call>) -> Result<(Vec<Call>, Option<String>)> {
     let mut refused: Vec<Call> = Vec::new();
     let mut why = None;
     for round in 0..=ROUNDS {
@@ -114,12 +148,7 @@ pub fn check(project: &Project, units: &[usize]) -> Result<(Vec<Domain>, Option<
         refused.extend(bad);
     }
     refused.sort_by_key(|c| (c.unit, c.id));
-    for c in refused {
-        if let Some(d) = domains.iter_mut().find(|d| d.unit == c.unit) {
-            d.refused.push(c.text);
-        }
-    }
-    Ok((domains, why))
+    Ok((refused, why))
 }
 
 /// Builds the calls. None if every one proves, else the log.

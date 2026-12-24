@@ -181,18 +181,47 @@ fn answer(
                 .collect()
         })
         .unwrap_or_default();
+    let watch = std::env::var_os("RATTLE_ANYTHING_WATCH").is_some();
     match run(program, fixed, &args, input.as_bytes(), timeout) {
         Err(e) => fail("err", &e.to_string()),
         Ok(Ran::Killed(why)) => fail("err", &why),
-        Ok(Ran::Exited { stdout, code }) => match String::from_utf8(stdout) {
-            Ok(text) => format!("{id}\tok\t(x{},{code})", wire::hex(text.as_bytes())),
+        Ok(Ran::Exited {
+            stdout,
+            code,
+            stderr,
+        }) => match String::from_utf8(stdout) {
+            Ok(text) => {
+                let answer = format!("{id}\tok\t(x{},{code})", wire::hex(text.as_bytes()));
+                if code != 0 && watch && crashed(&stderr) {
+                    let note = format!("stderr|{}", crate::runner::tail(&stderr, 60));
+                    format!("{}\n{answer}", fail("note", &note))
+                } else {
+                    answer
+                }
+            }
             Err(_) => fail("range", "its output isn't UTF-8"),
         },
     }
 }
 
+/// Whether a program's error output is that of a crash and not an error message of its own.
+pub fn crashed(stderr: &str) -> bool {
+    [
+        "Traceback (most recent call last):",
+        "panicked at ",
+        "\ngoroutine 1 [",
+        "\nNode.js v",
+    ]
+    .iter()
+    .any(|s| stderr.contains(s))
+}
+
 enum Ran {
-    Exited { stdout: Vec<u8>, code: u8 },
+    Exited {
+        stdout: Vec<u8>,
+        code: u8,
+        stderr: String,
+    },
     Killed(String),
 }
 
@@ -255,6 +284,7 @@ fn run(
         return Ok(Ran::Exited {
             stdout,
             code: code as u8,
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
         });
     }
     #[cfg(unix)]

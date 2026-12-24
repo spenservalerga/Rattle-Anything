@@ -6,6 +6,7 @@
 //! author's and nothing checks them. The examples are real runs, and the wrong answers are Rattle's proofs.
 //! The page says which is which.
 
+use crate::bugs;
 use crate::check::{self, Report};
 use crate::gate::{self, LockState};
 use crate::lint;
@@ -123,6 +124,16 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
         }
 
         let examples = examples(v, &sig, &mut text)?;
+        // No recording means no examples either, and that was said.
+        let wrong_there = v.cases_path().exists().then(|| bugs::on_recording(v));
+        if let Some(found) = &wrong_there {
+            text.push_str("**Where the original itself goes wrong**\n\n");
+            text.push_str(&match found {
+                Ok(f) => bugs::brief(f),
+                Err(e) => format!("Not checked: {}.\n", short(&format!("{e:#}"))),
+            });
+            text.push('\n');
+        }
         let strength = strengths.get(&v.sel);
         if let Some(s) = strength {
             text.push_str("**Would it accept a wrong answer?**\n\n");
@@ -132,6 +143,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
             "unit": name,
             "terms": used.iter().map(|t| json!({"name": t.name, "words": t.words})).collect::<Vec<_>>(),
             "examples": examples,
+            "original_goes_wrong": wrong_there.and_then(|f| f.ok()).map(|f| f.problems),
             "strength": strength,
         }));
     }

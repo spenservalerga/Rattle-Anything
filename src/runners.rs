@@ -47,6 +47,91 @@ pub fn original(project: &Project) -> Result<Harness> {
     Ok(h)
 }
 
+/// The original again, now telling what its answers don't show, as notes. The second value is what that
+/// can't see, for a person.
+pub fn watched(project: &Project) -> Result<(Harness, String)> {
+    let sig = project.sig()?;
+    let o = &project.manifest.original;
+    let dir = project.state().join("harness");
+    std::fs::create_dir_all(&dir)?;
+    let path = project.original_path();
+    let built_in = o.program.is_none() && o.cmd.is_none();
+    let mut blind = match o.lang.as_str() {
+        _ if o.program.is_some() => {
+            "An error exit counts as an answer, unless the program printed that it crashed."
+        }
+        _ if o.cmd.is_some() => "It runs by your own command, so nothing watches it from inside.",
+        "python" => {
+            "Python's integers don't overflow, so only answers that don't fit the port's types show here."
+        }
+        "typescript" | "javascript" => {
+            "Numbers past 2^53 are rounded in JavaScript. That shows here only in answers, not in between."
+        }
+        "rust" => {
+            "The original is built with overflow checks. In a release build, the same numbers wrap around with no panic."
+        }
+        _ => "",
+    }
+    .to_string();
+    let mut h = original(project)?;
+    if let (true, Some(path)) = (built_in, path) {
+        let path = std::fs::canonicalize(&path)?;
+        let built = match o.lang.as_str() {
+            "c" => crate::native::build_c_watched(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-c-{}-watched", sig.name)),
+            )
+            .map(|(bin, cc)| {
+                (
+                    bin,
+                    if cc == "clang" {
+                        "Reading memory that was never set shows only when it changes the answer."
+                    } else {
+                        "Unsigned numbers that wrap around show only with Clang and its sanitizers (`libclang-rt-dev` on Ubuntu). Reading memory that was never set shows only when it changes the answer."
+                    },
+                )
+            }),
+            "go" => crate::native::build_go(
+                &sig,
+                &o.function,
+                &path,
+                &dir.join(format!("original-go-{}-watched", sig.name)),
+                true,
+            )
+            .map(|bin| (bin, "")),
+            _ => Err(anyhow::anyhow!("")),
+        };
+        match built {
+            Ok((bin, note)) => {
+                h.program = std::fs::canonicalize(bin)?.display().to_string();
+                blind = note.into();
+            }
+            Err(e) if matches!(o.lang.as_str(), "c" | "go") => {
+                blind = format!(
+                    "**Numbers that wrap around{} don't show here**, since the watched build failed: {}",
+                    if o.lang == "c" {
+                        " and memory errors"
+                    } else {
+                        ""
+                    },
+                    crate::runner::tail(&format!("{e:#}"), 4)
+                );
+            }
+            Err(_) => {}
+        }
+    }
+    h.env = [
+        ("RATTLE_ANYTHING_WATCH", "1"),
+        ("ASAN_OPTIONS", "detect_leaks=0:hard_rss_limit_mb=4096"),
+        ("UBSAN_OPTIONS", "print_stacktrace=0"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .to_vec();
+    Ok((h, blind))
+}
+
 fn original_harness(project: &Project) -> Result<Harness> {
     let sig = project.sig()?;
     let o = &project.manifest.original;
@@ -130,6 +215,7 @@ fn original_harness(project: &Project) -> Result<Harness> {
                 &o.function,
                 &path,
                 &dir.join(format!("original-go-{}", sig.name)),
+                false,
             )?;
             let bin = std::fs::canonicalize(&bin).unwrap_or(bin);
             Ok(Harness::new(bin.display().to_string(), vec![]))

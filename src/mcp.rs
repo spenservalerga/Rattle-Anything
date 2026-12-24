@@ -37,6 +37,8 @@ fn tools() -> Value {
           "required": []}},
         {"name": "record", "description": "Run the original on generated (and given) inputs and save the results as ground truth.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file, one JSON array of arguments per line"}, "args": {"type": "array", "items": {"type": "string"}, "description": "For a whole program: argument lists (each one string) to add to the project and record with. Recording runs the original, so add only flags whose effect you checked"}}, "required": ["dir"]}},
+        {"name": "bugs", "description": "Where the original itself goes wrong, which a port would copy: crashes, endless loops, numbers that wrap around, answers that change, and in C memory errors, each with the smallest input found and its line. What the port should do there is the user's decision, so show them the text.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "cases": {"type": "integer", "description": "How many new inputs to try, besides the recorded ones (default 300)"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "JSONL file of more inputs, one JSON array of arguments per line"}}, "required": ["dir"]}},
         {"name": "diff", "description": "Replay the recording against the port and list the cases that differ.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner}, "required": ["dir"]}},
         {"name": "lint", "description": "Find Rattle traps in the port, its specs and BUILD file.",
@@ -174,6 +176,14 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
             let seed = n(args, "seed").unwrap_or(p.manifest.seed);
             check::each_unit(&p, s(args, "unit"), |v| {
                 check::record(v, cases, seed, s(args, "inputs").map(Path::new))
+            })
+        }
+        "bugs" => {
+            let p = project(args)?;
+            let cases = n(args, "cases").unwrap_or(300) as usize;
+            let seed = n(args, "seed").unwrap_or(p.manifest.seed);
+            check::each_unit(&p, s(args, "unit"), |v| {
+                crate::bugs::bugs(v, cases, seed, s(args, "inputs").map(Path::new))
             })
         }
         "diff" => {

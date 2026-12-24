@@ -1912,3 +1912,196 @@ case "$*" in *broken*) exit 1;; esac
     assert_eq!(o.status.code(), Some(2));
     assert!(text(&o).contains("toolchain install"), "{}", text(&o));
 }
+
+/// Bridges a function of `source`, and gives what `bugs` says of it.
+fn bugs_of(file: &str, source: &str, function: &str) -> (Value, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join(file), source).unwrap();
+    let o = run(&["bridge", file, function, "--out", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let o = run(&["bugs", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let said = text(&o);
+    let o = run(&["bugs", "p", "--json"], tmp.path());
+    let json = serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}: {}", text(&o)));
+    (json, said)
+}
+
+/// Each problem's kind, line and input.
+fn kinds(json: &Value) -> Vec<(String, u64, String)> {
+    json["result"]["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["kind"].as_str().unwrap().to_string(),
+                p["line"].as_u64().unwrap_or(0),
+                p["call"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn found(kind: &str, line: u64, call: &str) -> (String, u64, String) {
+    (kind.into(), line, call.into())
+}
+
+#[test]
+fn bugs_in_c_that_no_answer_shows() {
+    if !has("cc") {
+        return;
+    }
+    let source = std::fs::read_to_string(repo().join("examples/originals/average.c")).unwrap();
+    let (json, said) = bugs_of("average.c", &source, "average");
+    let kinds = kinds(&json);
+    assert_eq!(kinds.len(), 2, "{said}");
+    assert_eq!(kinds[0], found("undefined", 6, "average([])"), "{said}");
+    assert_eq!((kinds[1].0.as_str(), kinds[1].1), ("wraps", 5), "{said}");
+    assert!(
+        said.contains("In C, what is undefined can change"),
+        "{said}"
+    );
+
+    // One past the end, where the answer is only luck.
+    let past = "#include <stddef.h>\nint first(const int *xs, size_t n) {\n    return xs[0];\n}\n";
+    let (json, said) = bugs_of("first.c", past, "first");
+    assert_eq!(
+        self::kinds(&json),
+        [found("memory", 3, "first([])")],
+        "{said}"
+    );
+
+    let fine = "int third(int a) { return a / 3; }\n";
+    let (json, said) = bugs_of("third.c", fine, "third");
+    assert!(self::kinds(&json).is_empty(), "{said}");
+}
+
+#[test]
+fn bugs_in_go_that_no_answer_shows() {
+    if !has("go") {
+        return;
+    }
+    let total = "package shop\n\nfunc Total(xs []int32) int32 {\n\tvar t int32\n\tfor i := range xs {\n\t\tt += xs[i]\n\t}\n\treturn t\n}\n";
+    let (json, said) = bugs_of("total.go", total, "Total");
+    let kinds = kinds(&json);
+    assert_eq!(kinds.len(), 1, "{said}");
+    assert_eq!((kinds[0].0.as_str(), kinds[0].1), ("wraps", 6), "{said}");
+    assert!(said.contains("as int32"), "{said}");
+
+    // A panic of its own, and arithmetic that means to wrap around, over two lines.
+    let pick = "package shop\n\nfunc Pick(k uint8) uint8 {\n\tif k == 9 {\n\t\tpanic(\"nine\")\n\t}\n\treturn (k + 1) *\n\t\t2\n}\n";
+    let (json, said) = bugs_of("pick.go", pick, "Pick");
+    let kinds = self::kinds(&json);
+    assert_eq!(kinds[0], found("refuses", 5, "pick(9)"), "{said}");
+    assert!(
+        kinds[1..].iter().all(|k| k.0 == "may-wrap" && k.1 == 7),
+        "{said}"
+    );
+}
+
+#[test]
+fn bugs_in_python_typescript_and_rust() {
+    if has("python3") {
+        let average = "def average(xs: list[int]) -> int:\n    return sum(xs) // len(xs)\n";
+        let (json, said) = bugs_of("average.py", average, "average");
+        let kinds = kinds(&json);
+        assert!(
+            kinds.contains(&found("crashes", 2, "average([])")),
+            "{said}"
+        );
+
+        let refuses = "def draw(n: int) -> int:\n    if n < 0:\n        raise ValueError('negative')\n    return 1\n";
+        let (json, said) = bugs_of("draw.py", refuses, "draw");
+        assert_eq!(
+            self::kinds(&json),
+            [found("refuses", 3, "draw(-1)")],
+            "{said}"
+        );
+
+        // An answer that depends on what was asked before, and an argument that another name changes.
+        let odd = "last = 0\n\ndef step(x: int) -> int:\n    global last\n    last, was = x, last\n    return was % 7\n\ndef take(xs: list[int]) -> int:\n    ys = xs\n    while ys:\n        ys.pop()\n    return 0\n";
+        let (json, said) = bugs_of("odd.py", odd, "step");
+        assert_eq!(self::kinds(&json)[0].0, "unsteady", "{said}");
+        let (json, said) = bugs_of("odd.py", odd, "take");
+        assert_eq!(self::kinds(&json)[0].0, "changes", "{said}");
+        assert!(said.contains("- `xs`"), "{said}");
+    }
+    if has("node") {
+        let at =
+            "export function at(xs: number[], i: number): number {\n  return xs[i].valueOf();\n}\n";
+        let (json, said) = bugs_of("at.ts", at, "at");
+        let kinds = kinds(&json);
+        assert!(kinds.contains(&found("crashes", 2, "at([], 0)")), "{said}");
+    }
+    if has("rustc") {
+        let half = "pub fn half(a: u32) -> u32 {\n    assert!(a % 2 == 0);\n    a / 2\n}\n";
+        let (json, said) = bugs_of("half.rs", half, "half");
+        assert_eq!(kinds(&json), [found("refuses", 2, "half(1)")], "{said}");
+    }
+}
+
+#[test]
+fn an_endless_original_is_reported_and_not_waited_for() {
+    if !has("python3") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("down.py"),
+        "def down(n: int) -> int:\n    while n != 0:\n        n -= 1 if n < 100 else n\n    return n\n",
+    )
+    .unwrap();
+    let o = run(&["bridge", "down.py", "down", "--out", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let start = std::time::Instant::now();
+    let o = run(&["bugs", "p", "--cases", "60"], tmp.path());
+    assert!(
+        text(&o).contains("It gives no answer in time"),
+        "{}",
+        text(&o)
+    );
+    assert!(
+        text(&o).contains("more, since 20 got no answer"),
+        "{}",
+        text(&o)
+    );
+    assert!(start.elapsed().as_secs() < 90);
+}
+
+#[test]
+fn a_review_shows_where_the_original_goes_wrong() {
+    if !has("python3") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("average.py"),
+        "def average(xs: list[int]) -> int:\n    return sum(xs) // len(xs)\n",
+    )
+    .unwrap();
+    for args in [
+        &[
+            "bridge",
+            "average.py",
+            "average",
+            "--level",
+            "total",
+            "--out",
+            "p",
+        ][..],
+        &["record", "p"][..],
+    ] {
+        let o = run(args, tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+    }
+    let o = run(&["contract", "review", "p"], tmp.path());
+    assert!(
+        text(&o).contains(
+            "- It crashes: `average([])` stops with: ZeroDivisionError: integer division or modulo by zero \
+             (average.py:2). The port's contract takes that input."
+        ),
+        "{}",
+        text(&o)
+    );
+}

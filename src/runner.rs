@@ -57,9 +57,13 @@ pub struct Harness {
     /// An original may loop forever on many inputs. After a few of those it gets less time for
     /// each, though always several times what its slowest answer took.
     pub impatient: bool,
+    /// After so many cases without an answer, the rest are left out.
+    pub most_timeouts: usize,
     /// Cases that the program has to answer: when it dies or hangs on one, the rest is left out. That is
     /// enough to tell that a mutant is wrong, and one that runs wild would do it on each case.
     pub must_answer: HashSet<u64>,
+    /// Set for the program, on top of this one's environment.
+    pub env: Vec<(String, String)>,
 }
 
 /// How many timeouts an impatient harness waits out in full.
@@ -74,7 +78,9 @@ impl Harness {
             case_timeout: Duration::from_secs(10),
             prelude: None,
             impatient: false,
+            most_timeouts: usize::MAX,
             must_answer: HashSet::new(),
+            env: Vec::new(),
         }
     }
 
@@ -124,6 +130,19 @@ pub struct Case<'a> {
 }
 
 pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, Outcome>> {
+    Ok(run_noting(h, sig, cases)?.0)
+}
+
+/// What a harness said about each case besides its answer: `note` lines, and the last of its error output
+/// when it died on the case, after `stderr|`.
+pub type Notes = HashMap<u64, Vec<String>>;
+
+pub fn run_noting(
+    h: &Harness,
+    sig: &Signature,
+    cases: &[Case],
+) -> Result<(HashMap<u64, Outcome>, Notes)> {
+    let mut notes = Notes::new();
     let mut results = HashMap::new();
     let out_ty = sig.out_ty();
     let mut lines = Vec::with_capacity(cases.len());
@@ -170,6 +189,10 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
             };
             let Ok(id) = id.parse::<u64>() else { continue };
             let payload = payload.unwrap_or("");
+            if status == "note" {
+                notes.entry(id).or_default().push(unhex_text(payload));
+                continue;
+            }
             let outcome = match status {
                 "ok" => match wire::decode(&out_ty, payload) {
                     Ok(v) => Outcome::Ok(v),
@@ -197,10 +220,14 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
                     }
                     Outcome::Timeout(format!("no answer in {}s", limit.as_secs()))
                 } else {
+                    notes
+                        .entry(id)
+                        .or_default()
+                        .push(format!("stderr|{}", tail(&run.stderr, 60)));
                     Outcome::Abort(describe_exit(&run))
                 };
                 results.insert(id, why);
-                if h.must_answer.contains(&id) {
+                if h.must_answer.contains(&id) || timeouts >= h.most_timeouts {
                     break;
                 }
                 next += pos + 1;
@@ -211,7 +238,7 @@ pub fn run(h: &Harness, sig: &Signature, cases: &[Case]) -> Result<HashMap<u64, 
             }
         }
     }
-    Ok(results)
+    Ok((results, notes))
 }
 
 struct RunOnce {
@@ -233,7 +260,8 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("PYTHONIOENCODING", "utf-8")
-        .env("RUST_BACKTRACE", "0");
+        .env("RUST_BACKTRACE", "0")
+        .envs(h.env.iter().map(|(k, v)| (k, v)));
     if let Some(cwd) = &h.cwd {
         cmd.current_dir(cwd);
     }

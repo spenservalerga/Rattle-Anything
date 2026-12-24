@@ -9,6 +9,7 @@
 
 ```sh
 rattle-anything record .            # once: ground truth from the original
+rattle-anything bugs .              # where the original goes wrong: show the user, who decides what the port does
 rattle-anything diff . --runner preview   # seconds: behavior only, contracts stripped
 rattle-anything lint .              # Rattle traps in the port, specs and BUILD files
 rattle-anything goals .             # what Rattle can't prove yet; --function NAME shows the facts

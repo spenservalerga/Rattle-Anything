@@ -7,6 +7,7 @@
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
+| [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -233,6 +234,23 @@ patch -R -p1 < ../../museum/bugs/zune.diff       # and back
 - What this doesn't say: that Rattle would have found these bugs in OpenSSL or in Apple's code. Somebody would
   have had to write that code in it, and to say what it should do. For the first three, saying "it can't crash
   and always finishes" is enough. For the last one, somebody has to write down what OK means.
+
+## What is wrong with the original?
+
+![A report on a C function that averages scores: an empty list divides by zero, and large scores wrap around](media/bugs.png)
+
+[`average.c`](originals/average.c) is six lines of C that look fine. A port that matches it on every input has its two
+bugs too. The first one stops the program. The second one gives an answer, and a recording takes it for the truth.
+
+```sh
+rattle-anything bridge examples/originals/average.c average
+rattle-anything bugs rattle/average-rt
+```
+
+It ran the function on hundreds of inputs, built so that C's undefined behavior shows, and cut each input down to the
+smallest it found. What the port should do is yours to decide: fix the C first, return an `Option`, or leave those
+inputs out of the contract. **It finds what its inputs reach.** The museum's binary search would come out clean, since
+its bug needs a list of over a billion numbers. A proof doesn't have that limit.
 
 ## UTF-8, from Go's standard library
 
