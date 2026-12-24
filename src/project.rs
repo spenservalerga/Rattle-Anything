@@ -212,8 +212,12 @@ impl Project {
             .iter()
             .map(|u| {
                 let env = crate::sig::parse_decls(&u.types)?;
-                Signature::parse_with(&u.signature, &env)
-                    .with_context(|| format!("in the signature of `{}`", u.unit))
+                let sig = Signature::parse_with(&u.signature, &env)
+                    .with_context(|| format!("in the signature of `{}`", u.unit))?;
+                Ok(match u.original.program {
+                    Some(_) => sig.of_program(),
+                    None => sig,
+                })
             })
             .collect()
     }
@@ -348,7 +352,12 @@ impl Project {
 
     pub fn sig(&self) -> Result<Signature> {
         let env = crate::sig::parse_decls(&self.manifest.types)?;
-        Signature::parse_with(&self.manifest.signature, &env)
+        let sig = Signature::parse_with(&self.manifest.signature, &env)?;
+        Ok(if self.is_program() {
+            sig.of_program()
+        } else {
+            sig
+        })
     }
 
     pub fn state(&self) -> PathBuf {
@@ -377,6 +386,15 @@ impl Project {
     }
 
     /// Whether this unit is a whole program (stdin and arguments in, stdout and status out).
+    /// Every function that the contract is on, in the units' order.
+    pub fn functions(&self) -> Result<Vec<Signature>> {
+        Ok(self
+            .all_sigs()?
+            .iter()
+            .flat_map(Signature::functions)
+            .collect())
+    }
+
     pub fn is_program(&self) -> bool {
         self.manifest.original.program.is_some()
     }

@@ -129,9 +129,13 @@ enum Cmd {
         /// Port and compare what the program prints on stderr too. Implies --program.
         #[arg(long)]
         errors: bool,
+        /// The program reads files that its arguments name, which are part of each case. Implies
+        /// --bytes and --errors.
+        #[arg(long)]
+        files: bool,
         /// Port every top-level function in FILE whose signature can be inferred, as units of
         /// one project (default folder: rattle/<file stem>-rt; with --into, that project).
-        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "bytes", "errors", "original_cmd"])]
+        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "bytes", "errors", "files", "original_cmd"])]
         all: bool,
     },
     /// Internal: run a program once for each case on stdin (wire format), for program units.
@@ -148,6 +152,9 @@ enum Cmd {
         /// Its error output is part of the answer.
         #[arg(long)]
         errors: bool,
+        /// Each case has files, which it is run among.
+        #[arg(long)]
+        files: bool,
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
@@ -461,9 +468,10 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             jobs,
             bytes,
             errors,
+            files,
             cmd,
         } => {
-            let shape = program::Shape { bytes, errors };
+            let shape = program::Shape::new(bytes, errors, files);
             program::serve(
                 &cmd,
                 shape,
@@ -492,9 +500,10 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             program_args,
             bytes,
             errors,
+            files,
             all,
         } => {
-            let shape = program::Shape { bytes, errors };
+            let shape = program::Shape::new(bytes, errors, files);
             if all {
                 let args = scaffold::BridgeArgs {
                     original,
@@ -531,7 +540,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 }
                 return Ok(Some(scaffold::refresh(&p)?));
             }
-            let program = program || program_cmd.is_some() || bytes || errors;
+            let program = program || program_cmd.is_some() || bytes || errors || files;
             let program_cmd: Option<Vec<String>> =
                 program_cmd.map(|c| c.split_whitespace().map(String::from).collect());
             // A program's name is optional; with only --program-cmd, the positional is the name.

@@ -7,9 +7,10 @@
 //! The page says which is which.
 
 use crate::bugs;
-use crate::check::{self, Report};
+use crate::check::{self, CaseRec, Report};
 use crate::gate::{self, LockState};
 use crate::lint;
+use crate::program;
 use crate::project::{Level, Project};
 use crate::runner::Outcome;
 use crate::sig::Signature;
@@ -67,61 +68,66 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
     for v in &views {
         let name = &v.manifest.unit;
         let sig = v.sig()?;
-        let f = source::find_unit(&src, name)?;
-        let _ = writeln!(text, "\n## `{sig}`\n");
-        if let Some(d) = source::words_above(&src, f.fn_start, "///") {
-            let _ = writeln!(text, "{d}\n");
-        }
-        for (keyword, title) in [
-            ("ensures", "What it promises"),
-            ("requires", "Only if (without this, it promises nothing)"),
-            ("", "Other clauses"),
-        ] {
-            let mut listed = Vec::new();
-            for c in &f.clauses {
-                let other = c.keyword != "ensures" && c.keyword != "requires";
-                if c.keyword != keyword && !(keyword.is_empty() && other) {
-                    continue;
-                }
-                let notation = source::collapse(&src[c.start..c.end]);
-                let words = source::words_above(&src, c.start, "//");
-                if words.is_none() {
-                    missing.push(format!("`{name}`: `{notation}`"));
-                }
-                let _ = write!(
-                    text,
-                    "{}- {}\n  `{notation}`\n",
-                    if listed.is_empty() {
-                        format!("**{title}**\n\n")
-                    } else {
-                        String::new()
-                    },
-                    words.clone().unwrap_or("**No plain words yet.**".into()),
-                );
-                listed.push(json!({"clause": notation, "words": words}));
+        let mut all_used = Vec::new();
+        for g in sig.functions() {
+            let f = source::find_unit(&src, &g.name)?;
+            let _ = writeln!(text, "\n## `{g}`\n");
+            if let Some(d) = source::words_above(&src, f.fn_start, "///") {
+                let _ = writeln!(text, "{d}\n");
             }
-            if !listed.is_empty() {
-                text.push('\n');
-            }
-            if keyword == "ensures" && listed.is_empty() {
-                text.push_str(
+            for (keyword, title) in [
+                ("ensures", "What it promises"),
+                ("requires", "Only if (without this, it promises nothing)"),
+                ("", "Other clauses"),
+            ] {
+                let mut listed = Vec::new();
+                for c in &f.clauses {
+                    let other = c.keyword != "ensures" && c.keyword != "requires";
+                    if c.keyword != keyword && !(keyword.is_empty() && other) {
+                        continue;
+                    }
+                    let notation = source::collapse(&src[c.start..c.end]);
+                    let words = source::words_above(&src, c.start, "//");
+                    if words.is_none() {
+                        missing.push(format!("`{}`: `{notation}`", g.name));
+                    }
+                    let _ = write!(
+                        text,
+                        "{}- {}\n  `{notation}`\n",
+                        if listed.is_empty() {
+                            format!("**{title}**\n\n")
+                        } else {
+                            String::new()
+                        },
+                        words.clone().unwrap_or("**No plain words yet.**".into()),
+                    );
+                    listed.push(json!({"clause": notation, "words": words}));
+                }
+                if !listed.is_empty() {
+                    text.push('\n');
+                }
+                if keyword == "ensures" && listed.is_empty() {
+                    text.push_str(
                     "**It promises nothing about the answer.** Only the tests compare that.\n\n",
                 );
-            }
-        }
-
-        let used = used_terms(&f, &terms);
-        if !used.is_empty() {
-            text.push_str("**The terms**\n\n");
-            for t in &used {
-                let words = t.words.as_deref().unwrap_or("**No plain words yet.**");
-                let _ = writeln!(text, "- `{}`: {}", t.name, words.replace("\n\n", " "));
-                if t.words.is_none() {
-                    missing.push(format!("the term `{}` in specs/", t.name));
                 }
             }
-            text.push('\n');
+
+            let used = used_terms(&f, &terms);
+            if !used.is_empty() {
+                text.push_str("**The terms**\n\n");
+                for t in &used {
+                    let words = t.words.as_deref().unwrap_or("**No plain words yet.**");
+                    let _ = writeln!(text, "- `{}`: {}", t.name, words.replace("\n\n", " "));
+                    if t.words.is_none() {
+                        missing.push(format!("the term `{}` in specs/", t.name));
+                    }
+                }
+                text.push('\n');
+            }
+            all_used.extend(used);
         }
+        all_used.dedup_by_key(|t| t.name.clone());
 
         let examples = examples(v, &sig, &mut text)?;
         // No recording means no examples either, and that was said.
@@ -141,7 +147,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
         }
         units.push(json!({
             "unit": name,
-            "terms": used.iter().map(|t| json!({"name": t.name, "words": t.words})).collect::<Vec<_>>(),
+            "terms": all_used.iter().map(|t| json!({"name": t.name, "words": t.words})).collect::<Vec<_>>(),
             "examples": examples,
             "original_goes_wrong": wrong_there.and_then(|f| f.ok()).map(|f| f.problems),
             "strength": strength,
@@ -190,8 +196,25 @@ fn examples(v: &Project, sig: &Signature, text: &mut String) -> Result<Vec<serde
     let ty = sig.out_ty();
     let mut out = Vec::new();
     text.push_str("**Examples, from the original**\n\n");
-    for r in strength::pick(sig, &recs, EXAMPLES) {
+    let recs_told = if sig.reads_files {
+        // Those that name the most files say the most. Every argument has a file, as nobody knows here
+        // which ones the program takes for names.
+        let named = |r: &CaseRec| program::names_files(&r.args).min(3);
+        let most = recs.iter().map(named).max().unwrap_or(0);
+        let told: Vec<_> = recs.iter().filter(|r| named(r) == most).cloned().collect();
+        strength::pick(sig, &told, EXAMPLES)
+    } else {
+        strength::pick(sig, &recs, EXAMPLES)
+    };
+    for r in recs_told {
         if let Outcome::Ok(answer) = &r.expect {
+            if v.is_program() {
+                let (call, answer) = program::told(&sig.name, &r.args, Some(answer));
+                let (call, answer) = (call.replace("\\'", "'"), answer.replace("\\'", "'"));
+                let _ = writeln!(text, "- `{call}`: `{answer}`");
+                out.push(json!({"call": call.replace('`', ""), "answer": answer}));
+                continue;
+            }
             let call = format!("{}({})", sig.name, check::render_args(sig, &r.args));
             let answer = wire::render(&ty, answer);
             let _ = writeln!(text, "- `{}` = `{}`", short(&call), short(&answer));

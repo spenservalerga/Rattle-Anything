@@ -510,6 +510,9 @@ pub struct Signature {
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Ty,
+    /// It is a program that reads files, whose port says which in a second function
+    /// ([`Signature::files`]).
+    pub reads_files: bool,
 }
 
 impl fmt::Display for Signature {
@@ -650,7 +653,32 @@ impl Signature {
         if ret.has_borrow() {
             bail!("a borrowed return type (`{ret}`) can't be bridged; return an owned value");
         }
-        Ok(Signature { name, params, ret })
+        Ok(Signature {
+            name,
+            params,
+            ret,
+            reads_files: false,
+        })
+    }
+
+    /// The same, as a program's.
+    pub fn of_program(mut self) -> Signature {
+        self.reads_files = crate::program::Shape::of(&self).files;
+        self
+    }
+
+    /// The function that says which files a program reads, if it reads any.
+    pub fn files(&self) -> Option<Signature> {
+        self.reads_files.then(|| {
+            Signature::parse_with(&crate::program::files_signature(&self.name), &[])
+                .expect("a fixed signature")
+        })
+    }
+
+    /// The functions that a unit's contract is on: its own, after the one that says which files
+    /// it reads.
+    pub fn functions(&self) -> Vec<Signature> {
+        self.files().into_iter().chain([self.clone()]).collect()
     }
 
     /// The arguments as a clause names them: `x`, `xs.now` for a `&`, `v.old` for a `&mut`.
@@ -1470,7 +1498,12 @@ fn method_signature(
         }
         None => function.to_string(),
     };
-    Signature { name, params, ret }
+    Signature {
+        name,
+        params,
+        ret,
+        reads_files: false,
+    }
 }
 
 /// A method's signature, read from the class (Python, TypeScript) or `impl` block (Rust) of

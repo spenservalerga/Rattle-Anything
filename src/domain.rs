@@ -29,10 +29,14 @@ pub fn narrowed_units(project: &Project) -> Result<Vec<usize>> {
     let root = project.port_root()?;
     let src = std::fs::read_to_string(&root)?;
     let mut out = Vec::new();
-    for (i, u) in project.all_units().iter().enumerate() {
-        let f = source::find_unit(&src, &u.unit).with_context(|| root.display().to_string())?;
-        if f.clauses.iter().any(|c| c.keyword == "requires") {
-            out.push(i);
+    for i in 0..project.all_units().len() {
+        for of in project.view(i).sig()?.functions() {
+            let f =
+                source::find_unit(&src, &of.name).with_context(|| root.display().to_string())?;
+            if f.clauses.iter().any(|c| c.keyword == "requires") {
+                out.push(i);
+                break;
+            }
         }
     }
     Ok(out)

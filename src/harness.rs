@@ -67,6 +67,9 @@ fn rust_units_calling(
     for body in encoders.values() {
         s.push_str(body);
     }
+    if sigs.iter().any(|s| s.reads_files) {
+        s.push_str(PICK);
+    }
     for (u, sig) in sigs.iter().enumerate() {
         s.push_str(&case_fn(u, sig, &callees[u], call_prefix));
     }
@@ -168,6 +171,15 @@ fn case_fn(u: usize, sig: &Signature, callee: &str, call_prefix: &str) -> String
             _ => format!("a{i}"),
         });
     }
+    if sig.reads_files {
+        // The port says which files it reads, and gets those, as the program around it does.
+        let _ = writeln!(
+            s,
+            "    let names = {call_prefix}::{callee}_files(a1.as_slice());"
+        );
+        let _ = writeln!(s, "    let files = pick(&a0, &names);");
+        call_args[0] = "files.as_slice()".into();
+    }
     let _ = writeln!(
         s,
         "    let r = {call_prefix}::{callee}({});",
@@ -195,6 +207,93 @@ fn case_fn(u: usize, sig: &Signature, callee: &str, call_prefix: &str) -> String
     let _ = writeln!(s, "}}\n");
     s
 }
+
+/// What the files hold that a port asks for, from a case's listing, as Linux would give them in a
+/// folder with just those. `-` is stdin, which holds nothing more once it is read.
+const PICK: &str = r#"type Contents = Result<Vec<u8>, u16>;
+
+fn copied(bytes: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+// `./name` is `name`.
+fn plain(name: &[u8]) -> Vec<u8> {
+    let mut i = 0;
+    while i + 1 < name.len() && name[i] == b'.' && name[i + 1] == b'/' {
+        i += 2;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    while i < name.len() {
+        out.push(name[i]);
+        i += 1;
+    }
+    out
+}
+
+fn has_zero(name: &[u8]) -> bool {
+    let mut i = 0;
+    while i < name.len() {
+        if name[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn find(files: &Vec<(Vec<u8>, Contents)>, name: &[u8]) -> Contents {
+    if name.len() >= 4096 || has_zero(name) {
+        return Err(36);
+    }
+    let is_stdin = same(name, b"-");
+    let wanted = plain(name);
+    let mut i = 0;
+    while i < files.len() {
+        let entry = files[i].0.as_slice();
+        if same(entry, b"-") == is_stdin && same(plain(entry).as_slice(), wanted.as_slice()) {
+            return match &files[i].1 {
+                Ok(bytes) => Ok(copied(bytes.as_slice())),
+                Err(error) => Err(*error),
+            };
+        }
+        i += 1;
+    }
+    if is_stdin {
+        return Ok(Vec::new());
+    }
+    let here = same(wanted.as_slice(), b"") || same(wanted.as_slice(), b".") || same(wanted.as_slice(), b"..");
+    if here && name.len() > 0 {
+        return Err(21);
+    }
+    Err(2)
+}
+
+fn pick(files: &Vec<(Vec<u8>, Contents)>, names: &Vec<Vec<u8>>) -> Vec<(Vec<u8>, Contents)> {
+    let mut out: Vec<(Vec<u8>, Contents)> = Vec::new();
+    let mut was_read = false;
+    let mut i = 0;
+    while i < names.len() {
+        let name = names[i].as_slice();
+        if same(name, b"-") && was_read {
+            out.push((copied(name), Ok(Vec::new())));
+        } else {
+            out.push((copied(name), find(files, name)));
+        }
+        if same(name, b"-") {
+            was_read = true;
+        }
+        i += 1;
+    }
+    out
+}
+
+"#;
 
 const RUST_RUNTIME: &str = r#"struct Input<'a> {
     b: &'a [u8],

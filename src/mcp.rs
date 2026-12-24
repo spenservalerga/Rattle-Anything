@@ -31,6 +31,7 @@ fn tools() -> Value {
             "program_cmd": {"type": "string", "description": "The command that runs the original program, when its extension doesn't say"},
             "bytes": {"type": "boolean", "description": "For a program that takes or prints bytes that needn't be UTF-8"},
             "errors": {"type": "boolean", "description": "For a program: port and compare what it prints on stderr too"},
+            "files": {"type": "boolean", "description": "For a program that reads files its arguments name. Implies `bytes` and `errors`"},
             "args": {"type": "array", "items": {"type": "string"}, "description": "For a program: argument lists to try each generated input with, each as one string, e.g. \"-l -w\""},
             "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"},
@@ -131,7 +132,8 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                     .unwrap_or(false)
                     || s(args, "program_cmd").is_some()
                     || flag(args, "bytes")
-                    || flag(args, "errors"),
+                    || flag(args, "errors")
+                    || flag(args, "files"),
                 program_cmd: s(args, "program_cmd")
                     .map(|c| c.split_whitespace().map(String::from).collect()),
                 program_args: args
@@ -144,10 +146,11 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                             .collect()
                     })
                     .unwrap_or_default(),
-                shape: crate::program::Shape {
-                    bytes: flag(args, "bytes"),
-                    errors: flag(args, "errors"),
-                },
+                shape: crate::program::Shape::new(
+                    flag(args, "bytes"),
+                    flag(args, "errors"),
+                    flag(args, "files"),
+                ),
             };
             if all {
                 if s(args, "function").is_some() {

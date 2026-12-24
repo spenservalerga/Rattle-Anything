@@ -9,6 +9,7 @@
 | [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
 | [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
 | [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, a thousand pilots who want to crash, and [a swarm in 3D](#the-same-in-3d) | the guard **yes**; the pilots and the drawing **no** |
+| [A whole program](#a-whole-program) | `wc` and `grep`, from the bytes that they read to those that they print | the programs **yes** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -419,6 +420,37 @@ A shell like this is short, and easy to get wrong. Rattle refuses each of these:
 | It prints an error on stdout | The next program reads it as data |
 
 It doesn't prove that the program ends, since its input may never end.
+
+### One that reads files
+
+[`grep-rt`](ports/grep-rt/src/lib.rt) prints the lines that have a text in them, as [this Python program](originals/grep.py)
+does, from stdin or from the files that are named.
+
+```sh
+cd examples/ports/grep-rt
+rattle-anything bridge --refresh . && bazel build //shell/grep:grep
+bazel-bin/shell/grep/grep fn src/lib.rt               # each line with "fn" in it
+bazel-bin/shell/grep/grep -v fn src/lib.rt nope       # the other lines, each after "src/lib.rt:". "grep: nope: No such
+                                                      # file or directory", and status 2
+```
+
+[The spec](ports/grep-rt/specs/Lib.antt) says which files the arguments name and what is printed of them, and
+[the shell's](ports/grep-rt/shell/grep/specs/Lib.antt) that the program reads **just those files, whole and in order, and
+only for reading**. Rattle refuses each of these bugs in the shell:
+
+| The bug | What would happen |
+|---|---|
+| It opens files for writing too | It fails on files that may only be read |
+| It takes an error in the middle of a file for its end | Half of a file passes for all of it |
+| It takes a file that isn't there for an empty one | "Not found", with nothing to say that it never looked |
+| It never closes a file | It fails once a thousand are named |
+| It cuts a name at a zero | It reads another file than the one named |
+
+And this one in the port, which all 300 recorded and fresh runs miss: it gives up on lines longer than 64 KB. Real tools
+have had limits like it. The proof has no such line, so Rattle says that the answer there is wrong.
+
+What it doesn't prove: the program holds the files in memory, and what it does when they don't fit is not covered. If
+somebody changes a file while it is read, the program answers for the bytes that it got.
 
 ## A museum of famous bugs
 

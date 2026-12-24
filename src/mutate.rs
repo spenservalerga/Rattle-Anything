@@ -54,9 +54,9 @@ const SWAPS: &[(&str, &str)] = &[
 
 /// Mutation sites in `unit` and in the free functions of the same file that it calls, directly or not:
 /// a unit may leave all of its work to them.
-pub fn mutants(src: &str, unit: &str) -> Vec<Mutant> {
+pub fn mutants(src: &str, units: &[String]) -> Vec<Mutant> {
     let code = mask(src);
-    let mut names = vec![unit.to_string()];
+    let mut names = units.to_vec();
     let mut starts = Vec::new();
     let mut out = Vec::new();
     let mut k = 0;
@@ -249,7 +249,13 @@ struct Tried {
 pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
-    let all = mutants(&original, &project.manifest.unit);
+    let names: Vec<String> = project
+        .sig()?
+        .functions()
+        .into_iter()
+        .map(|f| f.name)
+        .collect();
+    let all = mutants(&original, &names);
     let total_sites = all.len();
     let picked = sample(all, max);
     let sig = project.sig()?;
@@ -450,7 +456,7 @@ mod tests {
     #[test]
     fn finds_sites_outside_ghost_code() {
         let src = "#[total]\npub fn max(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }\n{\n    prove! { x + y < 600 };\n    let s = \" < \";\n    if x < y { y } else { x }\n}\n";
-        let ms = mutants(src, "max");
+        let ms = mutants(src, &["max".into()]);
         assert_eq!(ms.len(), 1, "{ms:?}");
         assert_eq!(ms[0].from, " < ");
         let mutated = apply(src, &ms[0]);
@@ -461,7 +467,7 @@ mod tests {
     #[test]
     fn follows_calls_in_the_same_file() {
         let src = "mod life;\n\nfn far(x: u32) -> u32 {\n    if x < 7 { far(x) } else { x }\n}\n\nfn unused(x: u32) -> u32 {\n    x + x\n}\n\nfn near(x: u32) -> u32 {\n    far(x) * x\n}\n\npub fn all(x: u32) -> u32 {\n    life::unused(near(x))\n}\n";
-        let ms = mutants(src, "all");
+        let ms = mutants(src, &["all".into()]);
         let at: Vec<(&str, &str)> = ms
             .iter()
             .map(|m| (m.function.as_str(), m.from.as_str()))
@@ -472,7 +478,7 @@ mod tests {
     #[test]
     fn swaps_methods_of_the_same_type() {
         let src = "pub fn left(c: &C) -> u32 {\n    c.limit.saturating_sub(c.count).min(9)\n}\n";
-        let ms = mutants(src, "left");
+        let ms = mutants(src, &["left".into()]);
         let tos: Vec<&str> = ms.iter().map(|m| m.to.as_str()).collect();
         assert_eq!(tos, vec![".saturating_add(", ".max(", "10"], "{ms:?}");
         assert!(apply(src, &ms[0]).contains("c.limit.saturating_add(c.count)"));

@@ -96,7 +96,7 @@ fn resolve_program(a: &BridgeArgs) -> Result<Resolved> {
             a.function
         );
     }
-    let sig = Signature::parse_with(&a.shape.signature(&a.function), &[])?;
+    let sig = Signature::parse_with(&a.shape.signature(&a.function), &[])?.of_program();
     Ok(Resolved {
         lang,
         source_text: None,
@@ -269,6 +269,9 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     port.push('\n');
     port.push_str(&struct_items(&sig, level, &port.clone()));
     if project.view(project.manifest.units.len()).is_program() {
+        if let Some(files) = sig.files() {
+            port.push_str(&files_item(level, &files, &from));
+        }
         port.push_str(&program_doc(&sig.name, crate::program::Shape::of(&sig)));
     }
     port.push_str(&const_items(&sig, rust_original, &port.clone()));
@@ -277,10 +280,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     let specs = dir.join("specs/Lib.antt");
     if level > Level::Safe && specs.exists() {
         let text = std::fs::read_to_string(&specs)?;
-        std::fs::write(
-            &specs,
-            extend_specs(&text, std::slice::from_ref(&sig), level),
-        )?;
+        std::fs::write(&specs, extend_specs(&text, &sig.functions(), level))?;
     }
     project.save()?;
     write_generated(&project, &sig)?;
@@ -649,7 +649,7 @@ pub fn write_proof_files(project: &Project, sig: &Signature) -> Result<()> {
     std::fs::create_dir_all(dir.join("specs"))?;
     std::fs::create_dir_all(dir.join("proofs"))?;
     let specs = dir.join("specs/Lib.antt");
-    let sigs = project.all_sigs()?;
+    let sigs = project.functions()?;
     if specs.exists() {
         let text = std::fs::read_to_string(&specs)?;
         let new = extend_specs(&text, &sigs, level);
@@ -657,7 +657,7 @@ pub fn write_proof_files(project: &Project, sig: &Signature) -> Result<()> {
             std::fs::write(&specs, new)?;
         }
     } else {
-        let mut text = specs_lib(sig, level);
+        let mut text = specs_lib(sigs.first().unwrap_or(sig), level);
         text = extend_specs(&text, &sigs[1.min(sigs.len())..], level);
         std::fs::write(&specs, text)?;
     }
@@ -820,6 +820,9 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     };
     s.push_str(&struct_items(sig, level, ""));
     if project.is_program() {
+        if let Some(files) = sig.files() {
+            s.push_str(&files_item(level, &files, &from));
+        }
         s.push_str(&program_doc(&sig.name, crate::program::Shape::of(sig)));
     }
     s.push_str(&const_items(sig, rust_original, ""));
@@ -871,8 +874,26 @@ fn const_items(sig: &Signature, rust_original: Option<&str>, existing: &str) -> 
     s
 }
 
+/// The function that says which files a program reads, with its doc comment.
+fn files_item(level: Level, files: &Signature, from: &str) -> String {
+    format!(
+        "/// Which files the program reads, in this order, by its arguments. `-` is stdin, which is\n\
+         /// read only if it is asked for. A file that is really called `-` is `./-`.\n{}\n",
+        unit_item(level, files, None, from)
+    )
+}
+
 /// The doc comment over a program unit's function.
 fn program_doc(name: &str, shape: crate::program::Shape) -> String {
+    if shape.files {
+        return format!(
+            "/// The program as a function. `files` are those that `{name}_files` names, in its order: each\n\
+             /// name with what the file holds, or with Linux's number for why it can't be read (2: there is\n\
+             /// none, 13: not allowed, 21: it is a folder). `args` are the arguments after the program's\n\
+             /// name. Return what it prints on stdout, what it prints on stderr, and its exit status.\n\
+             /// `shell/{name}/` (generated) does the reading and printing around it.\n"
+        );
+    }
     let errors = if shape.errors {
         ", what it prints on stderr,"
     } else {
@@ -1327,6 +1348,13 @@ fn task(project: &Project, sig: &Signature) -> String {
         s.push_str("- Port it as the function in the signature: `input` is all of stdin, `args` the arguments after the program's name. Keep reading and printing out of it.\n");
         s.push_str("- `shell/NAME/` is generated: it reads stdin, calls the function and prints. `diff` and `gate` run it on the recorded cases too.\n");
         s.push_str("- From L1 up, Rattle proves the shell with the port, if the port has no `requires`. With the clause `ensures { result ≡ specs.NAME input.now args.now }` the proof says what the whole program prints. The shell follows the port's clauses, so run `rattle-anything bridge --refresh .` after you change them.\n");
+        if project
+            .all_sigs()
+            .is_ok_and(|s| s.iter().any(|s| s.reads_files))
+        {
+            s.push_str("- With `files`, each case also has a folder of files, some of them missing (error 2) or folders (error 21). The port has two functions: `NAME_files` says which files the program reads, by its arguments alone (`-` is stdin), and `NAME` gets those, in that order, with what they hold. The proof then needs a second clause, `ensures { result ≡ specs.NAME_files args.now }`. Every file is read before anything is printed, so this fits no program that must answer before its input ends.\n");
+            s.push_str("- Name the files in the argument lists: with `--args \"-n the a.txt b.txt\"`, each case has an `a.txt` and a `b.txt`. In `record --inputs`, the first item is an object: `[{\"-\": \"stdin\", \"a.txt\": \"text\", \"dir\": {\"err\": 21}}, [args...]]`.\n");
+        }
         s.push_str("- A crash in the original is behavior to match: a Python traceback is status 1 with what was printed before it, a Rust panic status 101. Only a signal or a timeout leaves a case out.\n");
         s.push_str("- Give the argument lists that matter with `bridge --args \"-l -w\"` (repeat it), and real inputs with `record --inputs FILE`: one JSON array `[stdin, [args...]]` per line.\n\n");
     }

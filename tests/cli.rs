@@ -89,6 +89,8 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         ports.push("examples/ports/ship-3d-rt");
         // A whole program, which Rattle proved from the bytes that it reads to those that it prints.
         ports.push("examples/ports/wc-rt");
+        // The same for one that reads the files that its arguments name.
+        ports.push("examples/ports/grep-rt");
     }
     // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
     if has("go") {
@@ -1429,6 +1431,133 @@ fn whole_program_round_trip() {
     let t = text(&o);
     assert!(t.contains("pass  program"), "{t}");
     assert!(t.contains("pass  held-out"), "{t}");
+}
+
+/// A program that reads files: it is recorded, compared and run in folders of them.
+#[test]
+fn a_program_that_reads_files() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    // `head -n 1` for one file, which says why it can't be read by the number.
+    let orig = r#"import os, sys
+try:
+    data = open(os.fsencode(sys.argv[1]), "rb").read()
+except OSError as e:
+    sys.stderr.write("first: error %d\n" % e.errno)
+    sys.exit(1)
+sys.stdout.buffer.write(data.split(b"\n")[0] + b"\n")
+"#;
+    std::fs::write(tmp.path().join("first.py"), orig).unwrap();
+    let ok = |args: &[&str]| {
+        let o = run(args, tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    let t = ok(&[
+        "bridge", "first.py", "--files", "--args", "a.txt", "--level", "total", "--out", "first",
+    ]);
+    assert!(
+        t.contains("fn first(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)"),
+        "{t}"
+    );
+    let given = r#"[{"-": "in", "a.txt": "one\ntwo"}, ["a.txt"]]
+[{"d": {"err": 21}}, ["d"]]
+[{}, ["none"]]
+"#;
+    std::fs::write(tmp.path().join("given.jsonl"), given).unwrap();
+    ok(&[
+        "record",
+        "first",
+        "--cases",
+        "40",
+        "--inputs",
+        "given.jsonl",
+    ]);
+    let cases =
+        std::fs::read_to_string(tmp.path().join("first/.rattle-anything/cases.jsonl")).unwrap();
+    let said = |t: &str| {
+        let bytes: Vec<String> = t.bytes().map(|b| b.to_string()).collect();
+        format!("[{}]", bytes.join(","))
+    };
+    for t in ["one\n", "first: error 21\n", "first: error 2\n"] {
+        assert!(cases.contains(&said(t)), "{t}: {cases}");
+    }
+
+    let lib = tmp.path().join("first/src/lib.rt");
+    let stub = std::fs::read_to_string(&lib).unwrap();
+    let port = |which: &str, line: &str| {
+        let files = format!("    args.iter().take(1).{which}.cloned().collect()");
+        let answer = format!(
+            r#"    if files.len() == 0 {{
+        return (Vec::new(), Vec::new(), 1);
+    }}
+    match &files[0].1 {{
+        Ok(bytes) => {{
+            let mut line: Vec<u8> = bytes.iter().take_while(|b| **b != b'\n').cloned().collect();
+            line.push({line});
+            (line, Vec::new(), 0)
+        }}
+        Err(e) => (Vec::new(), format!("first: error {{}}\n", e).into_bytes(), 1),
+    }}"#
+        );
+        let mut bodies = [files, answer].into_iter();
+        let mut src = String::new();
+        for l in stub.lines() {
+            if l.trim_start().starts_with("todo!") {
+                src.push_str(&bodies.next().expect("two functions"));
+            } else {
+                src.push_str(l);
+            }
+            src.push('\n');
+        }
+        assert!(bodies.next().is_none(), "{stub}");
+        std::fs::write(&lib, src).unwrap();
+    };
+    port("take(9)", "b'\\n'");
+    let t = ok(&["diff", "first", "--runner", "preview"]);
+    assert!(t.contains("through the built program"), "{t}");
+    assert!(!t.contains("differ"), "{t}");
+    // Reading no file is wrong, though the other function is right, and so is a wrong answer.
+    for (which, line) in [("take(0)", "b'\\n'"), ("take(9)", "b' '")] {
+        port(which, line);
+        let o = run(&["diff", "first", "--runner", "preview"], tmp.path());
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    }
+    // Both functions' contracts are locked.
+    port("take(9)", "b'\\n'");
+    ok(&["contract", "lock", "first"]);
+    let src = std::fs::read_to_string(&lib).unwrap();
+    let weaker = src.replacen(
+        "#[total]\npub fn first_files",
+        "#[never_panics]\npub fn first_files",
+        1,
+    );
+    assert_ne!(src, weaker);
+    std::fs::write(&lib, weaker).unwrap();
+    let o = run(&["contract", "check", "first"], tmp.path());
+    assert!(!o.status.success(), "{}", text(&o));
+    // A `requires` on either would leave runs out that anyone can make.
+    let narrow = src.replacen(
+        "-> Vec<Vec<u8>>\n{",
+        "-> Vec<Vec<u8>>\n    requires { length args.now < 9 }\n{",
+        1,
+    );
+    assert_ne!(src, narrow);
+    std::fs::write(&lib, narrow).unwrap();
+    ok(&["contract", "lock", "first"]);
+    ok(&["bridge", "--refresh", "first"]);
+    let build = std::fs::read_to_string(tmp.path().join("first/shell/first/BUILD.bazel")).unwrap();
+    assert!(build.contains("proved = False"), "{build}");
+    let o = run(&["gate", "first", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    assert!(
+        text(&o).contains("a program that reads files takes no `requires`"),
+        "{}",
+        text(&o)
+    );
 }
 
 /// A program of raw bytes whose error output counts, and the files of its proved shell.

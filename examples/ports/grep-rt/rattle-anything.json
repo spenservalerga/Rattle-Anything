@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "unit": "grep",
+  "signature": "fn grep(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/grep.py",
+    "function": "grep",
+    "program": [
+      "python3",
+      "{original}"
+    ],
+    "args": [
+      [
+        "the",
+        "a.txt"
+      ],
+      [
+        "the",
+        "a.txt",
+        "b.txt"
+      ],
+      [
+        "a",
+        "-",
+        "b.txt"
+      ],
+      [
+        "x"
+      ],
+      [
+        "-v",
+        "the",
+        "a.txt",
+        "b.txt"
+      ],
+      [
+        "-v",
+        "a"
+      ],
+      [
+        "-v"
+      ],
+      [],
+      [
+        "o",
+        "a.txt",
+        "a.txt"
+      ]
+    ]
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "c7372308d71196e2d498804e0bd35beb4f04c5f470cc73854188133462034242",
+    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn grep_files(args: &[Vec<u8>]) -> Vec<Vec<u8>>\n    ensures { result ≡ specs.grep_files args.now }\n\n#[total]\nfn grep(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)\n    ensures { result ≡ specs.grep files.now args.now }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom Rattle.core.specs.Numbers.Decimal use of_natural\nabbrev pub is_v : List ℕ → Bool\nis_v (dash ∷ letter ∷ []) = eqb dash 45 && eqb letter 118\nis_v _ = false\nabbrev pub has_v : List (List ℕ) → Bool\nhas_v [] = false\nhas_v (first ∷ _) = is_v first\nabbrev pub after_v : List (List ℕ) → List (List ℕ)\nafter_v args = cond (has_v args) (drop 1 args) args\nabbrev pub names : List (List ℕ) → List (List ℕ)\nnames [] = []\nnames (_ ∷ []) = [ [ 45 ] ]\nnames (_ ∷ (first ∷ rest)) = first ∷ rest\nabbrev pub grep_files : List (List ℕ) → List (List ℕ)\ngrep_files args = names (after_v args)\nabbrev pub onto_first : (byte : ℕ) → List (List ℕ) → List (List ℕ)\nonto_first byte [] = [ [ byte ] ]\nonto_first byte (line ∷ rest) = (byte ∷ line) ∷ rest\nabbrev pub lines : List ℕ → List (List ℕ)\nlines [] = []\nlines (byte ∷ rest) = cond (eqb byte 10) ([] ∷ lines rest) (onto_first byte (lines rest))\nabbrev pub starts_with : List ℕ → List ℕ → Bool\nstarts_with [] _ = true\nstarts_with (_ ∷ _) [] = false\nstarts_with (one ∷ text) (other ∷ line) = eqb other one && starts_with text line\nabbrev pub has : (text line : List ℕ) → Bool\nhas text [] = starts_with text []\nhas text (byte ∷ rest) = starts_with text (byte ∷ rest) || has text rest\nabbrev pub shown : (inverted : Bool) (text before line : List ℕ) → List ℕ\nshown inverted text before line =\n    cond (cond inverted (not (has text line)) (has text line)) (before ++ (line ++ [ 10 ])) []\nabbrev pub all_shown : (inverted : Bool) (text before : List ℕ) → List (List ℕ) → List ℕ\nall_shown _ _ _ [] = []\nall_shown inverted text before (line ∷ rest) =\n    shown inverted text before line ++ all_shown inverted text before rest\nabbrev pub label : (several : Bool) (name : List ℕ) → List ℕ\nlabel several name = cond several (name ++ [ 58 ]) []\nabbrev pub output : (inverted : Bool) (text : List ℕ) (several : Bool) → List (List ℕ × Result (List ℕ) ℕ) → List ℕ\noutput _ _ _ [] = []\noutput inverted text several ((name, Ok bytes) ∷ rest) =\n    all_shown inverted text (label several name) (lines bytes) ++ output inverted text several rest\noutput inverted text several ((_, Err _) ∷ rest) = output inverted text several rest\nabbrev pub reason : (error : ℕ) → List ℕ\nreason error =\n    cond (eqb error 2)\n      [\n        78, 111, 32, 115, 117, 99, 104, 32, 102, 105, 108, 101, 32, 111, 114, 32, 100, 105, 114, 101, 99, 116, 111,\n        114, 121\n      ]\n      (cond (eqb error 13) [ 80, 101, 114, 109, 105, 115, 115, 105, 111, 110, 32, 100, 101, 110, 105, 101, 100 ]\n        (cond (eqb error 21) [ 73, 115, 32, 97, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121 ]\n          ([ 101, 114, 114, 111, 114, 32 ] ++ of_natural error)))\nabbrev pub complaint : (name : List ℕ) (error : ℕ) → List ℕ\ncomplaint name error = [ 103, 114, 101, 112, 58, 32 ] ++ (name ++ ([ 58, 32 ] ++ (reason error ++ [ 10 ])))\nabbrev pub complaints : List (List ℕ × Result (List ℕ) ℕ) → List ℕ\ncomplaints [] = []\ncomplaints ((_, Ok _) ∷ rest) = complaints rest\ncomplaints ((name, Err error) ∷ rest) = complaint name error ++ complaints rest\nabbrev pub fails : List (List ℕ × Result (List ℕ) ℕ) → Bool\nfails [] = false\nfails ((_, Ok _) ∷ rest) = fails rest\nfails ((_, Err _) ∷ _) = true\nabbrev pub status : (failed : Bool) (printed : List ℕ) → ℕ\nstatus failed printed = cond failed 2 (cond (eqb (length printed) 0) 1 0)\nabbrev pub usage : List ℕ\nusage = [\n    117, 115, 97, 103, 101, 58, 32, 103, 114, 101, 112, 32, 91, 45, 118, 93, 32, 84, 69, 88, 84, 32, 91, 70, 73, 76,\n    69, 46, 46, 46, 93, 10\n  ]\nabbrev pub answer : (inverted : Bool) (own : List (List ℕ)) → List (List ℕ × Result (List ℕ) ℕ)\n    → List ℕ × List ℕ × ℕ\nanswer _ [] _ = ([], usage, 2)\nanswer inverted (text ∷ named) files =\n    (output inverted text (leb 2 (length named)) files, complaints files,\n      status (fails files) (output inverted text (leb 2 (length named)) files))\nabbrev pub grep : List (List ℕ × Result (List ℕ) ℕ) → List (List ℕ) → List ℕ × List ℕ × ℕ\ngrep files args = answer (has_v args) (after_v args) files\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn grep(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)\n  original: python `grep`\n  file: grep.py, sha256 72594ea769482e6ed946d74e6fa308e11fccf779cec33dca56cec96de132f27e\n  program: python3 {original}\n",
+    "seal": "1f7d7cf4970235b08bec79da5b552e0918b85597a109bc3f801bb1800ec78932"
+  }
+}

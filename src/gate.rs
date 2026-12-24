@@ -28,8 +28,8 @@ pub fn contract_snapshot(project: &Project) -> Result<String> {
     for a in source::inner_attrs(&src) {
         let _ = writeln!(s, "{a}");
     }
-    for (i, u) in project.all_units().iter().enumerate() {
-        let f = source::find_unit(&src, &u.unit).with_context(|| root.display().to_string())?;
+    for (i, g) in project.functions()?.iter().enumerate() {
+        let f = source::find_unit(&src, &g.name).with_context(|| root.display().to_string())?;
         if i > 0 {
             s.push('\n');
         }
@@ -449,12 +449,12 @@ fn line_diff(old: &str, new: &str) -> String {
 
 /// The highest rung that every unit's function reaches, from the port's file and marks.
 pub fn level_reached(project: &Project) -> Result<(Level, String)> {
-    let units = project.all_units();
+    let functions = project.functions()?;
     let mut lowest: Option<(Level, String)> = None;
-    for u in &units {
-        let (l, why) = unit_level(project, &u.unit)?;
-        let why = if units.len() > 1 {
-            format!("`{}`: {why}", u.unit)
+    for f in &functions {
+        let (l, why) = unit_level(project, &f.name)?;
+        let why = if functions.len() > 1 {
+            format!("`{}`: {why}", f.name)
         } else {
             why
         };
@@ -783,7 +783,10 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
 
     // 8. What `requires` leaves out, which the proofs take as given.
     if !narrowed.is_empty() {
-        let (ok, detail) = if proved {
+        let of_files = narrowed
+            .iter()
+            .any(|&i| project.view(i).sig().is_ok_and(|s| s.reads_files));
+        let (ok, detail) = if proved || of_files {
             requires_step(project, &narrowed)?
         } else if args.runner == PortRunner::Rattle {
             (false, "not checked, since the port doesn't prove".into())
@@ -874,6 +877,18 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
 /// Whether each unit's `requires` allows the recorded inputs that the original answers, but for
 /// as many as the user accepted.
 fn requires_step(project: &Project, narrowed: &[usize]) -> Result<(bool, String)> {
+    for &i in narrowed {
+        let view = project.view(i);
+        if view.sig()?.reads_files {
+            return Ok((
+                false,
+                format!(
+                    "`{}`: a program that reads files takes no `requires`, on either function. Anyone can run it on any files, so say in its answer what it does with those that it can't use",
+                    view.manifest.unit
+                ),
+            ));
+        }
+    }
     let (domains, why) = crate::domain::check(project, narrowed)?;
     let mut ok = true;
     let mut lines = Vec::new();

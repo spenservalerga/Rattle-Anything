@@ -1,0 +1,212 @@
+//! `grep -F`: the lines of files that have a text in them. Port of `grep` from ../../../originals/grep.py, at L3
+//! correct.
+
+#![targets("x86_64-linux")]
+
+/// Whether an argument is `-v`.
+#[total]
+fn is_v(arg: &[u8]) -> bool
+    ensures { result ≡ specs.is_v arg.now }
+{
+    arg.len() == 2 && arg[0] == b'-' && arg[1] == b'v'
+}
+
+#[total]
+fn has_v(args: &[Vec<u8>]) -> bool
+    ensures { result ≡ specs.has_v args.now }
+{
+    args.len() > 0 && is_v(args[0].as_slice())
+}
+
+/// The text to look for, and the files' names.
+#[total]
+fn after_v(args: &[Vec<u8>]) -> &[Vec<u8>]
+    ensures { result.now ≡ specs.after_v args.now }
+{
+    if has_v(args) {
+        return args.split_at(1).1;
+    }
+    args
+}
+
+/// Which files the program reads, in this order, by its arguments. `-` is stdin, which is
+/// read only if it is asked for. A file that is really called `-` is `./-`.
+#[total]
+pub fn grep_files(args: &[Vec<u8>]) -> Vec<Vec<u8>>
+    // It reads the files whose names follow the text, in order, each as often as it is named. With a text and no
+    // name it reads stdin, and with no text nothing.
+    ensures { result ≡ specs.grep_files args.now }
+{
+    let own = after_v(args);
+    let mut names = Vec::new();
+    if own.len() == 0 {
+        return names;
+    }
+    if own.len() == 1 {
+        let mut dash = Vec::new();
+        dash.push(b'-');
+        names.push(dash);
+        return names;
+    }
+    for arg in own.split_at(1).1 {
+        let mut name = Vec::new();
+        name.extend_from_slice(arg.as_slice());
+        names.push(name);
+    }
+    names
+}
+
+/// Whether `line` has `text` at this place.
+#[total]
+fn is_at(text: &[u8], line: &[u8], at: usize) -> bool
+    requires { at ≤ length line.now }
+    ensures { result ≡ specs.starts_with text.now (drop at line.now) }
+{
+    let mut i: usize = 0;
+    while i < text.len() {
+        if at + i >= line.len() || line[at + i] != text[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn has(text: &[u8], line: &[u8]) -> bool
+    ensures { result ≡ specs.has text.now line.now }
+{
+    let mut at: usize = 0;
+    while at < line.len() {
+        if is_at(text, line, at) {
+            return true;
+        }
+        at += 1;
+    }
+    is_at(text, line, at)
+}
+
+/// Prints a line, if it is one to print.
+#[total]
+fn show(output: &mut Vec<u8>, inverted: bool, text: &[u8], before: &[u8], line: &[u8])
+    ensures { output.new ≡ output.old ++ specs.shown inverted text.now before.now line.now }
+{
+    if has(text, line) == inverted {
+        return;
+    }
+    output.extend_from_slice(before);
+    output.extend_from_slice(line);
+    output.push(b'\n');
+}
+
+/// Prints those of a file's lines that are to print.
+#[total]
+fn search(output: &mut Vec<u8>, inverted: bool, text: &[u8], before: &[u8], bytes: &[u8])
+    ensures { output.new ≡ output.old ++ specs.all_shown inverted text.now before.now (specs.lines bytes.now) }
+{
+    let mut line = Vec::new();
+    for byte in bytes {
+        if *byte == b'\n' {
+            show(output, inverted, text, before, line.as_slice());
+            line = Vec::new();
+        } else {
+            line.push(*byte);
+        }
+    }
+    if line.len() > 0 {
+        show(output, inverted, text, before, line.as_slice());
+    }
+}
+
+/// What comes before each line that it prints from this file.
+#[total]
+fn label(several: bool, name: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.label several name.now }
+{
+    let mut text = Vec::new();
+    if several {
+        text.extend_from_slice(name);
+        text.push(b':');
+    }
+    text
+}
+
+/// Why a file can't be read, in words.
+#[total]
+fn reason(error: u16) -> Vec<u8>
+    ensures { result ≡ specs.reason error }
+{
+    let mut text = Vec::new();
+    if error == 2 {
+        text.extend_from_slice(b"No such file or directory");
+    } else if error == 13 {
+        text.extend_from_slice(b"Permission denied");
+    } else if error == 21 {
+        text.extend_from_slice(b"Is a directory");
+    } else {
+        text.extend_from_slice(b"error ");
+        let digits = error.to_string();
+        text.extend_from_slice(digits.as_bytes());
+    }
+    text
+}
+
+/// What it says of a file that it can't read.
+#[total]
+fn complain(errors: &mut Vec<u8>, name: &[u8], error: u16)
+    ensures { errors.new ≡ errors.old ++ specs.complaint name.now error }
+{
+    let why = reason(error);
+    errors.extend_from_slice(b"grep: ");
+    errors.extend_from_slice(name);
+    errors.extend_from_slice(b": ");
+    errors.extend_from_slice(why.as_slice());
+    errors.push(b'\n');
+}
+
+/// The program as a function. `files` are those that `grep_files` names, in its order: each
+/// name with what the file holds, or with Linux's number for why it can't be read (2: there is
+/// none, 13: not allowed, 21: it is a folder). `args` are the arguments after the program's
+/// name. It returns what it prints on stdout, what it prints on stderr, and its exit status.
+/// `shell/grep/` (generated) does the reading and printing around it, with its own proof.
+#[total]
+pub fn grep(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)
+    // It prints each line of the files that has the text in it, or with `-v` each that hasn't, in order. If more than
+    // one file is named, the file's name and a colon come before the line. On stderr it names each file that it can't
+    // read, and why. It exits with 2 if there was such a file, or else with 0 if it printed a line and 1 if not. With
+    // no text to look for, it prints how to use it on stderr and exits with 2.
+    ensures { result ≡ specs.grep files.now args.now }
+{
+    let own = after_v(args);
+    if own.len() == 0 {
+        let mut usage = Vec::new();
+        usage.extend_from_slice(b"usage: grep [-v] TEXT [FILE...]\n");
+        return (Vec::new(), usage, 2);
+    }
+    let inverted = has_v(args);
+    let text = own[0].as_slice();
+    let several = own.len() > 2;
+    let mut output = Vec::new();
+    let mut errors = Vec::new();
+    let mut failed = false;
+    for file in files {
+        match &file.1 {
+            Ok(bytes) => {
+                let before = label(several, file.0.as_slice());
+                search(&mut output, inverted, text, before.as_slice(), bytes.as_slice());
+            }
+            Err(error) => {
+                failed = true;
+                complain(&mut errors, file.0.as_slice(), *error);
+            }
+        }
+    }
+    let status = if failed {
+        2
+    } else if output.len() == 0 {
+        1
+    } else {
+        0
+    };
+    (output, errors, status)
+}

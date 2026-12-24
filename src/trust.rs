@@ -107,24 +107,26 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
     );
     let src = std::fs::read_to_string(project.port_root()?)?;
     for v in &views {
-        let name = &v.manifest.unit;
-        let f = source::find_unit(&src, name)?;
-        let _ = writeln!(text, "- `{}`", v.sig()?);
-        for c in &f.clauses {
-            let notation = source::collapse(&src[c.start..c.end]);
-            let _ = match source::words_above(&src, c.start, "//") {
-                Some(w) => writeln!(
-                    text,
-                    "  - {}{}",
-                    if c.keyword == "requires" {
-                        "Only if: "
-                    } else {
-                        ""
-                    },
-                    w.replace("\n\n", " ")
-                ),
-                None => writeln!(text, "  - `{notation}`"),
-            };
+        let sig = v.sig()?;
+        for g in sig.functions() {
+            let f = source::find_unit(&src, &g.name)?;
+            let _ = writeln!(text, "- `{g}`");
+            for c in &f.clauses {
+                let notation = source::collapse(&src[c.start..c.end]);
+                let _ = match source::words_above(&src, c.start, "//") {
+                    Some(w) => writeln!(
+                        text,
+                        "  - {}{}",
+                        if c.keyword == "requires" {
+                            "Only if: "
+                        } else {
+                            ""
+                        },
+                        w.replace("\n\n", " ")
+                    ),
+                    None => writeln!(text, "  - `{notation}`"),
+                };
+            }
         }
         if level < Level::Correct {
             text.push_str("  - Not that its answers are right. Only L3 has Rattle prove that.\n");
