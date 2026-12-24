@@ -1,7 +1,11 @@
-//! Makes QR codes, at L3 correct: whatever the text, a reader that follows the standard gets it back.
+//! Makes QR codes, and reads them although they are damaged, at L3 correct: whatever the text, a reader that follows
+//! the standard gets it back, and so does `mend`, up to a set amount of damage.
 //!
 //! The steps are the standard's: the text becomes bytes, the bytes go into blocks, each block gets check bytes, the
 //! blocks take turns, and their bits go up and down through the picture. Then the best of eight masks is picked.
+//!
+//! `mend` goes the same way back. In each block the check sums tell what is wrong: elimination finds a polynomial that
+//! is 0 at every wrong byte, and taking the other wrong bytes out of the check sums leaves what is wrong with one.
 
 /// How many dots a picture is wide, and high.
 #[total]
@@ -503,6 +507,28 @@ fn blank(version: usize, level: usize, mask: usize) -> Vec<u8>
     dots
 }
 
+/// The column of the dot in step `i` of the walk that the bits take: up and down in columns two wide, from the right.
+#[total]
+fn across(size: usize, i: usize) -> usize
+    requires { (version : ℕ) × (version ≤ 10) × (size ≡ specs.side version) × (size ≤ 57) × (i < size * (size - 1)) }
+    ensures is { result ≡ specs.across size i }
+    ensures small { result ≤ 56 }
+{
+    let right = size - 1 - 2 * (i / (2 * size)) - i % 2;
+    if right < 7 { right - 1 } else { right }
+}
+
+/// The row of that dot.
+#[total]
+fn down(size: usize, i: usize) -> usize
+    requires { (version : ℕ) × (version ≤ 10) × (size ≡ specs.side version) × (size ≤ 57) × (i < size * (size - 1)) }
+    ensures is { result ≡ specs.down size i }
+    ensures small { result ≤ 56 }
+{
+    let row = i % (2 * size) / 2;
+    if i / (2 * size) % 2 == 0 { size - 1 - row } else { row }
+}
+
 /// The whole picture, row after row, 1 for each dark dot. The bits go up and down in columns two wide, from the right.
 #[total]
 fn drawn(version: usize, level: usize, mask: usize, words: &[u8]) -> Vec<u8>
@@ -516,10 +542,8 @@ fn drawn(version: usize, level: usize, mask: usize, words: &[u8]) -> Vec<u8>
     let mut n: usize = 0;
     let mut i: usize = 0;
     while i < size * (size - 1) {
-        let right = size - 1 - 2 * (i / (2 * size)) - i % 2;
-        let x = if right < 7 { right - 1 } else { right };
-        let row = i % (2 * size) / 2;
-        let y = if i / (2 * size) % 2 == 0 { size - 1 - row } else { row };
+        let x = across(size, i);
+        let y = down(size, i);
         if !fixed(version, x, y) {
             let byte = if n / 8 < words.len() { words[n / 8] } else { 0 };
             let turn = if turned(mask, x, y) { 1 } else { 0 };
@@ -667,4 +691,515 @@ pub fn qr(text: &[u8], level: u8) -> Option<Vec<u8>>
         mask += 1;
     }
     Some(best)
+}
+
+// Reading one, damaged or not.
+
+/// Item `i`, or 0 if there is none.
+#[total]
+#[inline]
+fn at(list: &[u8], i: usize) -> u8
+    ensures { result ≡ specs.at list.now i }
+{
+    if i < list.len() { list[i] } else { 0 }
+}
+
+/// A picture with a 1 for every dot that isn't 0.
+#[total]
+fn clean(picture: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.clean picture.now }
+{
+    let mut out: Vec<u8> = Vec::with_capacity(picture.len());
+    let mut i: usize = 0;
+    while i < picture.len() {
+        out.push(if picture[i] == 0 { 0 } else { 1 });
+        i += 1;
+    }
+    out
+}
+
+/// The version of a picture with this many dots, or 0.
+#[total]
+fn version_of(dots: usize) -> usize
+    ensures { result ≡ specs.version_of 10 dots }
+{
+    let mut version: usize = 10;
+    while version > 0 && side(version) * side(version) != dots {
+        version -= 1;
+    }
+    version
+}
+
+/// Where the 30 dots are that say the level and the mask, twice.
+#[total]
+fn say_spot(size: usize, i: usize) -> usize
+    requires { (21 ≤ size) × (size ≤ 57) × (i < 30) }
+    ensures { result ≡ specs.say_spot size i }
+{
+    let j = i % 15;
+    if i < 15 {
+        if j < 6 {
+            j * size + 8
+        } else if j < 8 {
+            (j + 1) * size + 8
+        } else if j == 8 {
+            8 * size + 7
+        } else {
+            8 * size + (14 - j)
+        }
+    } else if j < 8 {
+        8 * size + (size - 1 - j)
+    } else {
+        (size + j - 15) * size + 8
+    }
+}
+
+/// How many of the 30 dots are wrong, if they are to say this level and this mask.
+#[total]
+fn misses(dots: &[u8], version: usize, form: usize) -> usize
+    requires { (0 < version) × (version ≤ 10) × (form < 32) }
+    ensures { result ≡ specs.repair.misses dots.now version form }
+{
+    let size = side(version);
+    let say = format(form / 8, form % 8);
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    while i < 30 {
+        if at(dots, say_spot(size, i)) != bit(say, i % 15) {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// The level and the mask that the 30 dots say, although up to 6 of them are wrong, or 32.
+#[total]
+fn form_of(dots: &[u8], version: usize) -> usize
+    requires { (0 < version) × (version ≤ 10) }
+    ensures { result ≡ specs.repair.form_of dots.now version }
+{
+    let mut form: usize = 0;
+    while form < 32 && misses(dots, version, form) >= 7 {
+        form += 1;
+    }
+    form
+}
+
+/// The bits in a picture, in the order of the walk.
+#[total]
+fn bits(dots: &[u8], version: usize, mask: usize) -> Vec<u8>
+    requires { (0 < version) × (version ≤ 10) × (mask < 8) }
+    ensures { result ≡ specs.bits dots.now version mask (specs.side version * (specs.side version - 1)) }
+{
+    let size = side(version);
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < size * (size - 1) {
+        let x = across(size, i);
+        let y = down(size, i);
+        if !fixed(version, x, y) {
+            let turn = if turned(mask, x, y) { 1 } else { 0 };
+            out.push(at(dots, y * size + x) ^ turn);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The bytes that those bits make.
+#[total]
+fn stream(dots: &[u8], version: usize, mask: usize) -> Vec<u8>
+    requires { (0 < version) × (version ≤ 10) × (mask < 8) × specs.Plain dots.now }
+    ensures { result ≡ specs.stream dots.now version mask }
+{
+    let all = bits(dots, version, mask);
+    let mut out: Vec<u8> = Vec::with_capacity(room(version));
+    let mut k: usize = 0;
+    while k < room(version) {
+        let high = 8 * at(&all, 8 * k) + 4 * at(&all, 8 * k + 1) + 2 * at(&all, 8 * k + 2) + at(&all, 8 * k + 3);
+        let low = 8 * at(&all, 8 * k + 4) + 4 * at(&all, 8 * k + 5) + 2 * at(&all, 8 * k + 6) + at(&all, 8 * k + 7);
+        out.push(16 * high + low);
+        k += 1;
+    }
+    out
+}
+
+/// How many bytes of data a block has.
+#[total]
+fn long(level: usize, version: usize, block: usize) -> usize
+    requires { (level < 4) × (0 < version) × (version ≤ 10) }
+    ensures is { result ≡ specs.long level version block }
+    ensures small { result ≤ 347 }
+{
+    short(level, version) + if block < shorts(level, version) { 0 } else { 1 }
+}
+
+/// Where byte `i` of a block is.
+#[total]
+fn place(level: usize, version: usize, block: usize, i: usize) -> usize
+    requires { (level < 4) × (0 < version) × (version ≤ 10) × (block < specs.blocks level version) × (i < 400) }
+    ensures { result ≡ specs.place level version block i }
+{
+    let turns = blocks(level, version);
+    let least = short(level, version);
+    if i < least {
+        i * turns + block
+    } else if i < long(level, version, block) {
+        least * turns + (block - shorts(level, version))
+    } else {
+        held(level, version) + (i - long(level, version, block)) * turns + block
+    }
+}
+
+/// All the bytes of a block.
+#[total]
+fn part(words: &[u8], level: usize, version: usize, block: usize) -> Vec<u8>
+    requires { (level < 4) × (0 < version) × (version ≤ 10) × (block < specs.blocks level version) }
+    ensures { result ≡ specs.part words.now level version block (specs.whole_long level version block) }
+{
+    let count = long(level, version, block) + checks(level, version);
+    let mut out: Vec<u8> = Vec::with_capacity(count);
+    let mut i: usize = 0;
+    while i < count {
+        out.push(at(words, place(level, version, block, i)));
+        i += 1;
+    }
+    out
+}
+
+/// A power of 2 in the field.
+#[total]
+fn power(n: usize) -> u8
+    ensures { result ≡ specs.doubles n 1 }
+{
+    let mut out: u8 = 1;
+    let mut i: usize = 0;
+    while i < n {
+        out = double(out);
+        i += 1;
+    }
+    out
+}
+
+/// A block's value at a power of 2. Without damage it is 0 for the first ones, one for each check byte.
+#[total]
+fn value(block: &[u8], k: usize) -> u8
+    ensures { result ≡ specs.value k 0 block.now }
+{
+    let root = power(k);
+    let mut out: u8 = 0;
+    let mut i: usize = 0;
+    while i < block.len() {
+        out = times(out, root) ^ block[i];
+        i += 1;
+    }
+    out
+}
+
+/// The check sums: those values. They only depend on what is wrong.
+#[total]
+fn sums_of(block: &[u8], count: usize) -> Vec<u8>
+    ensures { result ≡ specs.repair.sums_of count block.now }
+{
+    let mut out: Vec<u8> = Vec::with_capacity(count);
+    let mut k: usize = 0;
+    while k < count {
+        out.push(value(block, k));
+        k += 1;
+    }
+    out
+}
+
+/// Every row of the table times the check sums from number `j` on.
+#[total]
+fn defects(rows: &[u8], sums: &[u8], wide: usize, j: usize) -> Vec<u8>
+    requires { (wide ≤ 1000) × (j ≤ 1000) }
+    ensures {
+        result ≡ specs.each wide (λ m. specs.repair.defect wide (specs.at sums.now) j (λ k. specs.at rows.now (m * wide + k)))
+    }
+{
+    let mut out: Vec<u8> = Vec::with_capacity(wide);
+    let mut m: usize = 0;
+    while m < wide {
+        let mut total: u8 = 0;
+        let mut k: usize = 0;
+        while k < wide {
+            total = total ^ times(at(rows, m * wide + k), at(sums, k + j));
+            k += 1;
+        }
+        out.push(total);
+        m += 1;
+    }
+    out
+}
+
+/// The first number below `list.len()` with an item that isn't 0, or else that length.
+#[total]
+fn first_some(list: &[u8]) -> usize
+    ensures { result ≡ specs.repair.pick (length list.now) 0 (λ m. not (eqb (specs.at list.now m) 0)) }
+{
+    let mut m: usize = 0;
+    while m < list.len() && list[m] == 0 {
+        m += 1;
+    }
+    m
+}
+
+/// One step of the elimination: the first row that isn't 0 times the check sums is used up, and the ones below it
+/// take as much of it as makes them 0.
+#[total]
+fn sift(rows: &[u8], sums: &[u8], wide: usize, j: usize) -> Vec<u8>
+    requires { (wide ≤ 1000) × (j ≤ 1000) }
+    ensures {
+        result ≡ specs.each (wide * wide)
+          (λ i. specs.repair.sift wide (specs.at sums.now) j (λ m k. specs.at rows.now (m * wide + k)) (i / wide) (i % wide))
+    }
+{
+    let by = defects(rows, sums, wide, j);
+    let p = first_some(&by);
+    let mut out: Vec<u8> = Vec::with_capacity(rows.len());
+    let mut i: usize = 0;
+    while i < wide * wide {
+        let m = i / wide;
+        let now = at(rows, i);
+        let next = if m < p {
+            now
+        } else if m == p {
+            0
+        } else {
+            times(at(&by, p), now) ^ times(at(&by, m), at(rows, p * wide + i % wide))
+        };
+        out.push(next);
+        i += 1;
+    }
+    out
+}
+
+/// The coefficients, the lowest first, of a polynomial that is 0 at every wrong byte, if there are at most `few`.
+#[total]
+fn locator(sums: &[u8], few: usize) -> Vec<u8>
+    requires { few ≤ 500 }
+    ensures { result ≡ specs.repair.locator few sums.now }
+{
+    let wide = few + 1;
+    let mut rows: Vec<u8> = Vec::with_capacity(wide * wide);
+    let mut i: usize = 0;
+    while i < wide * wide {
+        rows.push(if i / wide == i % wide { 1 } else { 0 });
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j < few {
+        rows = sift(&rows, sums, wide, j);
+        j += 1;
+    }
+    let mut m: usize = 0;
+    while m < wide && at(&rows, m * wide + m) == 0 {
+        m += 1;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(wide);
+    let mut k: usize = 0;
+    while k < wide {
+        out.push(at(&rows, m * wide + k));
+        k += 1;
+    }
+    out
+}
+
+/// A polynomial's value at a power of 2, the lowest coefficient first.
+#[total]
+fn poly(list: &[u8], p: usize) -> u8
+    ensures { result ≡ specs.repair.poly (length list.now) (specs.at list.now) p }
+{
+    let root = power(p);
+    let mut out: u8 = 0;
+    let mut left = list.len();
+    while left > 0 {
+        left -= 1;
+        out = list[left] ^ times(out, root);
+    }
+    out
+}
+
+/// A 1 for each byte that may be wrong: where that polynomial is 0.
+#[total]
+fn suspects(sums: &[u8], count: usize, long: usize) -> Vec<u8>
+    requires { count ≤ 1000 }
+    ensures { result ≡ specs.each long (λ i. specs.dark (specs.repair.suspect count long sums.now i)) }
+{
+    let zeros = locator(sums, count / 2);
+    let mut out: Vec<u8> = Vec::with_capacity(long);
+    let mut i: usize = 0;
+    while i < long {
+        out.push(if poly(&zeros, long - 1 - i) == 0 { 1 } else { 0 });
+        i += 1;
+    }
+    out
+}
+
+/// The check sums without what is wrong at one place. They are one fewer.
+#[total]
+fn lower(p: usize, sums: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.repair.lower p sums.now }
+{
+    let root = power(p);
+    let mut out: Vec<u8> = Vec::with_capacity(sums.len());
+    let mut k: usize = 0;
+    while k < sums.len() && sums.len() - k > 1 {
+        out.push(at(sums, k + 1) ^ times(sums[k], root));
+        k += 1;
+    }
+    out
+}
+
+/// What times `by` is `a`.
+#[total]
+fn over(a: u8, by: u8) -> u8
+    ensures { result ≡ specs.repair.over a by }
+{
+    let mut n: u8 = 0;
+    while n < 255 && times(n, by) != a {
+        n += 1;
+    }
+    n
+}
+
+/// What is wrong with byte `i`: what is left of the check sums without the other bytes that may be wrong.
+#[total]
+fn fault(may: &[u8], sums: &[u8], i: usize) -> u8
+    requires { i < length may.now }
+    ensures { result ≡ specs.repair.fault (length may.now) (λ q. eqb (specs.at may.now q) 1) sums.now i }
+{
+    let long = may.len();
+    let here = power(long - 1 - i);
+    let mut left: Vec<u8> = Vec::with_capacity(sums.len());
+    left.extend_from_slice(sums);
+    let mut scale: u8 = 1;
+    let mut q: usize = 0;
+    while q < long {
+        if may[q] == 1 && q != i {
+            left = lower(long - 1 - q, &left);
+            scale = times(scale, here ^ power(long - 1 - q));
+        }
+        q += 1;
+    }
+    over(at(&left, 0), scale)
+}
+
+/// A block without its wrong bytes, if they are at most half as many as its check bytes.
+#[total]
+fn mended(block: &[u8], count: usize) -> Vec<u8>
+    requires { count ≤ 1000 }
+    ensures { result ≡ specs.repair.mended count block.now }
+{
+    let sums = sums_of(block, count);
+    let may = suspects(&sums, count, block.len());
+    let mut out: Vec<u8> = Vec::with_capacity(block.len());
+    let mut i: usize = 0;
+    while i < block.len() {
+        out.push(if at(&may, i) == 1 { block[i] ^ fault(&may, &sums, i) } else { block[i] });
+        i += 1;
+    }
+    out
+}
+
+/// Whether nothing is wrong with a block, as far as its check bytes say.
+#[total]
+fn is_sound(block: &[u8], count: usize) -> bool
+    ensures { result ≡ specs.repair.sound count block.now }
+{
+    let mut k: usize = 0;
+    while k < count && value(block, k) == 0 {
+        k += 1;
+    }
+    k == count
+}
+
+/// The data of all the blocks, mended, or None if one of them can't be.
+#[total]
+fn gathered(dots: &[u8], version: usize, level: usize, mask: usize) -> Option<Vec<u8>>
+    requires { (0 < version) × (version ≤ 10) × (level < 4) × (mask < 8) × specs.Plain dots.now }
+    ensures { result ≡ specs.repair.gathered dots.now version level mask (specs.blocks level version) }
+{
+    let words = stream(dots, version, mask);
+    let count = checks(level, version);
+    let mut out: Vec<u8> = Vec::new();
+    let mut b: usize = 0;
+    while b < blocks(level, version) {
+        let block = mended(&part(&words, level, version, b), count);
+        if !is_sound(&block, count) {
+            return None;
+        }
+        let mut i: usize = 0;
+        while i < long(level, version, b) {
+            out.push(at(&block, i));
+            i += 1;
+        }
+        b += 1;
+    }
+    Some(out)
+}
+
+/// The byte from the lower half of byte `i` and the upper half of the next one.
+#[total]
+#[inline]
+fn half(bytes: &[u8], i: usize) -> u8
+    requires { i < 100000 }
+    ensures { result ≡ specs.half bytes.now i }
+{
+    at(bytes, i) % 16 * 16 + at(bytes, i + 1) / 16
+}
+
+/// The text in the data: 4 for plain bytes, how many there are, and the bytes.
+#[total]
+fn text_of(bytes: &[u8], version: usize) -> Option<Vec<u8>>
+    ensures { result ≡ specs.text_of version bytes.now }
+{
+    let count = if version < 10 {
+        half(bytes, 0) as usize
+    } else {
+        half(bytes, 0) as usize * 256 + half(bytes, 1) as usize
+    };
+    if at(bytes, 0) / 16 != 4 || head(version) + count >= bytes.len() {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(count);
+    let mut i: usize = 0;
+    while i < count {
+        out.push(half(bytes, head(version) + i));
+        i += 1;
+    }
+    Some(out)
+}
+
+/// The text in a QR code, row after row, although some of it is damaged. A dot is dark if it isn't 0. In each block
+/// half as many bytes can be wrong as it has check bytes, and 6 of the 30 dots that say the level and the mask. None if no
+/// code is that close.
+#[total]
+pub fn mend(picture: &[u8]) -> Option<Vec<u8>>
+    // Take a code that `qr` made, or any other with nothing wrong, and damage it: up to 6 of the 30 dots that say its level
+    // and its mask, half as many bytes of each block as it has check bytes, and as many of the other fixed dots as you like.
+    // The answer is still its text, byte for byte.
+    ensures heals {
+        (whole text : List ℕ) → specs.Good whole text → specs.Slight whole picture.now → result ≡ Some text
+    }
+    // If the picture is that close to any code that the standard allows, the answer is the text in that code.
+    ensures finds { (text : List ℕ) → specs.Close picture.now text → result ≡ Some text }
+    // And it never makes a text up: there is a code that close with the text that it answers.
+    ensures honest { (text : List ℕ) → result ≡ Some text → specs.Close picture.now text }
+{
+    let version = version_of(picture.len());
+    if version == 0 {
+        return None;
+    }
+    let dots = clean(picture);
+    let form = form_of(&dots, version);
+    if form == 32 {
+        return None;
+    }
+    match gathered(&dots, version, form / 8, form % 8) {
+        Some(bytes) => text_of(&bytes, version),
+        None => None,
+    }
 }

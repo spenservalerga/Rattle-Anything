@@ -3,10 +3,12 @@
 //!     rattle-anything run --release examples/qr/main.rs "https://example.com/"
 //!     rattle-anything run --release examples/qr/main.rs "https://example.com/" H      # L, M, Q or H: how much of
 //!                                                                                     # it can get lost
+//!     rattle-anything run --release examples/qr/main.rs "https://example.com/" H --hole
 //!     rattle-anything run --release examples/qr/main.rs "https://example.com/" M --pgm 8 > code.pgm
 //!
-//! `qr.rt` is the port in ../ports/qr-rt. Rattle proved that whoever reads the code gets the text back. This file
-//! isn't proved: it draws the code. `--pgm N` writes a picture with N pixels for each dot.
+//! `qr.rt` is the port in ../ports/qr-rt. Rattle proved that whoever reads the code gets the text back, and that its
+//! reader does too if part of the code is lost. This file isn't proved: it draws the code. `--hole` tears a hole in
+//! the middle, the largest that the reader can still read. `--pgm N` writes a picture with N pixels for each dot.
 
 mod qr;
 
@@ -57,8 +59,29 @@ fn picture(dots: &[u8], size: usize, scale: usize) -> Vec<u8> {
     out
 }
 
+/// Tears a hole in the middle, dot after dot, until the reader would lose the text. Gives the number of dots.
+fn tear(dots: &mut [u8], size: usize, text: &[u8]) -> usize {
+    let away = |at: &usize| {
+        let (x, y) = (2 * (at % size) + 1, 2 * (at / size) + 1);
+        x.abs_diff(size).pow(2) + y.abs_diff(size).pow(2)
+    };
+    let mut order: Vec<usize> = (0..dots.len()).collect();
+    order.sort_by_key(away);
+    for (torn, &at) in order.iter().enumerate() {
+        let before = dots[at];
+        dots[at] = 0;
+        if qr::mend(dots).as_deref() != Some(text) {
+            dots[at] = before;
+            return torn;
+        }
+    }
+    dots.len()
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let hole = args.iter().any(|arg| arg == "--hole");
+    args.retain(|arg| arg != "--hole");
     let text = match args.first() {
         Some(text) => text.as_str(),
         None => "https://github.com/spenservalerga/Rattle-Anything/",
@@ -73,7 +96,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let dots = match qr::qr(text.as_bytes(), level) {
+    let mut dots = match qr::qr(text.as_bytes(), level) {
         Some(dots) => dots,
         None => {
             eprintln!("The text is too long: {} bytes", text.len());
@@ -83,6 +106,11 @@ fn main() {
     let mut size = 1;
     while size * size < dots.len() {
         size += 1;
+    }
+    if hole {
+        let torn = tear(&mut dots, size, text.as_bytes());
+        let read = qr::mend(&dots).unwrap_or_default();
+        eprintln!("{} of {} dots are gone. The code still says: {}", torn, dots.len(), String::from_utf8_lossy(&read));
     }
     let out = if args.get(2).map(String::as_str) == Some("--pgm") {
         let scale = args.get(3).and_then(|n| n.parse().ok()).unwrap_or(8);

@@ -1,0 +1,228 @@
+-- The table finds a polynomial that is 0 wherever something is wrong.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.port.specs.Damage use count
+from Rattle.port.specs.Repair use defect, left_over, pick, pivot, sift, table, total
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Count use count-all, count-more, count-zero, is_or_not
+from Rattle.port.crate.proofs.Field use times-zero, xor-small
+from Rattle.port.crate.proofs.Power use times-assoc, times-comm, times-nothing, times-small, xor-times, zero-times
+from Rattle.port.crate.proofs.Roots use Lead
+from Rattle.port.crate.proofs.Total use Small, total-same, total-small, total-times, total-xor, total-zero
+from Rattle.port.crate.proofs.Vanish use none_at, some_at
+from native.Bits use bit_xor-zero, bit_xor_self
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Picking the first.
+
+pub pick-most : (left from : ℕ) (is : ℕ → Bool) → pick left from is ≤ from + left
+unfolding pick
+pick-most zero from is = omega
+pick-most (suc left) from is = grind (pick-most left (from + 1) is)
+
+pub pick-before : (left from : ℕ) (is : ℕ → Bool) (i : ℕ) → from ≤ i → i < pick left from is → is i ≡ false
+unfolding pick
+pick-before zero from is i past less = absurd omega
+pick-before (suc left) from is i past less = elim (is_or_not (is from)) [
+  | inl yes_ ↦ absurd (grind (yes_, past, less))
+  | inr not_ ↦ elim (is_or_not (eqb i from)) [
+    | inl same ↦ ap is ((eqb-eq-true_iff _ _).0 same) ∙ not_
+    | inr more ↦ pick-before left (from + 1) is i (grind (past, more)) (grind (not_, less))
+  ]
+]
+
+pub pick-is : (left from : ℕ) (is : ℕ → Bool) → pick left from is < from + left → is (pick left from is) ≡ true
+unfolding pick
+pick-is zero from is less = absurd omega
+pick-is (suc left) from is less = elim (is_or_not (is from)) [
+  | inl yes_ ↦ (let same : pick (suc left) from is ≡ from = grind (yes_) in ap is same ∙ yes_)
+  | inr not_ ↦
+    let same : pick (suc left) from is ≡ pick left (from + 1) is = grind (not_) in
+    ap is same ∙ pick-is left (from + 1) is (omega (less, same))
+]
+
+-- The invariant.
+
+abbrev pub Rows : (wide steps : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → Type 0
+Rows wide steps sums rows =
+    ((m k : ℕ) → rows m k < 256)
+    × ((m k : ℕ) → m < wide → m < k → rows m k ≡ 0)
+    × ((m i : ℕ) → m < wide → i < steps → defect wide sums i (rows m) ≡ 0)
+    × (count wide (λ m. eqb (rows m m) 0) ≤ steps)
+
+pub rows-start : (wide : ℕ) (sums : ℕ → ℕ) → Rows wide 0 sums (table 0 wide sums)
+unfolding table
+rows-start wide sums =
+    ((λ m k. grind), (λ m k less more. grind (more)), (λ m i less none_. absurd omega),
+      omega (count-zero wide (λ m. eqb (cond (eqb m m) 1 0) 0) (λ m _. grind)))
+
+pub defect-small : (wide j : ℕ) (sums row : ℕ → ℕ) → Small sums → defect wide sums j row < 256
+unfolding defect
+defect-small wide j sums row small =
+    total-small wide (λ k. times (row k) (sums (k + j))) (λ k. times-small (row k) (sums (k + j)) (small (k + j)))
+
+pub defect-mix : (wide j a b : ℕ) (sums one other : ℕ → ℕ) → Small sums → Small one → Small other → a < 256 → b < 256
+    → defect wide sums j (λ k. bit_xor (times a (one k)) (times b (other k)))
+      ≡ bit_xor (times a (defect wide sums j one)) (times b (defect wide sums j other))
+unfolding defect
+defect-mix wide j a b sums one other small one-small other-small a-small b-small =
+    total-same wide (λ k. times (bit_xor (times a (one k)) (times b (other k))) (sums (k + j)))
+      (λ k. bit_xor (times a (times (one k) (sums (k + j)))) (times b (times (other k) (sums (k + j)))))
+      (λ k _.
+        xor-times (times a (one k)) (times b (other k)) (sums (k + j)) (times-small a (one k) (one-small k))
+          (times-small b (other k) (other-small k)) (small (k + j))
+        ∙ λ t. bit_xor (times-assoc a (one k) (sums (k + j)) a-small (one-small k) (small (k + j)) t)
+            (times-assoc b (other k) (sums (k + j)) b-small (other-small k) (small (k + j)) t))
+    ∙ total-xor wide (λ k. times a (times (one k) (sums (k + j)))) (λ k. times b (times (other k) (sums (k + j))))
+    ∙ λ t. bit_xor
+        (total-times wide a (λ k. times (one k) (sums (k + j))) (λ k. times-small (one k) (sums (k + j)) (small (k + j))) t)
+        (total-times wide b (λ k. times (other k) (sums (k + j))) (λ k. times-small (other k) (sums (k + j)) (small (k + j))) t)
+
+pub defect-same : (wide j : ℕ) (sums one other : ℕ → ℕ) → ((k : ℕ) → one k ≡ other k)
+    → defect wide sums j one ≡ defect wide sums j other
+unfolding defect
+defect-same wide j sums one other same = λ t. total wide (λ k. times (same k t) (sums (k + j)))
+
+pub defect-zero : (wide j : ℕ) (sums row : ℕ → ℕ) → Small sums → ((k : ℕ) → row k ≡ 0) → defect wide sums j row ≡ 0
+unfolding defect
+defect-zero wide j sums row small none_ =
+    total-zero wide (λ k. times (row k) (sums (k + j)))
+      (λ k _. ap (λ a. times a (sums (k + j))) (none_ k) ∙ zero-times (sums (k + j)) (small (k + j)))
+
+-- The three kinds of rows.
+abbrev made : (wide j p : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) (m k : ℕ) → ℕ
+made wide j p sums rows m k =
+    bit_xor (times (defect wide sums j (rows p)) (rows m k)) (times (defect wide sums j (rows m)) (rows p k))
+
+sift-above : (wide j m k : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → m < pivot wide sums j rows
+    → sift wide sums j rows m k ≡ rows m k
+unfolding sift
+sift-above wide j m k sums rows less = grind (less)
+
+sift-at : (wide j m k : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → m ≡ pivot wide sums j rows
+    → sift wide sums j rows m k ≡ 0
+unfolding sift
+sift-at wide j m k sums rows same = grind (same)
+
+sift-below : (wide j m k : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → pivot wide sums j rows < m
+    → sift wide sums j rows m k ≡ made wide j (pivot wide sums j rows) sums rows m k
+unfolding sift
+sift-below wide j m k sums rows more = grind_qf
+
+three : (m p : ℕ) → (m < p) ⊎ ((m ≡ p) ⊎ (p < m))
+three m p = elim (is_or_not (ltb m p)) [
+  | inl less ↦ inl (grind (less))
+  | inr not_ ↦ elim (is_or_not (eqb m p)) [
+    | inl same ↦ inr (inl ((eqb-eq-true_iff _ _).0 same))
+    | inr more ↦ inr (inr (grind (not_, more)))
+  ]
+]
+
+steps_to : (i j : ℕ) → i < suc j → (i < j) ⊎ (i ≡ j)
+steps_to i j less = grind
+
+above : (wide j m : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → m < pivot wide sums j rows
+    → some_at (λ m. defect wide sums j (rows m)) m ≡ false
+unfolding pivot
+above wide j m sums rows less = pick-before wide 0 (λ m. not (eqb (defect wide sums j (rows m)) 0)) m omega less
+
+found : (wide j : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → pivot wide sums j rows < wide
+    → defect wide sums j (rows (pivot wide sums j rows)) ≢ 0
+unfolding pivot
+found wide j sums rows less none_ =
+    grind (none_, pick-is wide 0 (λ m. not (eqb (defect wide sums j (rows m)) 0)) (omega (less)))
+
+pub rows-next : (wide j : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → Small sums → Rows wide j sums rows
+    → Rows wide (suc j) sums (sift wide sums j rows)
+rows-next wide j sums rows small (rows-small, upper, kills, dead) =
+    let p = pivot wide sums j rows in
+    let d : ℕ → ℕ = λ m. defect wide sums j (rows m) in
+    let d-small : (m : ℕ) → d m < 256 = λ m. defect-small wide j sums (rows m) small in
+    let small' : (m k : ℕ) → sift wide sums j rows m k < 256 =
+      λ m k. elim (three m p) [
+        | inl less ↦ omega (sift-above wide j m k sums rows less, rows-small m k)
+        | inr (inl same) ↦ omega (sift-at wide j m k sums rows same)
+        | inr (inr more) ↦
+          omega (sift-below wide j m k sums rows more,
+            xor-small (times (d p) (rows m k)) (times (d m) (rows p k)) (times-small (d p) (rows m k) (rows-small m k))
+              (times-small (d m) (rows p k) (rows-small p k)))
+      ] in
+    let upper' : (m k : ℕ) → m < wide → m < k → sift wide sums j rows m k ≡ 0 =
+      λ m k inside right_. elim (three m p) [
+        | inl less ↦ sift-above wide j m k sums rows less ∙ upper m k inside right_
+        | inr (inl same) ↦ sift-at wide j m k sums rows same
+        | inr (inr more) ↦
+          sift-below wide j m k sums rows more
+          ∙ (λ t. bit_xor
+              ((ap (times (d p)) (upper m k inside right_) ∙ times-zero (d p)) t)
+              ((ap (times (d m)) (upper p k (omega (inside, more)) (omega (more, right_))) ∙ times-zero (d m)) t))
+      ] in
+    let kills' : (m i : ℕ) → m < wide → i < suc j → defect wide sums i (sift wide sums j rows m) ≡ 0 =
+      λ m i inside less_. elim (three m p) [
+        | inl less ↦
+          defect-same wide i sums (sift wide sums j rows m) (rows m) (λ k. sift-above wide j m k sums rows less)
+          ∙ elim (steps_to i j less_) [
+            | inl before ↦ kills m i inside before
+            | inr same ↦
+              ap (λ i. defect wide sums i (rows m)) same
+              ∙ none_at d m (above wide j m sums rows less)
+          ]
+        | inr (inl same) ↦ defect-zero wide i sums (sift wide sums j rows m) small (λ k. sift-at wide j m k sums rows same)
+        | inr (inr more) ↦
+          defect-same wide i sums (sift wide sums j rows m) (made wide j p sums rows m) (λ k. sift-below wide j m k sums rows more)
+          ∙ defect-mix wide i (d p) (d m) sums (rows m) (rows p) small (rows-small m) (rows-small p) (d-small p) (d-small m)
+          ∙ elim (steps_to i j less_) [
+            | inl before ↦
+              λ t. bit_xor ((ap (times (d p)) (kills m i inside before) ∙ times-zero (d p)) t)
+                ((ap (times (d m)) (kills p i (omega (inside, more)) before) ∙ times-zero (d m)) t)
+            | inr same ↦
+              ap (λ i. bit_xor (times (d p) (defect wide sums i (rows m))) (times (d m) (defect wide sums i (rows p)))) same
+              ∙ ap (bit_xor (times (d p) (d m))) (times-comm (d m) (d p) (d-small m) (d-small p))
+              ∙ bit_xor_self (times (d p) (d m))
+          ]
+      ] in
+    let dead' : count wide (λ m. eqb (sift wide sums j rows m m) 0) ≤ suc j =
+      omega (dead, count-more wide p (λ m. eqb (sift wide sums j rows m m) 0) (λ m. eqb (rows m m) 0)
+        (λ m inside not_ zero_. (eqb-eq-true_iff _ _).1 (elim (three m p) [
+          | inl less ↦ sym (sift-above wide j m m sums rows less) ∙ (eqb-eq-true_iff _ _).0 zero_
+          | inr (inl same) ↦ absurd (not_ same)
+          | inr (inr more) ↦
+            let is : times (d p) (rows m m) ≡ 0 =
+              sym (bit_xor-zero (times (d p) (rows m m)))
+              ∙ ap (bit_xor (times (d p) (rows m m)))
+                  (sym (ap (times (d m)) (upper p m (omega (inside, more)) more) ∙ times-zero (d m)))
+              ∙ sym (sift-below wide j m m sums rows more) ∙ (eqb-eq-true_iff _ _).0 zero_ in
+            times-nothing (rows m m) (d p) (rows-small m m) (d-small p)
+              (times-comm (rows m m) (d p) (rows-small m m) (d-small p) ∙ is)
+              (found wide j sums rows (omega (inside, more)))
+        ]))) in
+    (small', upper', kills', dead')
+
+pub rows-table : (steps wide : ℕ) (sums : ℕ → ℕ) → Small sums → Rows wide steps sums (table steps wide sums)
+unfolding table
+rows-table zero wide sums small = rows-start wide sums
+rows-table (suc j) wide sums small = rows-next wide j sums (table j wide sums) small (rows-table j wide sums small)
+
+-- One row is left, since each step uses up one and there is one more to begin with.
+pub left-inside : (steps wide : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → steps < wide → Rows wide steps sums rows
+    → left_over wide rows < wide
+unfolding left_over
+left-inside steps wide sums rows less (_, _, _, dead) =
+    let is : ℕ → Bool = λ m. not (eqb (rows m m) 0) in
+    elim (is_or_not (ltb (pick wide 0 is) wide)) [
+      | inl yes_ ↦ grind (yes_)
+      | inr not_ ↦
+        absurd (omega (less, dead,
+          count-all wide (λ m. eqb (rows m m) 0)
+            (λ m inside. grind (pick-before wide 0 is m omega (grind (not_, inside))))))
+    ]
+
+pub left-leads : (steps wide : ℕ) (sums : ℕ → ℕ) (rows : ℕ → ℕ → ℕ) → steps < wide → Rows wide steps sums rows
+    → Lead wide (left_over wide rows) (rows (left_over wide rows))
+unfolding left_over
+left-leads steps wide sums rows less all_ =
+    let inside = left-inside steps wide sums rows less all_ in
+    (inside, (λ none_. grind (none_, pick-is wide 0 (λ m. not (eqb (rows m m) 0)) (omega (inside)))),
+      λ k more. all_.1 (left_over wide rows) k inside more)

@@ -7,6 +7,9 @@
 - **A QR code maker, proved.** `examples/ports/qr-rt` makes QR codes from any text up to 271 bytes, and Rattle
   checked that whoever reads one gets the text back, that it is the smallest that fits, that what a camera looks
   for is in its place, and that the check bytes add up. `examples/qr` draws one in the terminal.
+- **A reader for damaged QR codes, proved.** `mend` in the same port gives the text back as long as in each block no
+  more than half as many bytes are wrong as it has check bytes, and never makes one up. `examples/qr --hole` tears a
+  hole in a code that it can still read.
 
 ### Fixed
 

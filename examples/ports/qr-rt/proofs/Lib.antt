@@ -16,6 +16,18 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub mod Blocks
+pub mod Loops
+pub mod Mend
+pub mod Reader
+pub mod Heal
+pub mod Fault
+pub mod Locate
+pub mod Table
+pub mod Roots
+pub mod Vanish
+pub mod Total
+pub mod Count
+pub mod Power
 pub mod Field
 pub mod Last
 pub mod Lists
@@ -27,13 +39,23 @@ pub mod Walk
 pub mod Whole
 
 from Rattle.port.crate.needs use
+    across-overflow_sub-result-goal,
+    across-overflow_sub-right-3-goal,
+    across-returns-clause-is-goal,
+    across-returns-clause-small-goal,
     apart-returns-goal,
     bit-returns-goal,
+    bits-fixed-requires-goal,
+    bits-loop-i-init-goal,
+    bits-loop-i-preserved-goal,
     blank-loop-i-init-goal,
     blank-loop-i-preserved-goal,
     blank-returns-goal,
     blocks-returns-clause-is-goal,
     checks-returns-clause-is-goal,
+    clean-loop-i-init-goal,
+    clean-loop-i-preserved-goal,
+    clean-returns-goal,
     color-bit-else-x-eq7-requires-goal,
     color-bit-requires-goal,
     color-number-requires-goal,
@@ -48,16 +70,29 @@ from Rattle.port.crate.needs use
     data_bytes-loop-i-init-goal,
     data_bytes-loop-i-preserved-goal,
     data_bytes-returns-goal,
+    defects-loop-k-init-goal,
+    defects-loop-k-preserved-goal,
+    defects-loop-m-init-goal,
+    defects-loop-m-preserved-goal,
     double-cast-result-goal,
     double-returns-goal,
+    down-returns-clause-is-goal,
+    down-returns-clause-small-goal,
+    drawn-fixed-requires-goal,
     drawn-in_bounds-value-goal,
     drawn-loop-i-init-goal,
     drawn-loop-i-preserved-goal,
-    drawn-overflow_sub-right-3-goal,
-    drawn-overflow_sub-x-goal,
     drawn-returns-goal,
+    fault-loop-q-init-goal,
+    fault-loop-q-preserved-goal,
+    fault-returns-goal,
+    first_some-loop-m-preserved-goal,
+    first_some-returns-goal,
     fits-returns-goal,
     fixed-returns-goal,
+    form_of-loop-form-init-goal,
+    form_of-loop-form-preserved-goal,
+    form_of-returns-goal,
     format-returns-goal,
     from_data-overflow_add-result-else-k-least-goal,
     from_data-returns-clause-inside-goal,
@@ -65,16 +100,63 @@ from Rattle.port.crate.needs use
     from_data-start-else-k-least-requires-goal,
     from_sums-returns-clause-inside-goal,
     from_sums-returns-clause-is-goal,
+    gathered-loop-b-init-goal,
+    gathered-loop-b-preserved-goal,
+    gathered-loop-i-init-goal,
+    gathered-loop-i-preserved-goal,
+    gathered-returns-then-not-is_sound-goal,
     generator-loop-i-init-goal,
     generator-loop-i-preserved-goal,
     generator-loop-n-init-goal,
     generator-loop-n-preserved-goal,
+    half-returns-goal,
     head-returns-clause-is-goal,
     held-overflow_sub-result-goal,
     held-returns-clause-is-goal,
+    is_sound-loop-k-init-goal,
+    is_sound-loop-k-preserved-goal,
+    is_sound-returns-goal,
+    locator-loop-i-init-goal,
+    locator-loop-i-preserved-goal,
+    locator-loop-j-init-goal,
+    locator-loop-j-preserved-goal,
+    locator-loop-k-init-goal,
+    locator-loop-k-preserved-goal,
+    locator-loop-m-preserved-goal,
+    locator-returns-goal,
+    long-returns-clause-is-goal,
+    lower-loop-k-init-goal,
+    lower-loop-k-preserved-goal,
+    lower-returns-goal,
+    mend-form_of-form-requires-goal,
+    mend-gathered-requires-goal,
+    mend-returns-clause-finds-goal,
+    mend-returns-clause-heals-goal,
+    mend-returns-clause-honest-goal,
+    mend-returns-then-form-eq32-clause-finds-goal,
+    mend-returns-then-form-eq32-clause-heals-goal,
+    mend-returns-then-version-eq0-clause-heals-goal,
+    mended-loop-i-init-goal,
+    mended-loop-i-preserved-goal,
+    mended-returns-goal,
+    misses-loop-i-init-goal,
+    misses-loop-i-preserved-goal,
+    misses-returns-goal,
     number-returns-goal,
     numbered-returns-goal,
     off-returns-goal,
+    over-loop-n-init-goal,
+    over-loop-n-preserved-goal,
+    over-returns-goal,
+    part-loop-i-init-goal,
+    part-loop-i-preserved-goal,
+    part-returns-goal,
+    place-overflow_sub-result-goal,
+    place-returns-goal,
+    poly-loop-left-init-goal,
+    poly-loop-left-preserved-goal,
+    power-loop-i-init-goal,
+    power-loop-i-preserved-goal,
     qr-drawn-best-requires-goal,
     qr-drawn-next-requires-goal,
     qr-loop-version-preserved-goal,
@@ -86,14 +168,34 @@ from Rattle.port.crate.needs use
     qr-returns-then-version-gt10-clause-size-goal,
     qr-words-words-requires-goal,
     room-returns-clause-is-goal,
+    say_spot-returns-goal,
     short-overflow_sub-result-goal,
     short-returns-clause-is-goal,
     shorts-returns-clause-is-goal,
     side-returns-clause-is-goal,
+    sift-loop-i-init-goal,
+    sift-loop-i-preserved-goal,
     small-returns-goal,
     start-returns-clause-is-goal,
     stir-loop-i-preserved-goal,
     stir-returns-goal,
+    stream-loop-k-init-goal,
+    stream-loop-k-preserved-goal,
+    stream-overflow_add-high-2-goal,
+    stream-overflow_add-high-4-goal,
+    stream-overflow_add-high-6-goal,
+    stream-overflow_add-high-7-goal,
+    stream-overflow_add-low-3-goal,
+    stream-overflow_add-low-5-goal,
+    stream-overflow_add-low-7-goal,
+    stream-overflow_mul-high-2-goal,
+    stream-overflow_mul-high-4-goal,
+    stream-overflow_mul-high-6-goal,
+    stream-overflow_mul-high-8-goal,
+    stream-overflow_mul-low-2-goal,
+    stream-overflow_mul-low-4-goal,
+    stream-overflow_mul-low-6-goal,
+    stream-returns-goal,
     sum-loop-i-init-goal,
     sum-loop-i-preserved-goal,
     sum-loop-k-init-goal,
@@ -102,9 +204,22 @@ from Rattle.port.crate.needs use
     sums-loop-block-preserved-goal,
     sums-overflow_add-from-goal,
     sums-sum-requires-goal,
+    sums_of-loop-k-init-goal,
+    sums_of-loop-k-preserved-goal,
+    sums_of-returns-goal,
+    suspects-loop-i-init-goal,
+    suspects-loop-i-preserved-goal,
+    text_of-loop-i-init-goal,
+    text_of-loop-i-preserved-goal,
+    text_of-returns-goal,
+    text_of-returns-then-head-len-goal,
     times-loop-n-init-goal,
     times-loop-n-preserved-goal,
     turned-returns-goal,
+    value-loop-i-preserved-goal,
+    value-returns-goal,
+    version_of-loop-version-preserved-goal,
+    version_of-returns-goal,
     words-in_bounds-value-goal,
     words-loop-k-init-goal,
     words-loop-k-preserved-goal,
@@ -136,6 +251,22 @@ from Rattle.port.crate.proofs.Steps use
     sum-is, sums-next
 from Rattle.port.specs use color, dark, large, blocks, checks, doubles, each, format, long, number, room
 from Rattle.core.specs.Traits.Clone use all_equal
+
+from Rattle.port.crate.proofs.Loops use
+    alone-other, alone-same, answer-is, answer-no-form, answer-no-version, cell, cells, count_is, defect-next, each-more, fault-is, gathered-more, gathered-none, index,
+    length-locator, locator-is, lower-is, mended-is, pick-here, pick-next, poly-next, scale-other, scale-same, sift-is,
+    sound-end, sound-next, suspect-is, table-next, table-start, text-none, text-some, value-next, value-over,
+    version-here, version-next
+from Rattle.port.crate.proofs.Heal use at-small, sums-small, small-bytes
+from Rattle.port.crate.proofs.Mend use form-fits, heals, honest, version-most
+from Rattle.port.crate.proofs.Mend use finds as finds_close
+from Rattle.port.crate.proofs.Picture use spot-small
+from Rattle.port.crate.proofs.Power use times-power
+from Rattle.port.crate.proofs.Reader use bits-small, byte-small, clean-plain
+from Rattle.port.specs use across, bits, text_of, clean, dot, half, part, stream, value, Plain, whole_long, byte, down, place, say_spot, version_of, wrong
+from Rattle.port.specs.Damage use at, count, found
+from Rattle.port.specs.Repair use alone, gathered, healed, sound, defect, form_of, misses, sums_of, locator, lower, mended, sift, mended_byte, over, pick, poly, scale, suspect, table, total
+from Rattle.port.specs.Steps use times
 
 pub ruleset default_tactic = (auto, with_elements, append-nil, append_assoc)
 
@@ -666,20 +797,6 @@ drawn-loop-i-init known =
       (sym known.blank-dots.ensures.value)
       (going_none known.args.words.now known.args.version known.args.level known.args.mask)
 
-pub drawn-overflow_sub-right-3 {𝓁} : drawn-overflow_sub-right-3-goal {𝓁}
-drawn-overflow_sub-right-3 known =
-    let size = known.side-size.ensures.is in
-    let less : known.loop-i.i < steps known.args.version =
-      subst (λ n. known.loop-i.i < n * (n - 1)) size known.loop-i-test.is in
-    (column-fits known.args.version known.loop-i.i known.side-size.result size less).0
-
-pub drawn-overflow_sub-x {𝓁} : drawn-overflow_sub-x-goal {𝓁}
-drawn-overflow_sub-x known =
-    let size = known.side-size.ensures.is in
-    let less : known.loop-i.i < steps known.args.version =
-      subst (λ n. known.loop-i.i < n * (n - 1)) size known.loop-i-test.is in
-    omega ((column-fits known.args.version known.loop-i.i known.side-size.result size less).1, known.right.is)
-
 pub qr-returns-then-level-gt3-clause-size {𝓁} : qr-returns-then-level-gt3-clause-size-goal {𝓁}
 qr-returns-then-level-gt3-clause-size known =
     smallest-none known.args.level (length known.args.text.now) known.if-level-gt3.is
@@ -752,18 +869,9 @@ drawn-in_bounds-value known =
     let i = known.loop-i.i in
     let size = known.side-size.ensures.is in
     let less : i < steps args.version = subst (λ n. i < n * (n - 1)) size known.loop-i-test.is in
-    let x = column_is known.side-size.result i known.right.result known.if-right-lt7.x known.right.is
-      (elim known.if-right-lt7.branch [
-        | inl way ↦ inl (way.if-right-lt7.is, way.x-is ∙ way.x.is)
-        | inr way ↦ inr (way.if-right-lt7.is, way.x-is)
-      ]) in
-    let y = row_is known.side-size.result i known.row.result known.if-i-eq0.y known.row.is
-      (elim known.if-i-eq0.branch [
-        | inl way ↦ inl (way.if-i-eq0.is, way.y-is ∙ way.y.is)
-        | inr way ↦ inr (way.if-i-eq0.is, way.y-is)
-      ]) in
-    let place : known.if-i-eq0.y * known.side-size.result + known.if-right-lt7.x ≡ spot args.version i =
-      λ t. (y ∙ ap (λ n. down n i) size) t * size t + (x ∙ ap (λ n. across n i) size) t in
+    let place : known.down-y.result * known.side-size.result + known.across-x.result ≡ spot args.version i =
+      λ t. (known.down-y.ensures.is ∙ ap (λ n. down n i) size) t * size t
+        + (known.across-x.ensures.is ∙ ap (λ n. across n i) size) t in
     let there : spot args.version i < length known.loop-i.dots =
       spot-inside args.version args.level args.mask i known.loop-i.n known.loop-i.dots args.words.now less
         known.loop-i.invariant in
@@ -779,21 +887,10 @@ drawn-loop-i-preserved known =
     let n = known.loop-i.n in
     let size = known.side-size.ensures.is in
     let less : i < steps version = subst (λ n. i < n * (n - 1)) size known.loop-i-test.is in
-    let x : known.if-right-lt7.x ≡ across (side version) i =
-      column_is known.side-size.result i known.right.result known.if-right-lt7.x known.right.is
-        (elim known.if-right-lt7.branch [
-          | inl way ↦ inl (way.if-right-lt7.is, way.x-is ∙ way.x.is)
-          | inr way ↦ inr (way.if-right-lt7.is, way.x-is)
-        ])
-      ∙ ap (λ n. across n i) size in
-    let y : known.if-i-eq0.y ≡ down (side version) i =
-      row_is known.side-size.result i known.row.result known.if-i-eq0.y known.row.is
-        (elim known.if-i-eq0.branch [
-          | inl way ↦ inl (way.if-i-eq0.is, way.y-is ∙ way.y.is)
-          | inr way ↦ inr (way.if-i-eq0.is, way.y-is)
-        ])
-      ∙ ap (λ n. down n i) size in
-    let place : known.if-i-eq0.y * known.side-size.result + known.if-right-lt7.x ≡ spot version i =
+    let x : known.across-x.result ≡ across (side version) i =
+      known.across-x.ensures.is ∙ ap (λ n. across n i) size in
+    let y : known.down-y.result ≡ down (side version) i = known.down-y.ensures.is ∙ ap (λ n. down n i) size in
+    let place : known.down-y.result * known.side-size.result + known.across-x.result ≡ spot version i =
       λ t. y t * size t + x t in
     let is_fixed : fixed version (across (side version) i) (down (side version) i) ≡ known.fixed.result =
       (λ t. fixed version (sym x t) (sym y t)) ∙ sym known.fixed.ensures.value in
@@ -933,3 +1030,1149 @@ qr-returns-clause-checks known picture same =
           finished) in
     answer_sound picture text known.args.level (small_items text known.ranges.text-items)
       (subst (λ dots. Answer dots text known.args.level) (some_is known.loop-mask.best picture same) is)
+
+-- The walk.
+
+pub across-overflow_sub-result {𝓁} : across-overflow_sub-result-goal {𝓁}
+across-overflow_sub-result known =
+    let (version, few, size, most, less_) = known.requires in
+    let less : known.args.i < steps version = subst (λ n. known.args.i < n * (n - 1)) size less_ in
+    omega ((column-fits version known.args.i known.args.size size less).1, known.right.is)
+
+pub across-overflow_sub-right-3 {𝓁} : across-overflow_sub-right-3-goal {𝓁}
+across-overflow_sub-right-3 known =
+    let (version, few, size, most, less_) = known.requires in
+    let less : known.args.i < steps version = subst (λ n. known.args.i < n * (n - 1)) size less_ in
+    (column-fits version known.args.i known.args.size size less).0
+
+pub across-returns-clause-is {𝓁} : across-returns-clause-is-goal {𝓁}
+across-returns-clause-is known =
+    column_is known.args.size known.args.i known.right.result known.if-right-lt7.value known.right.is
+      (elim known.if-right-lt7.branch [
+        | inl way ↦ inl (way.if-right-lt7.is, way.value-is)
+        | inr way ↦ inr (way.if-right-lt7.is, way.value-is)
+      ])
+
+pub down-returns-clause-is {𝓁} : down-returns-clause-is-goal {𝓁}
+down-returns-clause-is known =
+    row_is known.args.size known.args.i known.row.result known.if-i-eq0.value known.row.is
+      (elim known.if-i-eq0.branch [
+        | inl way ↦ inl (way.if-i-eq0.is, way.value-is)
+        | inr way ↦ inr (way.if-i-eq0.is, way.value-is)
+      ])
+
+-- Reading.
+
+pub clean-loop-i-init {𝓁} : clean-loop-i-init-goal {𝓁}
+unfolding each
+clean-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub clean-loop-i-preserved {𝓁} : clean-loop-i-preserved-goal {𝓁}
+clean-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let here = at_index known.args.picture.now i known.element-picture.value 0 known.element-picture.is in
+    let is : known.if-picture-eq0.value ≡ cond (eqb known.element-picture.value 0) 0 1 = grind_qf in
+    (omega (known.loop-i-test.is, known.i.is, known.len-2.ensures.value),
+      each-more i known.i.result known.if-picture-eq0.value (λ i. cond (eqb (at known.args.picture.now i) 0) 0 1)
+        known.loop-i.out known.borrow-push.new so_far known.push.ensures.value known.i.is
+        (is ∙ ap (λ n. cond (eqb n 0) 0 1) (sym here)))
+
+pub clean-returns {𝓁} : clean-returns-goal {𝓁}
+unfolding clean
+clean-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let whole : known.loop-i.i ≡ length known.args.picture.now =
+      omega (inside, known.loop-i-test.is, known.len-2.ensures.value) in
+    so_far ∙ ap (λ n. each n (λ i. cond (eqb (at known.args.picture.now i) 0) 0 1)) whole
+
+pub version_of-loop-version-preserved {𝓁} : version_of-loop-version-preserved-goal {𝓁}
+version_of-loop-version-preserved known =
+    let (inside, so_far) = known.loop-version.invariant in
+    let not_ : side known.loop-version.version * side known.loop-version.version ≢ known.args.dots =
+      grind (known.if-side-dots.is, known.side.ensures.is, known.side-then-version-gt0.ensures.is) in
+    (omega (inside, known.version.is),
+      so_far ∙ version-next known.loop-version.version known.args.dots known.if-version-gt0.is not_
+      ∙ ap (λ v. version_of v known.args.dots) (sym known.version.is))
+
+pub version_of-returns {𝓁} : version_of-returns-goal {𝓁}
+version_of-returns known =
+    let (inside, so_far) = known.loop-version.invariant in
+    sym (so_far ∙ version-here known.loop-version.version known.args.dots
+      (elim known.not-then-version-gt0.branch [
+        | inl way ↦ inl way.if-version-gt0.is
+        | inr way ↦ inr (way.if-version-gt0.is,
+            grind (way.if-side-dots.is, way.side.ensures.is, way.side-then-version-gt0.ensures.is))
+      ]))
+
+pub say_spot-returns {𝓁} : say_spot-returns-goal {𝓁}
+unfolding say_spot
+say_spot-returns known = grind_qf
+
+misses_next : (i n : ℕ) (one two : ℕ → ℕ) (a b : ℕ) → n ≡ wrong i one two → a ≡ one i → b ≡ two i
+    → n + cond (not (eqb a b)) 1 0 ≡ wrong (i + 1) one two
+unfolding wrong count
+misses_next i n one two a b so_far same other =
+    (λ t. so_far t + cond (not (eqb (same t) (other t))) 1 0) ∙ grind
+    ∙ ap (λ n. wrong n one two) (let is : suc i ≡ i + 1 = omega in is)
+
+pub misses-loop-i-init {𝓁} : misses-loop-i-init-goal {𝓁}
+unfolding wrong count
+misses-loop-i-init known = (omega, omega, refl)
+
+pub misses-loop-i-preserved {𝓁} : misses-loop-i-preserved-goal {𝓁}
+unfolding wrong count
+misses-loop-i-preserved known =
+    let (inside, few, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let size = known.side-size.ensures.is in
+    let one : ℕ → ℕ = λ i. at known.args.dots.now (say_spot (side known.args.version) i) in
+    let two : ℕ → ℕ = λ i. bit (format (known.args.form / 8) (known.args.form % 8)) (i % 15) in
+    let dot_ : known.at.result ≡ one i =
+      known.at.ensures.value ∙ ap (at known.args.dots.now) (known.say_spot.ensures.value ∙ λ t. say_spot (size t) i) in
+    let bit_ : known.bit.result ≡ two i = known.bit.ensures.value ∙ λ t. bit (known.format-say.ensures.value t) (i % 15) in
+    let more : known.if-at-bit.n ≡ known.loop-i.n + cond (not (eqb known.at.result known.bit.result)) 1 0 =
+      elim known.if-at-bit.branch [
+        | inl way ↦ grind (way.if-at-bit.is, way.n-is, way.n.is)
+        | inr way ↦ grind (way.if-at-bit.is, way.n-is)
+      ] in
+    (omega (known.loop-i-test.is, known.i.is), grind (more, few, known.i.is),
+      more ∙ misses_next i known.loop-i.n one two known.at.result known.bit.result so_far dot_ bit_
+      ∙ ap (λ n. wrong n one two) (sym known.i.is))
+
+pub misses-returns {𝓁} : misses-returns-goal {𝓁}
+unfolding misses
+misses-returns known =
+    let (inside, few, so_far) = known.loop-i.invariant in
+    so_far ∙ ap (λ n. wrong n (λ i. at known.args.dots.now (say_spot (side known.args.version) i))
+        (λ i. bit (format (known.args.form / 8) (known.args.form % 8)) (i % 15)))
+      (let whole : known.loop-i.i ≡ 30 = omega (inside, known.loop-i-test.is) in whole)
+
+pub form_of-loop-form-init {𝓁} : form_of-loop-form-init-goal {𝓁}
+unfolding form_of
+form_of-loop-form-init known = (omega, refl)
+
+pub form_of-loop-form-preserved {𝓁} : form_of-loop-form-preserved-goal {𝓁}
+form_of-loop-form-preserved known =
+    let (inside, so_far) = known.loop-form.invariant in
+    let is : ℕ → Bool = λ form. ltb (specs.repair.misses known.args.dots.now known.args.version form) 7 in
+    let not_ : is known.loop-form.form ≡ false = grind (known.if-misses-ge7.is, known.misses.ensures.value) in
+    (omega (known.if-form-lt32.is, known.form.is),
+      so_far ∙ pick-next 32 known.loop-form.form is known.if-form-lt32.is not_
+      ∙ ap (λ n. pick (32 - n) n is) (sym known.form.is))
+
+pub form_of-returns {𝓁} : form_of-returns-goal {𝓁}
+form_of-returns known =
+    let (inside, so_far) = known.loop-form.invariant in
+    let is : ℕ → Bool = λ form. ltb (specs.repair.misses known.args.dots.now known.args.version form) 7 in
+    sym (so_far ∙ pick-here 32 known.loop-form.form is inside
+      (elim known.not-then-form-lt32.branch [
+        | inl way ↦ inl way.if-form-lt32.is
+        | inr way ↦ inr (way.if-form-lt32.is, grind (way.if-misses-ge7.is, way.misses.ensures.value))
+      ]))
+
+pub half-returns {𝓁} : half-returns-goal {𝓁}
+unfolding half
+half-returns known = λ t. known.at.ensures.value t % 16 * 16 + known.at-2.ensures.value t / 16
+
+pub text_of-returns-then-head-len {𝓁} : text_of-returns-then-head-len-goal {𝓁}
+text_of-returns-then-head-len known =
+    let bytes = known.args.bytes.now in
+    text-none known.args.version known.if-version-lt10.count bytes
+      (count_is known.args.version known.if-version-lt10.count (half bytes 0) (half bytes 1)
+        (elim known.if-version-lt10.branch [
+          | inl way ↦ inl (way.if-version-lt10.is, grind (way.count-is, way.count.is, way.half.ensures.value))
+          | inr way ↦ inr (way.if-version-lt10.is,
+              grind (way.count-is, way.count.is, way.half-else-version-lt10.ensures.value, way.half-else-version-lt10-2.ensures.value))
+        ]))
+      (elim known.after-if-at-ne4-2.branch [
+        | inl way ↦ inl (grind (way.if-at-ne4.is, known.at.ensures.value))
+        | inr way ↦ inr (grind (way.if-at-ne4.is, known.at.ensures.value),
+            omega (way.if-head-len.is, way.len.ensures.value, way.head.ensures.is))
+      ])
+
+pub text_of-loop-i-init {𝓁} : text_of-loop-i-init-goal {𝓁}
+unfolding each
+text_of-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub text_of-loop-i-preserved {𝓁} : text_of-loop-i-preserved-goal {𝓁}
+text_of-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let f : ℕ → ℕ = λ i. half known.args.bytes.now (head known.args.version + i) in
+    (omega (known.loop-i-test.is, known.i.is),
+      each-more i known.i.result known.half-2.result f known.loop-i.out known.borrow-push.new so_far
+        known.push.ensures.value known.i.is
+        (known.half-2.ensures.value ∙ λ t. half known.args.bytes.now (known.head-2.ensures.is t + i)))
+
+pub text_of-returns {𝓁} : text_of-returns-goal {𝓁}
+text_of-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let bytes = known.args.bytes.now in
+    let whole : known.loop-i.i ≡ known.if-version-lt10.count = omega (inside, known.loop-i-test.is) in
+    text-some known.args.version known.if-version-lt10.count bytes known.loop-i.out
+      (count_is known.args.version known.if-version-lt10.count (half bytes 0) (half bytes 1)
+        (elim known.if-version-lt10.branch [
+          | inl way ↦ inl (way.if-version-lt10.is, grind (way.count-is, way.count.is, way.half.ensures.value))
+          | inr way ↦ inr (way.if-version-lt10.is,
+              grind (way.count-is, way.count.is, way.half-else-version-lt10.ensures.value, way.half-else-version-lt10-2.ensures.value))
+        ]))
+      (grind (known.if-at-ne4.is, known.at.ensures.value))
+      (omega (known.if-head-len.is, known.len.ensures.value, known.head.ensures.is))
+      (so_far ∙ ap (λ n. each n (λ i. half bytes (head known.args.version + i))) whole)
+
+-- A step's dot is inside.
+walk_inside : (version i size x y : ℕ) → version ≤ 10 → size ≡ side version → i < size * (size - 1)
+    → x ≡ across size i → y ≡ down size i → (x < side version) × (y < side version) × (side version ≤ 57)
+unfolding side
+walk_inside version i size x y few is less one two =
+    let (a, b) = spot-small version i (subst (λ n. i < n * (n - 1)) is less) in
+    (omega (a, one ∙ ap (λ n. across n i) is), omega (b, two ∙ ap (λ n. down n i) is), omega (few))
+
+pub across-returns-clause-small {𝓁} : across-returns-clause-small-goal {𝓁}
+across-returns-clause-small known =
+    let (version, few, size, most, less) = known.requires in
+    let is : known.if-right-lt7.value ≡ across known.args.size known.args.i =
+      column_is known.args.size known.args.i known.right.result known.if-right-lt7.value known.right.is
+        (elim known.if-right-lt7.branch [
+          | inl way ↦ inl (way.if-right-lt7.is, way.value-is)
+          | inr way ↦ inr (way.if-right-lt7.is, way.value-is)
+        ]) in
+    omega (walk_inside version known.args.i known.args.size known.if-right-lt7.value (down known.args.size known.args.i)
+      few size less is refl)
+
+pub down-returns-clause-small {𝓁} : down-returns-clause-small-goal {𝓁}
+down-returns-clause-small known =
+    let (version, few, size, most, less) = known.requires in
+    let is : known.if-i-eq0.value ≡ down known.args.size known.args.i =
+      row_is known.args.size known.args.i known.row.result known.if-i-eq0.value known.row.is
+        (elim known.if-i-eq0.branch [
+          | inl way ↦ inl (way.if-i-eq0.is, way.value-is)
+          | inr way ↦ inr (way.if-i-eq0.is, way.value-is)
+        ]) in
+    omega (walk_inside version known.args.i known.args.size (across known.args.size known.args.i) known.if-i-eq0.value
+      few size less refl is)
+
+pub drawn-fixed-requires {𝓁} : drawn-fixed-requires-goal {𝓁}
+drawn-fixed-requires known =
+    let (_, few, _, _, _) = known.requires in
+    let (x, y, _) = walk_inside known.args.version known.loop-i.i known.side-size.result known.across-x.result
+      known.down-y.result few known.side-size.ensures.is known.loop-i-test.is known.across-x.ensures.is
+      known.down-y.ensures.is in
+    (few, x, y)
+
+pub bits-fixed-requires {𝓁} : bits-fixed-requires-goal {𝓁}
+bits-fixed-requires known =
+    let (_, few, _) = known.requires in
+    let (x, y, _) = walk_inside known.args.version known.loop-i.i known.side-size.result known.across-x.result
+      known.down-y.result few known.side-size.ensures.is known.loop-i-test.is known.across-x.ensures.is
+      known.down-y.ensures.is in
+    (few, x, y)
+
+pub bits-loop-i-init {𝓁} : bits-loop-i-init-goal {𝓁}
+unfolding bits
+bits-loop-i-init known = (omega, known.new-out.ensures.value)
+
+bits_next : (picture out new : List ℕ) (version mask i i' size x y bit_ turn : ℕ) (is_fixed is_turned : Bool)
+    → out ≡ bits picture version mask i → i' ≡ i + 1 → size ≡ side version → x ≡ across size i → y ≡ down size i
+    → is_fixed ≡ fixed version x y → is_turned ≡ turned mask x y
+    → ((is_fixed ≡ true) × (new ≡ out))
+      ⊎ ((is_fixed ≡ false) × (bit_ ≡ at picture (y * size + x)) × (turn ≡ dark is_turned)
+        × (new ≡ out ++ [ bit_xor bit_ turn ]))
+    → new ≡ bits picture version mask i'
+unfolding bits dot
+bits_next picture out new version mask i i' size x y bit_ turn is_fixed is_turned so_far next size_ x_ y_ fixed_ turned_ way =
+    let x_is : x ≡ across (side version) i = x_ ∙ ap (λ n. across n i) size_ in
+    let y_is : y ≡ down (side version) i = y_ ∙ ap (λ n. down n i) size_ in
+    let F = fixed version (across (side version) i) (down (side version) i) in
+    let f_is : is_fixed ≡ F = fixed_ ∙ λ t. fixed version (x_is t) (y_is t) in
+    let B = bits picture version mask i in
+    let v = bit_xor (at picture (down (side version) i * side version + across (side version) i))
+      (dark (turned mask (across (side version) i) (down (side version) i))) in
+    let step : new ≡ cond F B (B ++ [ v ]) =
+      elim way [
+        | inl (yes_, is) ↦ is ∙ so_far ∙ ap (λ b. cond b B (B ++ [ v ])) (sym yes_ ∙ f_is)
+        | inr (no_, one, two, is) ↦
+          is
+          ∙ (λ t. so_far t
+              ++ [ bit_xor ((one ∙ λ s. at picture (y_is s * size_ s + x_is s)) t)
+                ((two ∙ ap dark (turned_ ∙ λ s. turned mask (x_is s) (y_is s))) t) ])
+          ∙ ap (λ b. cond b B (B ++ [ v ])) (sym no_ ∙ f_is)
+      ] in
+    step ∙ ap (bits picture version mask) (let is : suc i ≡ i' = omega (next) in is)
+
+pub bits-loop-i-preserved {𝓁} : bits-loop-i-preserved-goal {𝓁}
+unfolding dark
+bits-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let version = known.args.version in
+    let less : known.loop-i.i < steps version =
+      subst (λ n. known.loop-i.i < n * (n - 1)) known.side-size.ensures.is known.loop-i-test.is in
+    (omega (less, known.i.is),
+      elim known.if-not-fixed.branch [
+        | inl way ↦
+          bits_next known.args.dots.now known.loop-i.out known.if-not-fixed.out version known.args.mask known.loop-i.i
+            known.i.result known.side-size.result known.across-x.result known.down-y.result way.at.result way.if-turned.turn
+            known.fixed.result way.turned.result so_far known.i.is known.side-size.ensures.is known.across-x.ensures.is
+            known.down-y.ensures.is known.fixed.ensures.value way.turned.ensures.value
+            (inr (way.if-not-fixed.is, way.at.ensures.value,
+              (elim way.if-turned.branch [
+                | inl more ↦ grind (more.turn-is, more.if-turned.is)
+                | inr more ↦ grind (more.turn-is, more.if-turned.is)
+              ]),
+              way.out-is ∙ way.push.ensures.value))
+        | inr way ↦
+          bits_next known.args.dots.now known.loop-i.out known.if-not-fixed.out version known.args.mask known.loop-i.i
+            known.i.result known.side-size.result known.across-x.result known.down-y.result 0 0
+            known.fixed.result (turned known.args.mask known.across-x.result known.down-y.result) so_far known.i.is
+            known.side-size.ensures.is known.across-x.ensures.is
+            known.down-y.ensures.is known.fixed.ensures.value refl (inl (way.if-not-fixed.is, way.out-is))
+      ])
+
+pub long-returns-clause-is {𝓁} : long-returns-clause-is-goal {𝓁}
+unfolding long
+long-returns-clause-is known =
+    λ t. known.short.ensures.is t
+      + (let is : known.if-block-shorts.value ≡ cond (ltb known.args.block (shorts known.args.level known.args.version)) 0 1 =
+          grind (known.if-block-shorts.branch, known.shorts.ensures.is) in is) t
+
+pub place-overflow_sub-result {𝓁} : place-overflow_sub-result-goal {𝓁}
+place-overflow_sub-result known =
+    grind (known.if-i-least.is, known.if-i-long.is, known.short-least.ensures.is, known.long.ensures.is,
+      known.shorts.ensures.is, long-is known.args.level known.args.version known.args.block)
+
+pub place-returns {𝓁} : place-returns-goal {𝓁}
+unfolding place
+place-returns known = grind_qf
+
+pub part-loop-i-init {𝓁} : part-loop-i-init-goal {𝓁}
+unfolding each
+part-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub part-loop-i-preserved {𝓁} : part-loop-i-preserved-goal {𝓁}
+part-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    (omega (known.loop-i-test.is, known.i.is),
+      each-more known.loop-i.i known.i.result known.at.result
+        (λ i. at known.args.words.now (place known.args.level known.args.version known.args.block i)) known.loop-i.out
+        known.borrow-push.new so_far known.push.ensures.value known.i.is
+        (known.at.ensures.value ∙ ap (at known.args.words.now) known.place.ensures.value))
+
+pub part-returns {𝓁} : part-returns-goal {𝓁}
+unfolding part whole_long
+part-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    so_far ∙ ap (λ n. each n (λ i. at known.args.words.now (place known.args.level known.args.version known.args.block i)))
+      (let whole : known.loop-i.i ≡ long known.args.level known.args.version known.args.block
+            + checks known.args.level known.args.version =
+          omega (inside, known.loop-i-test.is, known.count.is, known.long.ensures.is, known.checks.ensures.is) in whole)
+
+pub power-loop-i-init {𝓁} : power-loop-i-init-goal {𝓁}
+unfolding doubles
+power-loop-i-init known = (omega, refl)
+
+pub power-loop-i-preserved {𝓁} : power-loop-i-preserved-goal {𝓁}
+power-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    (omega (known.loop-i-test.is, known.i.is),
+      known.double-out.ensures.value ∙ ap double so_far ∙ sym (doubles-next known.loop-i.i 1)
+      ∙ ap (λ n. doubles n 1) (sym known.i.is))
+
+pub value-loop-i-preserved {𝓁} : value-loop-i-preserved-goal {𝓁}
+value-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let block = known.args.block.now in
+    let less : i < length block = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let times_ : known.times.result ≡ doubles known.args.k known.loop-i.out =
+      known.times.ensures.value ∙ ap (times known.loop-i.out) known.power-root.ensures.value
+      ∙ times-power known.loop-i.out known.args.k known.ranges-loop-i.out in
+    (omega (less, known.i.is),
+      so_far
+      ∙ value-next known.args.k known.loop-i.out i known.element-block.value block less
+          (at_index block i known.element-block.value 0 known.element-block.is)
+      ∙ λ t. value known.args.k ((ap (λ n. bit_xor n known.element-block.value) (sym times_) ∙ sym known.out.is) t)
+          (drop (sym known.i.is t) block))
+
+pub value-returns {𝓁} : value-returns-goal {𝓁}
+value-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    sym (so_far ∙ value-over known.args.k known.loop-i.out known.loop-i.i known.args.block.now
+      (omega (known.loop-i-test.is, known.len.ensures.value)))
+
+pub sums_of-loop-k-init {𝓁} : sums_of-loop-k-init-goal {𝓁}
+unfolding each
+sums_of-loop-k-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub sums_of-loop-k-preserved {𝓁} : sums_of-loop-k-preserved-goal {𝓁}
+sums_of-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    (omega (known.loop-k-test.is, known.k.is),
+      each-more known.loop-k.k known.k.result known.value.result (λ k. value k 0 known.args.block.now) known.loop-k.out
+        known.borrow-push.new so_far known.push.ensures.value known.k.is known.value.ensures.value)
+
+pub sums_of-returns {𝓁} : sums_of-returns-goal {𝓁}
+unfolding sums_of
+sums_of-returns known =
+    let (inside, so_far) = known.loop-k.invariant in
+    so_far ∙ ap (λ n. each n (λ k. value k 0 known.args.block.now))
+      (let whole : known.loop-k.k ≡ known.args.count = omega (inside, known.loop-k-test.is) in whole)
+
+-- Bytes from bits.
+
+pub stream-loop-k-init {𝓁} : stream-loop-k-init-goal {𝓁}
+unfolding each
+stream-loop-k-init known = (omega, known.with_capacity-out.ensures.value)
+
+-- A dot that the reader looks at is 0 or 1.
+one_bit : (picture all list : List ℕ) (version mask i dot_ : ℕ) → Plain picture
+    → all ≡ bits picture version mask (side version * (side version - 1)) → list ≡ all → dot_ ≡ at list i → dot_ < 2
+one_bit picture all list version mask i dot_ plain all_ same is =
+    omega (bits-small picture version mask (side version * (side version - 1)) plain i,
+      is ∙ ap (λ list. at list i) (same ∙ all_))
+
+pub stream-overflow_mul-high-2 {𝓁} : stream-overflow_mul-high-2-goal {𝓁}
+stream-overflow_mul-high-2 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value)
+
+pub stream-overflow_mul-high-4 {𝓁} : stream-overflow_mul-high-4-goal {𝓁}
+stream-overflow_mul-high-4 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value)
+
+pub stream-overflow_add-high-2 {𝓁} : stream-overflow_add-high-2-goal {𝓁}
+stream-overflow_add-high-2 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value)
+
+pub stream-overflow_mul-high-6 {𝓁} : stream-overflow_mul-high-6-goal {𝓁}
+stream-overflow_mul-high-6 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-3.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 2) known.at-3.result known.requires.3 known.bits-all.ensures.value known.deref-3.ensures.value known.at-3.ensures.value)
+
+pub stream-overflow_add-high-4 {𝓁} : stream-overflow_add-high-4-goal {𝓁}
+stream-overflow_add-high-4 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-3.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 2) known.at-3.result known.requires.3 known.bits-all.ensures.value known.deref-3.ensures.value known.at-3.ensures.value)
+
+pub stream-overflow_add-high-6 {𝓁} : stream-overflow_add-high-6-goal {𝓁}
+stream-overflow_add-high-6 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-3.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 2) known.at-3.result known.requires.3 known.bits-all.ensures.value known.deref-3.ensures.value known.at-3.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-4.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 3) known.at-4.result known.requires.3 known.bits-all.ensures.value known.deref-4.ensures.value known.at-4.ensures.value)
+
+pub stream-overflow_mul-low-2 {𝓁} : stream-overflow_mul-low-2-goal {𝓁}
+stream-overflow_mul-low-2 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-5.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 4) known.at-5.result known.requires.3 known.bits-all.ensures.value known.deref-5.ensures.value known.at-5.ensures.value)
+
+pub stream-overflow_mul-low-4 {𝓁} : stream-overflow_mul-low-4-goal {𝓁}
+stream-overflow_mul-low-4 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-6.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 5) known.at-6.result known.requires.3 known.bits-all.ensures.value known.deref-6.ensures.value known.at-6.ensures.value)
+
+pub stream-overflow_add-low-3 {𝓁} : stream-overflow_add-low-3-goal {𝓁}
+stream-overflow_add-low-3 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-5.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 4) known.at-5.result known.requires.3 known.bits-all.ensures.value known.deref-5.ensures.value known.at-5.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-6.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 5) known.at-6.result known.requires.3 known.bits-all.ensures.value known.deref-6.ensures.value known.at-6.ensures.value)
+
+pub stream-overflow_mul-low-6 {𝓁} : stream-overflow_mul-low-6-goal {𝓁}
+stream-overflow_mul-low-6 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-7.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 6) known.at-7.result known.requires.3 known.bits-all.ensures.value known.deref-7.ensures.value known.at-7.ensures.value)
+
+pub stream-overflow_add-low-5 {𝓁} : stream-overflow_add-low-5-goal {𝓁}
+stream-overflow_add-low-5 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-5.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 4) known.at-5.result known.requires.3 known.bits-all.ensures.value known.deref-5.ensures.value known.at-5.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-6.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 5) known.at-6.result known.requires.3 known.bits-all.ensures.value known.deref-6.ensures.value known.at-6.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-7.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 6) known.at-7.result known.requires.3 known.bits-all.ensures.value known.deref-7.ensures.value known.at-7.ensures.value)
+
+pub stream-overflow_add-low-7 {𝓁} : stream-overflow_add-low-7-goal {𝓁}
+stream-overflow_add-low-7 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref-5.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 4) known.at-5.result known.requires.3 known.bits-all.ensures.value known.deref-5.ensures.value known.at-5.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-6.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 5) known.at-6.result known.requires.3 known.bits-all.ensures.value known.deref-6.ensures.value known.at-6.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-7.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 6) known.at-7.result known.requires.3 known.bits-all.ensures.value known.deref-7.ensures.value known.at-7.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-8.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 7) known.at-8.result known.requires.3 known.bits-all.ensures.value known.deref-8.ensures.value known.at-8.ensures.value)
+
+pub stream-overflow_mul-high-8 {𝓁} : stream-overflow_mul-high-8-goal {𝓁}
+stream-overflow_mul-high-8 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-3.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 2) known.at-3.result known.requires.3 known.bits-all.ensures.value known.deref-3.ensures.value known.at-3.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-4.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 3) known.at-4.result known.requires.3 known.bits-all.ensures.value known.deref-4.ensures.value known.at-4.ensures.value,
+      known.high.is)
+
+pub stream-overflow_add-high-7 {𝓁} : stream-overflow_add-high-7-goal {𝓁}
+stream-overflow_add-high-7 known =
+    omega (
+      one_bit known.args.dots.now known.bits-all.result known.deref.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k) known.at.result known.requires.3 known.bits-all.ensures.value known.deref.ensures.value known.at.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-2.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 1) known.at-2.result known.requires.3 known.bits-all.ensures.value known.deref-2.ensures.value known.at-2.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-3.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 2) known.at-3.result known.requires.3 known.bits-all.ensures.value known.deref-3.ensures.value known.at-3.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-4.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 3) known.at-4.result known.requires.3 known.bits-all.ensures.value known.deref-4.ensures.value known.at-4.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-5.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 4) known.at-5.result known.requires.3 known.bits-all.ensures.value known.deref-5.ensures.value known.at-5.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-6.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 5) known.at-6.result known.requires.3 known.bits-all.ensures.value known.deref-6.ensures.value known.at-6.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-7.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 6) known.at-7.result known.requires.3 known.bits-all.ensures.value known.deref-7.ensures.value known.at-7.ensures.value,
+      one_bit known.args.dots.now known.bits-all.result known.deref-8.result.now known.args.version known.args.mask
+        (8 * known.loop-k.k + 7) known.at-8.result known.requires.3 known.bits-all.ensures.value known.deref-8.ensures.value known.at-8.ensures.value,
+      known.high.is, known.low.is)
+
+pub stream-loop-k-preserved {𝓁} : stream-loop-k-preserved-goal {𝓁}
+unfolding byte
+stream-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let all = known.bits-all.result in
+    let one : known.at.result ≡ at all (8 * k + 0) =
+      known.at.ensures.value ∙ λ t. at (known.deref.ensures.value t) ((let is : 8 * k ≡ 8 * k + 0 = omega in is) t) in
+    let two : known.at-2.result ≡ at all (8 * k + 1) =
+      known.at-2.ensures.value ∙ λ t. at (known.deref-2.ensures.value t) (8 * k + 1) in
+    let three : known.at-3.result ≡ at all (8 * k + 2) =
+      known.at-3.ensures.value ∙ λ t. at (known.deref-3.ensures.value t) (8 * k + 2) in
+    let four : known.at-4.result ≡ at all (8 * k + 3) =
+      known.at-4.ensures.value ∙ λ t. at (known.deref-4.ensures.value t) (8 * k + 3) in
+    let five : known.at-5.result ≡ at all (8 * k + 4) =
+      known.at-5.ensures.value ∙ λ t. at (known.deref-5.ensures.value t) (8 * k + 4) in
+    let six : known.at-6.result ≡ at all (8 * k + 5) =
+      known.at-6.ensures.value ∙ λ t. at (known.deref-6.ensures.value t) (8 * k + 5) in
+    let seven : known.at-7.result ≡ at all (8 * k + 6) =
+      known.at-7.ensures.value ∙ λ t. at (known.deref-7.ensures.value t) (8 * k + 6) in
+    let eight : known.at-8.result ≡ at all (8 * k + 7) =
+      known.at-8.ensures.value ∙ λ t. at (known.deref-8.ensures.value t) (8 * k + 7) in
+    (omega (known.loop-k-test.is, known.k.is, known.room-2.ensures.is),
+      each-more k known.k.result (16 * known.high.result + known.low.result) (byte all) known.loop-k.out
+        known.borrow-push.new so_far known.push.ensures.value known.k.is
+        (omega (known.high.is, known.low.is, one, two, three, four, five, six, seven, eight)))
+
+pub stream-returns {𝓁} : stream-returns-goal {𝓁}
+unfolding stream
+stream-returns known =
+    let (inside, so_far) = known.loop-k.invariant in
+    so_far
+    ∙ λ t. each ((let whole : known.loop-k.k ≡ room known.args.version =
+        omega (inside, known.loop-k-test.is, known.room-2.ensures.is) in whole) t) (byte (known.bits-all.ensures.value t))
+
+-- The elimination.
+
+pub defects-loop-m-init {𝓁} : defects-loop-m-init-goal {𝓁}
+unfolding each
+defects-loop-m-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub defects-loop-k-init {𝓁} : defects-loop-k-init-goal {𝓁}
+unfolding defect total
+defects-loop-k-init known = (omega, known.loop-m-test.is, refl)
+
+pub defects-loop-k-preserved {𝓁} : defects-loop-k-preserved-goal {𝓁}
+defects-loop-k-preserved known =
+    let (inside, less, so_far) = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let sums : ℕ → ℕ = at known.args.sums.now in
+    let row : ℕ → ℕ = λ k. at known.args.rows.now (known.loop-m.m * known.args.wide + k) in
+    (omega (known.loop-k-test.is, known.k.is), less,
+      known.total.is
+      ∙ (λ t. bit_xor (so_far t)
+          ((known.times.ensures.value ∙ λ s. times (known.at.ensures.value s) (known.at-2.ensures.value s)) t))
+      ∙ defect-next k known.args.j sums row ∙ ap (λ n. defect n sums known.args.j row) (sym known.k.is))
+
+pub defects-loop-m-preserved {𝓁} : defects-loop-m-preserved-goal {𝓁}
+defects-loop-m-preserved known =
+    let (inside, so_far) = known.loop-m.invariant in
+    let (within, less, whole) = known.loop-k.invariant in
+    let sums : ℕ → ℕ = at known.args.sums.now in
+    let row : ℕ → ℕ → ℕ = λ m k. at known.args.rows.now (m * known.args.wide + k) in
+    let end : known.loop-k.k ≡ known.args.wide = omega (within, known.loop-k-test.is) in
+    (omega (known.loop-m-test.is, known.m.is),
+      each-more known.loop-m.m known.m.result known.loop-k.total
+        (λ m. defect known.args.wide sums known.args.j (row m)) known.loop-m.out known.borrow-push.new so_far
+        known.push.ensures.value known.m.is
+        (whole ∙ ap (λ n. defect n sums known.args.j (row known.loop-m.m)) end))
+
+pub first_some-loop-m-preserved {𝓁} : first_some-loop-m-preserved-goal {𝓁}
+first_some-loop-m-preserved known =
+    let (inside, so_far) = known.loop-m.invariant in
+    let list = known.args.list.now in
+    let is : ℕ → Bool = λ m. not (eqb (at list m) 0) in
+    let less : known.loop-m.m < length list = omega (known.if-m-len.is, known.len.ensures.value) in
+    let here = at_index list known.loop-m.m known.element-list.value 0 known.element-list.is in
+    let not_ : is known.loop-m.m ≡ false = grind (here, known.if-list-eq0.is) in
+    (omega (less, known.m.is),
+      so_far ∙ pick-next (length list) known.loop-m.m is less not_
+      ∙ ap (λ n. pick (length list - n) n is) (sym known.m.is))
+
+pub first_some-returns {𝓁} : first_some-returns-goal {𝓁}
+first_some-returns known =
+    let (inside, so_far) = known.loop-m.invariant in
+    let list = known.args.list.now in
+    let is : ℕ → Bool = λ m. not (eqb (at list m) 0) in
+    sym (so_far ∙ pick-here (length list) known.loop-m.m is inside
+      (elim known.not-then-m-len.branch [
+        | inl way ↦ inl (omega (way.if-m-len.is, known.len.ensures.value))
+        | inr way ↦ inr (omega (way.if-m-len.is, known.len.ensures.value),
+            grind (way.if-list-eq0.is, at_index list known.loop-m.m way.element-list.value 0 way.element-list.is))
+      ]))
+
+pub sift-loop-i-init {𝓁} : sift-loop-i-init-goal {𝓁}
+unfolding each
+sift-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub sift-loop-i-preserved {𝓁} : sift-loop-i-preserved-goal {𝓁}
+sift-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let wide = known.args.wide in
+    let i = known.loop-i.i in
+    let sums : ℕ → ℕ = at known.args.sums.now in
+    let rows = known.args.rows.now in
+    let by = known.defects-by.result in
+    let p = known.first_some-p.result in
+    let same = known.deref.ensures.value in
+    let first : p ≡ pick (length by) 0 (λ m. not (eqb (at by m) 0)) =
+      known.first_some-p.ensures.value ∙ λ t. pick (length (same t)) 0 (λ m. not (eqb (at (same t) m) 0)) in
+    let m_is : known.m.result ≡ i / wide = known.m.is in
+    (omega (known.loop-i-test.is, known.i.is),
+      each-more i known.i.result known.if-m-p.next
+        (λ i. specs.repair.sift wide sums known.args.j (λ m k. at rows (m * wide + k)) (i / wide) (i % wide))
+        known.loop-i.out known.borrow-push.new so_far known.push.ensures.value known.i.is
+        (sift-is wide i known.args.j p known.if-m-p.next sums rows by known.loop-i-test.is known.defects-by.ensures.value
+          first
+          (elim known.if-m-p.branch [
+            | inl way ↦ inl (omega (way.if-m-p.is, m_is), way.next-is ∙ known.at-now.ensures.value)
+            | inr way ↦ inr (omega (way.if-m-p.is, m_is),
+                elim way.if-m-p-else-m-p.branch [
+                  | inl more ↦ inl (sym m_is ∙ more.if-m-p-else-m-p.is, way.next-is ∙ more.next-is)
+                  | inr more ↦ inr ((λ is. more.if-m-p-else-m-p.is (m_is ∙ is)),
+                      way.next-is ∙ more.next-is ∙ more.next.is
+                      ∙ λ t. bit_xor
+                        ((more.times.ensures.value
+                          ∙ λ s. times
+                            ((more.at.ensures.value ∙ ap (λ list. at list p) more.deref-else-m-p.ensures.value) s)
+                            (known.at-now.ensures.value s)) t)
+                        ((more.times-else-m-p.ensures.value
+                          ∙ λ s. times
+                            ((more.at-else-m-p.ensures.value
+                              ∙ λ r. at (more.deref-else-m-p-2.ensures.value r) (m_is r)) s)
+                            (more.at-else-m-p-2.ensures.value s)) t))
+                ])
+          ])))
+
+pub locator-loop-i-init {𝓁} : locator-loop-i-init-goal {𝓁}
+unfolding each
+locator-loop-i-init known = (omega, known.with_capacity-rows.ensures.value)
+
+pub locator-loop-i-preserved {𝓁} : locator-loop-i-preserved-goal {𝓁}
+locator-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let wide = known.wide.result in
+    let i = known.loop-i.i in
+    (omega (known.loop-i-test.is, known.i.is),
+      each-more i known.i.result known.if-i-i.value (λ i. cond (eqb (i / wide) (i % wide)) 1 0) known.loop-i.rows
+        known.borrow-push.new so_far known.push.ensures.value known.i.is
+        (elim known.if-i-i.branch [
+          | inl way ↦ way.value-is ∙ grind (way.if-i-i.is)
+          | inr way ↦ way.value-is ∙ grind (way.if-i-i.is)
+        ]))
+
+pub locator-loop-j-init {𝓁} : locator-loop-j-init-goal {𝓁}
+locator-loop-j-init known =
+    let (inside, so_far) = known.loop-i.invariant in
+    (omega, table-start known.wide.result known.loop-i.i (at known.args.sums.now) known.loop-i.rows inside known.loop-i-test.is
+      so_far)
+
+pub locator-loop-j-preserved {𝓁} : locator-loop-j-preserved-goal {𝓁}
+locator-loop-j-preserved known =
+    let (inside, so_far) = known.loop-j.invariant in
+    let wide = known.wide.result in
+    let sums = at known.args.sums.now in
+    (omega (known.loop-j-test.is, known.j.is),
+      table-next known.loop-j.j wide sums known.loop-j.rows known.sift-rows.result so_far
+        (known.sift-rows.ensures.value
+          ∙ ap (λ rows. each (wide * wide)
+              (λ i. specs.repair.sift wide sums known.loop-j.j (λ m k. at rows (m * wide + k)) (i / wide) (i % wide)))
+              known.deref.ensures.value)
+      ∙ ap (λ n. each (wide * wide) (cells n wide sums)) (sym known.j.is))
+
+pub locator-loop-m-preserved {𝓁} : locator-loop-m-preserved-goal {𝓁}
+locator-loop-m-preserved known =
+    let (inside, so_far) = known.loop-m.invariant in
+    let wide = known.wide.result in
+    let rows = known.loop-j.rows in
+    let m = known.loop-m.m in
+    let is : ℕ → Bool = λ m. not (eqb (at rows (m * wide + m)) 0) in
+    let here : at rows (m * wide + m) ≡ 0 =
+      ap (λ list. at list (m * wide + m)) (sym known.deref-then-m-wide.ensures.value) ∙ sym known.at.ensures.value
+      ∙ known.if-at-eq0.is in
+    (omega (known.if-m-wide.is, known.m.is),
+      so_far ∙ pick-next wide m is known.if-m-wide.is (grind (here)) ∙ ap (λ n. pick (wide - n) n is) (sym known.m.is))
+
+pub locator-loop-k-init {𝓁} : locator-loop-k-init-goal {𝓁}
+unfolding each
+locator-loop-k-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub locator-loop-k-preserved {𝓁} : locator-loop-k-preserved-goal {𝓁}
+locator-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let f : ℕ → ℕ = λ k. at known.loop-j.rows (known.loop-m.m * known.wide.result + k) in
+    (omega (known.loop-k-test.is, known.k.is),
+      each-more k known.k.result known.at-2.result f known.loop-k.out known.borrow-push-2.new so_far
+        known.push-2.ensures.value known.k.is
+        (known.at-2.ensures.value ∙ ap (λ list. at list (known.loop-m.m * known.wide.result + k)) known.deref-2.ensures.value))
+
+pub locator-returns {𝓁} : locator-returns-goal {𝓁}
+locator-returns known =
+    let (_, so_far) = known.loop-j.invariant in
+    let (most, first) = known.loop-m.invariant in
+    let (inside, made) = known.loop-k.invariant in
+    let few = known.args.few in
+    let m = known.loop-m.m in
+    let rows = known.loop-j.rows in
+    let W = known.wide.result in
+    let wide : W ≡ few + 1 = known.wide.is in
+    let is : ℕ → Bool = λ m. not (eqb (at rows (m * W + m)) 0) in
+    let end : known.loop-j.j ≡ few = omega (known.loop-j.invariant.0, known.loop-j-test.is) in
+    let found_ : m ≡ pick W 0 is =
+      sym (first ∙ pick-here W m is most
+        (elim known.not-then-m-wide.branch [
+          | inl way ↦ inl way.if-m-wide.is
+          | inr way ↦
+            let here : at rows (m * W + m) ≡ way.at.result =
+              ap (λ list. at list (m * W + m)) (sym way.deref-then-m-wide.ensures.value) ∙ sym way.at.ensures.value in
+            inr (way.if-m-wide.is, grind (here, way.if-at-eq0.is))
+        ])) in
+    locator-is few m known.loop-k.k known.args.sums.now rows known.loop-k.out
+      (small-bytes known.args.sums.now (λ i _. small_items known.args.sums.now known.ranges.sums-items i))
+      (so_far ∙ λ t. each (wide t * wide t) (cells (end t) (wide t) (at known.args.sums.now)))
+      (found_ ∙ λ t. pick (wide t) 0 (λ m. not (eqb (at rows (m * wide t + m)) 0)))
+      (omega (inside, known.loop-k-test.is, wide)) (made ∙ λ t. each known.loop-k.k (λ k. at rows (m * wide t + k)))
+
+pub poly-loop-left-init {𝓁} : poly-loop-left-init-goal {𝓁}
+unfolding poly
+poly-loop-left-init known =
+    let is : length known.args.list.now - known.len-left.result ≡ 0 = omega (known.len-left.ensures.value) in
+    (omega (known.len-left.ensures.value),
+      ap (λ n. poly n (λ k. at known.args.list.now (known.len-left.result + k)) known.args.p) (sym is))
+
+pub poly-loop-left-preserved {𝓁} : poly-loop-left-preserved-goal {𝓁}
+poly-loop-left-preserved known =
+    let (inside, so_far) = known.loop-left.invariant in
+    let list = known.args.list.now in
+    let left = known.loop-left.left in
+    let here : known.element-list.value ≡ at list (left - 1) =
+      sym (at_index list known.left.result known.element-list.value 0 known.element-list.is) ∙ ap (at list) known.left.is in
+    let times_ : known.times.result ≡ doubles known.args.p known.loop-left.out =
+      known.times.ensures.value ∙ ap (times known.loop-left.out) known.power-root.ensures.value
+      ∙ times-power known.loop-left.out known.args.p known.ranges-loop-left.out in
+    (omega (inside, known.left.is),
+      known.out.is ∙ (λ t. bit_xor (here t) (times_ t))
+      ∙ poly-next (length list) left known.loop-left.out known.args.p (at list) known.loop-left-test.is inside so_far
+      ∙ λ t. poly (length list - sym known.left.is t) (λ k. at list (sym known.left.is t + k)) known.args.p)
+
+pub suspects-loop-i-init {𝓁} : suspects-loop-i-init-goal {𝓁}
+unfolding each
+suspects-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub suspects-loop-i-preserved {𝓁} : suspects-loop-i-preserved-goal {𝓁}
+suspects-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let count = known.args.count in
+    let sums = known.args.sums.now in
+    let zeros = known.deref.result.now in
+    let zeros_ : zeros ≡ locator (count / 2) sums =
+      known.deref.ensures.value ∙ known.locator-zeros.ensures.value in
+    let same = known.poly.ensures.value in
+    (omega (known.loop-i-test.is, known.i.is),
+      each-more i known.i.result known.if-poly-eq0.value (λ i. dark (suspect count known.args.long sums i)) known.loop-i.out
+        known.borrow-push.new so_far known.push.ensures.value known.i.is
+        (suspect-is count known.args.long i known.if-poly-eq0.value sums zeros zeros_
+          (elim known.if-poly-eq0.branch [
+            | inl way ↦ inl (sym same ∙ way.if-poly-eq0.is, way.value-is)
+            | inr way ↦ inr ((λ is. way.if-poly-eq0.is (same ∙ is)), way.value-is)
+          ])))
+
+pub lower-loop-k-init {𝓁} : lower-loop-k-init-goal {𝓁}
+unfolding each
+lower-loop-k-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub lower-loop-k-preserved {𝓁} : lower-loop-k-preserved-goal {𝓁}
+lower-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let sums = known.args.sums.now in
+    let times_ : known.times.result ≡ doubles known.args.p (at sums k) =
+      known.times.ensures.value ∙ ap (times known.element-sums.value) known.power-root.ensures.value
+      ∙ times-power known.element-sums.value known.args.p known.ranges-sums.value
+      ∙ ap (doubles known.args.p) (sym (at_index sums k known.element-sums.value 0 known.element-sums.is)) in
+    (omega (known.if-len-gt1.is, known.len-then-k-len.ensures.value, known.k.is),
+      each-more k known.k.result (bit_xor known.at.result known.times.result)
+        (λ k. bit_xor (at sums (k + 1)) (doubles known.args.p (at sums k))) known.loop-k.out known.borrow-push.new so_far
+        known.push.ensures.value known.k.is (λ t. bit_xor (known.at.ensures.value t) (times_ t)))
+
+pub lower-returns {𝓁} : lower-returns-goal {𝓁}
+lower-returns known =
+    let (inside, so_far) = known.loop-k.invariant in
+    lower-is known.args.p known.loop-k.k known.args.sums.now known.loop-k.out inside
+      (elim known.not-then-k-len.branch [
+        | inl way ↦ omega (way.if-k-len.is, known.len-2.ensures.value)
+        | inr way ↦ omega (way.if-len-gt1.is, way.len-then-k-len.ensures.value)
+      ])
+      so_far
+
+pub over-loop-n-init {𝓁} : over-loop-n-init-goal {𝓁}
+unfolding over
+over-loop-n-init known = (omega, refl)
+
+pub over-loop-n-preserved {𝓁} : over-loop-n-preserved-goal {𝓁}
+over-loop-n-preserved known =
+    let (inside, so_far) = known.loop-n.invariant in
+    let is : ℕ → Bool = λ n. eqb (times n known.args.by) known.args.a in
+    let not_ : is known.loop-n.n ≡ false = grind (known.if-times-a.is, known.times.ensures.value) in
+    (omega (known.if-n-lt255.is, known.n.is),
+      so_far ∙ pick-next 255 known.loop-n.n is known.if-n-lt255.is not_ ∙ ap (λ n. pick (255 - n) n is) (sym known.n.is))
+
+pub over-returns {𝓁} : over-returns-goal {𝓁}
+over-returns known =
+    let (inside, so_far) = known.loop-n.invariant in
+    let is : ℕ → Bool = λ n. eqb (times n known.args.by) known.args.a in
+    sym (so_far ∙ pick-here 255 known.loop-n.n is inside
+      (elim known.not-then-n-lt255.branch [
+        | inl way ↦ inl way.if-n-lt255.is
+        | inr way ↦ inr (way.if-n-lt255.is, grind (way.if-times-a.is, way.times.ensures.value))
+      ]))
+
+-- One wrong byte.
+
+pub fault-loop-q-init {𝓁} : fault-loop-q-init-goal {𝓁}
+unfolding alone scale
+fault-loop-q-init known =
+    let (clones, are, is) = known.extend_from_slice.ensures.value in
+    (omega,
+      is ∙ (λ t. known.with_capacity-left.ensures.value t
+        ++ all_equal (λ _ _ path. path) known.args.sums.now clones are t),
+      refl)
+
+pub fault-loop-q-preserved {𝓁} : fault-loop-q-preserved-goal {𝓁}
+fault-loop-q-preserved known =
+    let (inside, left_, scale_) = known.loop-q.invariant in
+    let long_ = known.len-long.result in
+    let i = known.args.i in
+    let q = known.loop-q.q in
+    let sums = known.args.sums.now in
+    let may : ℕ → Bool = λ q. eqb (at known.args.may.now q) 1 in
+    let here = at_index known.args.may.now q known.element-may.value 0 known.element-may.is in
+    (omega (known.loop-q-test.is, known.q.is),
+      (elim known.after-if-may-eq1.branch [
+        | inl way ↦
+          alone-other long_ i q may sums known.loop-q.left known.after-if-may-eq1.left left_ (grind (here, way.if-may-eq1.is))
+            way.if-q-i.is
+            (way.left-is ∙ way.lower-left.ensures.value ∙ ap (lower (long_ - 1 - q)) way.deref.ensures.value)
+        | inr way ↦
+          way.left-is
+          ∙ alone-same long_ i q may sums known.loop-q.left left_
+              (elim way.not-then-may-eq1.branch [
+                | inl more ↦ inl (grind (here, more.if-may-eq1.is))
+                | inr more ↦ inr (grind (here, more.if-may-eq1.is), more.if-q-i.is)
+              ])
+      ]) ∙ ap (alone long_ i may sums) (sym known.q.is),
+      (elim known.after-if-may-eq1.branch [
+        | inl way ↦
+          scale-other long_ i q known.loop-q.scale known.after-if-may-eq1.scale known.power-here.result way.power.result may
+            scale_ known.ranges-loop-q.scale (grind (here, way.if-may-eq1.is)) way.if-q-i.is known.power-here.ensures.value
+            way.power.ensures.value (way.scale-is ∙ way.times-scale.ensures.value)
+        | inr way ↦
+          way.scale-is
+          ∙ scale-same long_ i q known.loop-q.scale may scale_
+              (elim way.not-then-may-eq1.branch [
+                | inl more ↦ inl (grind (here, more.if-may-eq1.is))
+                | inr more ↦ inr (grind (here, more.if-may-eq1.is), more.if-q-i.is)
+              ])
+      ]) ∙ ap (scale long_ i may) (sym known.q.is))
+
+pub fault-returns {𝓁} : fault-returns-goal {𝓁}
+fault-returns known =
+    let (inside, left_, scale_) = known.loop-q.invariant in
+    let may : ℕ → Bool = λ q. eqb (at known.args.may.now q) 1 in
+    fault-is known.len-long.result known.args.i known.loop-q.q known.over.result known.at.result known.loop-q.scale may
+      known.args.sums.now known.loop-q.left (omega (inside, known.loop-q-test.is)) left_ scale_
+      (known.at.ensures.value ∙ ap (λ list. at list 0) known.deref-2.ensures.value) known.over.ensures.value
+    ∙ ap (λ n. specs.repair.fault n may known.args.sums.now known.args.i) known.len-long.ensures.value
+
+pub mended-loop-i-init {𝓁} : mended-loop-i-init-goal {𝓁}
+unfolding each
+mended-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub mended-loop-i-preserved {𝓁} : mended-loop-i-preserved-goal {𝓁}
+mended-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let count = known.args.count in
+    let block = known.args.block.now in
+    let sums = known.sums_of-sums.result in
+    let may = known.suspects-may.result in
+    let less : i < length block = omega (known.loop-i-test.is, known.len-3.ensures.value) in
+    let may_is : may ≡ each (length block) (λ i. dark (suspect count (length block) sums i)) =
+      known.suspects-may.ensures.value
+      ∙ λ t. each (known.len.ensures.value t)
+        (λ i. dark (suspect count (known.len.ensures.value t) (known.deref.ensures.value t) i)) in
+    let now = at_index block i known.if-at-eq1.value 0 in
+    (omega (less, known.i.is),
+      each-more i known.i.result known.if-at-eq1.value (mended_byte count block) known.loop-i.out known.borrow-push.new
+        so_far known.push.ensures.value known.i.is
+        (mended-is count i (at block i) known.if-at-eq1.value block sums may less known.sums_of-sums.ensures.value may_is refl
+          (elim known.if-at-eq1.branch [
+            | inl way ↦ inl
+                (ap (λ list. at list i) (sym known.deref-2.ensures.value) ∙ sym known.at.ensures.value ∙ way.if-at-eq1.is,
+                  way.value-is
+                  ∙ λ t. bit_xor (sym (at_index block i way.element-block.value 0 way.element-block.is) t)
+                    ((way.fault.ensures.value
+                      ∙ λ s. specs.repair.fault (length (way.deref-then-at-eq1.ensures.value s))
+                        (λ q. eqb (at (way.deref-then-at-eq1.ensures.value s) q) 1) (way.deref-then-at-eq1-2.ensures.value s) i) t))
+            | inr way ↦ inr
+                ((λ is. way.if-at-eq1.is
+                    (known.at.ensures.value ∙ ap (λ list. at list i) known.deref-2.ensures.value ∙ is)),
+                  way.value-is ∙ sym (at_index block i way.element-block.value 0 way.element-block.is))
+          ])))
+
+pub mended-returns {𝓁} : mended-returns-goal {𝓁}
+unfolding mended
+mended-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    so_far ∙ ap (λ n. each n (mended_byte known.args.count known.args.block.now))
+      (let whole : known.loop-i.i ≡ length known.args.block.now =
+          omega (inside, known.loop-i-test.is, known.len-3.ensures.value) in whole)
+
+pub is_sound-loop-k-init {𝓁} : is_sound-loop-k-init-goal {𝓁}
+unfolding sound
+is_sound-loop-k-init known = (omega, refl)
+
+pub is_sound-loop-k-preserved {𝓁} : is_sound-loop-k-preserved-goal {𝓁}
+is_sound-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let block = known.args.block.now in
+    (omega (known.if-k-count.is, known.k.is),
+      ap (λ k. sound k block) known.k.is
+      ∙ sound-next known.loop-k.k block so_far (sym known.value.ensures.value ∙ known.if-value-eq0.is))
+
+pub is_sound-returns {𝓁} : is_sound-returns-goal {𝓁}
+is_sound-returns known =
+    let (inside, so_far) = known.loop-k.invariant in
+    sound-end known.args.count known.loop-k.k known.args.block.now inside so_far
+      (elim known.not-then-k-count.branch [
+        | inl way ↦ inl way.if-k-count.is
+        | inr way ↦ inr (way.if-k-count.is, λ is. way.if-value-eq0.is (way.value.ensures.value ∙ is))
+      ])
+
+-- All the blocks.
+
+healed-is : (dots words_ part_ list block : List ℕ) (version level mask b count : ℕ) → words_ ≡ stream dots version mask
+    → part_ ≡ part words_ level version b (whole_long level version b) → list ≡ part_ → count ≡ checks level version
+    → block ≡ specs.repair.mended count list → block ≡ healed dots version level mask b
+unfolding healed found
+healed-is dots words_ part_ list block version level mask b count one two three_ four is =
+    is ∙ λ t. specs.repair.mended (four t)
+      ((three_ ∙ two ∙ ap (λ w. part w level version b (whole_long level version b)) one) t)
+
+pub gathered-loop-b-init {𝓁} : gathered-loop-b-init-goal {𝓁}
+unfolding gathered
+gathered-loop-b-init known = (omega, ap (λ list. Some list) (sym known.new-out.ensures.value))
+
+pub gathered-returns-then-not-is_sound {𝓁} : gathered-returns-then-not-is_sound-goal {𝓁}
+gathered-returns-then-not-is_sound known =
+    let args = known.args in
+    let b = known.loop-b.b in
+    let block = healed-is args.dots.now known.deref.result.now known.part.result known.deref-2.result.now
+      known.mended-block.result args.version args.level args.mask b known.checks-count.result
+      (known.deref.ensures.value ∙ known.stream-words.ensures.value) known.part.ensures.value known.deref-2.ensures.value
+      known.checks-count.ensures.is known.mended-block.ensures.value in
+    sym (gathered-none args.dots.now args.version args.level args.mask b (blocks args.level args.version)
+      (omega (known.loop-b-test.is, known.blocks.ensures.is))
+      ((λ t. sound (sym known.checks-count.ensures.is t) (sym (known.deref-3.ensures.value ∙ block) t))
+        ∙ sym known.is_sound.ensures.value ∙ known.if-not-is_sound.is))
+
+pub gathered-loop-i-init {𝓁} : gathered-loop-i-init-goal {𝓁}
+unfolding each
+gathered-loop-i-init known =
+    let (inside, so_far) = known.loop-b.invariant in
+    (omega, (known.loop-b.out, so_far, sym (append-nil known.loop-b.out)))
+
+pub gathered-loop-i-preserved {𝓁} : gathered-loop-i-preserved-goal {𝓁}
+gathered-loop-i-preserved known =
+    let (inside, (before, so_far, made)) = known.loop-i.invariant in
+    let f = at known.mended-block.result in
+    let i = known.loop-i.i in
+    (omega (known.loop-i-test.is, known.i.is, known.long.ensures.is),
+      (before, so_far,
+      known.push.ensures.value ∙ (λ t. made t ++ [ known.at.result ]) ∙ append_assoc before (each i f) [ known.at.result ]
+      ∙ ap (λ list. before ++ list)
+          (sym (each-more i known.i.result known.at.result f (each i f) (each known.i.result f) refl
+            (ap (λ n. each n f) known.i.is ∙ each-next i f
+              ∙ λ t. each i f ++ [ sym (known.at.ensures.value ∙ ap (λ list. at list i) known.deref-4.ensures.value) t ])
+            known.i.is (known.at.ensures.value ∙ ap (λ list. at list i) known.deref-4.ensures.value)
+            ∙ ap (λ n. each n f) known.i.is ∙ each-next i f
+            ∙ λ t. each i f ++ [ sym (known.at.ensures.value ∙ ap (λ list. at list i) known.deref-4.ensures.value) t ]))))
+
+pub gathered-loop-b-preserved {𝓁} : gathered-loop-b-preserved-goal {𝓁}
+gathered-loop-b-preserved known =
+    let args = known.args in
+    let b = known.loop-b.b in
+    let (inside, (before, so_far, made)) = known.loop-i.invariant in
+    let block = healed-is args.dots.now known.deref.result.now known.part.result known.deref-2.result.now
+      known.mended-block.result args.version args.level args.mask b known.checks-count.result
+      (known.deref.ensures.value ∙ known.stream-words.ensures.value) known.part.ensures.value known.deref-2.ensures.value
+      known.checks-count.ensures.is known.mended-block.ensures.value in
+    let whole : known.loop-i.i ≡ long args.level args.version b =
+      omega (inside, known.loop-i-test.is, known.long.ensures.is) in
+    (omega (known.loop-b-test.is, known.b.is, known.blocks.ensures.is),
+      ap (gathered args.dots.now args.version args.level args.mask) known.b.is
+      ∙ gathered-more args.dots.now before known.loop-i.out known.mended-block.result args.version args.level args.mask b
+          so_far block
+          ((λ t. sound (sym known.checks-count.ensures.is t) (sym known.deref-3.ensures.value t))
+            ∙ sym known.is_sound.ensures.value ∙ known.if-not-is_sound.is)
+          (made ∙ ap (λ n. before ++ each n (at known.mended-block.result)) whole))
+
+-- The reader.
+
+pub mend-returns-then-version-eq0-clause-heals {𝓁} : mend-returns-then-version-eq0-clause-heals-goal {𝓁}
+mend-returns-then-version-eq0-clause-heals known whole text good slight =
+    answer-no-version known.args.picture.now known.version_of-version.result
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value) known.if-version-eq0.is
+    ∙ heals whole known.args.picture.now text good slight
+
+pub mend-form_of-form-requires {𝓁} : mend-form_of-form-requires-goal {𝓁}
+mend-form_of-form-requires known =
+    (omega known.if-version-eq0.is,
+      omega (known.version_of-version.ensures.value, version-most 10 known.len.result))
+
+pub mend-returns-then-form-eq32-clause-heals {𝓁} : mend-returns-then-form-eq32-clause-heals-goal {𝓁}
+mend-returns-then-form-eq32-clause-heals known whole text good slight =
+    answer-no-form known.args.picture.now known.deref.result.now known.version_of-version.result known.form_of-form.result
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value)
+      (known.deref.ensures.value ∙ known.clean-dots.ensures.value) known.form_of-form.ensures.value known.if-version-eq0.is
+      known.if-form-eq32.is
+    ∙ heals whole known.args.picture.now text good slight
+
+pub mend-returns-then-form-eq32-clause-finds {𝓁} : mend-returns-then-form-eq32-clause-finds-goal {𝓁}
+mend-returns-then-form-eq32-clause-finds known text close =
+    answer-no-form known.args.picture.now known.deref.result.now known.version_of-version.result known.form_of-form.result
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value)
+      (known.deref.ensures.value ∙ known.clean-dots.ensures.value) known.form_of-form.ensures.value known.if-version-eq0.is
+      known.if-form-eq32.is
+    ∙ finds_close known.args.picture.now text close
+
+form_small : (dots picture : List ℕ) (version form : ℕ) → form ≡ form_of dots version → form ≢ 32
+    → (form / 8 < 4) × (form % 8 < 8)
+form_small dots picture version form is not_ =
+    let (less, _) = form-fits dots version (λ same. not_ (is ∙ same)) in (omega (less, is), omega)
+
+pub mend-gathered-requires {𝓁} : mend-gathered-requires-goal {𝓁}
+mend-gathered-requires known =
+    let (one, two) = form_small known.deref.result.now known.args.picture.now known.version_of-version.result
+      known.form_of-form.result known.form_of-form.ensures.value known.if-form-eq32.is in
+    (omega known.if-version-eq0.is, omega (known.version_of-version.ensures.value, version-most 10 known.len.result), one, two,
+      λ i. subst (λ list. at list i < 2) (sym (known.deref-2.ensures.value ∙ known.clean-dots.ensures.value))
+        (clean-plain known.args.picture.now i))
+
+pub mend-returns-clause-heals {𝓁} : mend-returns-clause-heals-goal {𝓁}
+mend-returns-clause-heals known whole text good slight =
+    answer-is known.args.picture.now known.deref.result.now known.version_of-version.result known.form_of-form.result
+      known.match-gathered.value
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value)
+      (known.deref.ensures.value ∙ known.clean-dots.ensures.value) known.form_of-form.ensures.value known.if-version-eq0.is
+      known.if-form-eq32.is
+      (let same : gathered known.deref.result.now known.version_of-version.result (known.form_of-form.result / 8)
+            (known.form_of-form.result % 8) (blocks (known.form_of-form.result / 8) known.version_of-version.result)
+          ≡ known.gathered.result =
+        (λ t. gathered ((known.deref.ensures.value ∙ sym known.deref-2.ensures.value) t) known.version_of-version.result
+          (known.form_of-form.result / 8) (known.form_of-form.result % 8)
+          (blocks (known.form_of-form.result / 8) known.version_of-version.result))
+        ∙ sym known.gathered.ensures.value in
+      elim known.match-gathered.branch [
+        | inl way ↦ inl (way.in-Some.field-0, same ∙ way.in-Some.is,
+            way.value-is ∙ way.text_of.ensures.value
+            ∙ ap (text_of known.version_of-version.result) way.deref-in-Some.ensures.value)
+        | inr way ↦ inr (same ∙ way.in-None.is, way.value-is)
+      ]) ∙ heals whole known.args.picture.now text good slight
+
+pub mend-returns-clause-finds {𝓁} : mend-returns-clause-finds-goal {𝓁}
+mend-returns-clause-finds known text close = answer-is known.args.picture.now known.deref.result.now known.version_of-version.result known.form_of-form.result
+      known.match-gathered.value
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value)
+      (known.deref.ensures.value ∙ known.clean-dots.ensures.value) known.form_of-form.ensures.value known.if-version-eq0.is
+      known.if-form-eq32.is
+      (let same : gathered known.deref.result.now known.version_of-version.result (known.form_of-form.result / 8)
+            (known.form_of-form.result % 8) (blocks (known.form_of-form.result / 8) known.version_of-version.result)
+          ≡ known.gathered.result =
+        (λ t. gathered ((known.deref.ensures.value ∙ sym known.deref-2.ensures.value) t) known.version_of-version.result
+          (known.form_of-form.result / 8) (known.form_of-form.result % 8)
+          (blocks (known.form_of-form.result / 8) known.version_of-version.result))
+        ∙ sym known.gathered.ensures.value in
+      elim known.match-gathered.branch [
+        | inl way ↦ inl (way.in-Some.field-0, same ∙ way.in-Some.is,
+            way.value-is ∙ way.text_of.ensures.value
+            ∙ ap (text_of known.version_of-version.result) way.deref-in-Some.ensures.value)
+        | inr way ↦ inr (same ∙ way.in-None.is, way.value-is)
+      ]) ∙ finds_close known.args.picture.now text close
+
+pub mend-returns-clause-honest {𝓁} : mend-returns-clause-honest-goal {𝓁}
+mend-returns-clause-honest known text is =
+    honest known.args.picture.now text (sym (answer-is known.args.picture.now known.deref.result.now known.version_of-version.result known.form_of-form.result
+      known.match-gathered.value
+      (known.version_of-version.ensures.value ∙ ap (version_of 10) known.len.ensures.value)
+      (known.deref.ensures.value ∙ known.clean-dots.ensures.value) known.form_of-form.ensures.value known.if-version-eq0.is
+      known.if-form-eq32.is
+      (let same : gathered known.deref.result.now known.version_of-version.result (known.form_of-form.result / 8)
+            (known.form_of-form.result % 8) (blocks (known.form_of-form.result / 8) known.version_of-version.result)
+          ≡ known.gathered.result =
+        (λ t. gathered ((known.deref.ensures.value ∙ sym known.deref-2.ensures.value) t) known.version_of-version.result
+          (known.form_of-form.result / 8) (known.form_of-form.result % 8)
+          (blocks (known.form_of-form.result / 8) known.version_of-version.result))
+        ∙ sym known.gathered.ensures.value in
+      elim known.match-gathered.branch [
+        | inl way ↦ inl (way.in-Some.field-0, same ∙ way.in-Some.is,
+            way.value-is ∙ way.text_of.ensures.value
+            ∙ ap (text_of known.version_of-version.result) way.deref-in-Some.ensures.value)
+        | inr way ↦ inr (same ∙ way.in-None.is, way.value-is)
+      ])) ∙ is)

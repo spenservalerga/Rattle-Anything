@@ -234,9 +234,19 @@ fn case_0(p: &mut Input, out: &mut String) {
     e_opt_list_u8(&r, out);
 }
 
+fn case_1(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::mend(a0.as_slice());
+    e_opt_list_u8(&r, out);
+}
+
 fn select(t: &[u8]) -> usize {
     if same(t, b"#unit qr") {
         return 0;
+    }
+    if same(t, b"#unit mend") {
+        return 1;
     }
     panic!("rattle-anything harness: unknown unit")
 }
@@ -270,7 +280,7 @@ fn main() {
         if unit == 0 {
             case_0(&mut p, &mut out);
         } else {
-            panic!("rattle-anything harness: unknown unit");
+            case_1(&mut p, &mut out);
         }
         println!("{}", out);
         flush();

@@ -1,0 +1,106 @@
+-- Every place where something is wrong is one of those that the table finds.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use doubles
+from Rattle.port.specs.Damage use count
+from Rattle.port.specs.Repair use defect, poly, total, up
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Count use count-less, is_or_not
+from Rattle.port.crate.proofs.Field use doubles-add, doubles-small, times-doubles, times-zero
+from Rattle.port.crate.proofs.Power use doubles-times, times-comm, times-nothing, times-small
+from Rattle.port.crate.proofs.Roots use poly-small
+from Rattle.port.crate.proofs.Total use
+    Small, total-doubles, total-first, total-same, total-small, total-swap, total-times
+from Rattle.port.crate.proofs.Vanish use at_none, moment, none_at, some_at, vanish
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub poly-total : (n u : ℕ) (v : ℕ → ℕ) → Small v → poly n v u ≡ total n (λ k. doubles (u * k) (v k))
+unfolding poly total doubles
+poly-total zero u v small = refl
+poly-total (suc n) u v small =
+    let w : ℕ → ℕ = λ k. v (suc k) in
+    let w-small : Small w = λ k. small (suc k) in
+    let first_ : doubles (u * 0) (v 0) ≡ v 0 = ap (λ n. doubles n (v 0)) (let is : u * 0 ≡ 0 = omega in is) in
+    ap (λ a. bit_xor (v 0) (doubles u a)) (poly-total n u w w-small)
+    ∙ ap (bit_xor (v 0))
+        (sym (total-doubles n u (λ k. doubles (u * k) (w k)) (λ k. doubles-small (u * k) (w k) (w-small k)))
+          ∙ total-same n (λ k. doubles u (doubles (u * k) (w k))) (λ k. doubles (u * suc k) (w k))
+              (λ k _. sym (doubles-add u (u * k) (w k)) ∙ ap (λ n. doubles n (w k)) (next u k)))
+    ∙ ap (λ a. bit_xor a (total n (λ k. doubles (u * suc k) (w k)))) (sym first_)
+    ∙ sym (total-first n (λ k. doubles (u * k) (v k)))
+  where
+    next : (u k : ℕ) → u + u * k ≡ u * suc k
+    next u k = grind
+
+pub total-times-left : (n b : ℕ) (f : ℕ → ℕ) → Small f → b < 256
+    → total n (λ i. times (f i) b) ≡ times (total n f) b
+total-times-left n b f small b-small =
+    total-same n (λ i. times (f i) b) (λ i. times b (f i)) (λ i _. times-comm (f i) b (small i) b-small)
+    ∙ total-times n b f small ∙ times-comm b (total n f) b-small (total-small n f small)
+
+-- What is wrong at each place, times the polynomial's value there.
+unfoldable pub weighed : (long wide : ℕ) (row wrongs : ℕ → ℕ) (i : ℕ) → ℕ
+weighed long wide row wrongs i = times (poly wide row (up long i)) (wrongs i)
+
+one_place : (wide u j e : ℕ) (row : ℕ → ℕ) → Small row → e < 256
+    → total wide (λ k. times (row k) (doubles (u * (k + j)) e)) ≡ doubles (u * j) (times (poly wide row u) e)
+one_place wide u j e row small e-small =
+    total-same wide (λ k. times (row k) (doubles (u * (k + j)) e))
+      (λ k. doubles (u * j) (times (doubles (u * k) (row k)) e))
+      (λ k _.
+        times-doubles (row k) (u * (k + j)) e e-small
+        ∙ ap (λ n. doubles n (times (row k) e)) (split u k j)
+        ∙ doubles-add (u * j) (u * k) (times (row k) e)
+        ∙ ap (doubles (u * j)) (sym (doubles-times (u * k) (row k) e (small k) e-small)))
+    ∙ total-doubles wide (u * j) (λ k. times (doubles (u * k) (row k)) e)
+        (λ k. times-small (doubles (u * k) (row k)) e e-small)
+    ∙ ap (doubles (u * j))
+        (total-times-left wide e (λ k. doubles (u * k) (row k)) (λ k. doubles-small (u * k) (row k) (small k)) e-small
+          ∙ ap (λ a. times a e) (sym (poly-total wide u row small)))
+  where
+    split : (u k j : ℕ) → u * (k + j) ≡ u * j + u * k
+    split u k j = grind
+
+pub moment-weighed : (long wide few j : ℕ) (row wrongs sums : ℕ → ℕ) → Small row → Small wrongs
+    → ((k : ℕ) → k < few → sums k ≡ moment long wrongs k) → wide + j ≤ few
+    → moment long (weighed long wide row wrongs) j ≡ defect wide sums j row
+unfolding moment weighed defect
+moment-weighed long wide few j row wrongs sums small wrongs-small are inside =
+    let cell : ℕ → ℕ → ℕ = λ i k. times (row k) (doubles (up long i * (k + j)) (wrongs i)) in
+    sym
+      (total-same wide (λ k. times (row k) (sums (k + j))) (λ k. total long (λ i. cell i k))
+          (λ k less.
+            ap (times (row k)) (are (k + j) (omega (less, inside)))
+            ∙ sym (total-times long (row k) (λ i. doubles (up long i * (k + j)) (wrongs i))
+                (λ i. doubles-small (up long i * (k + j)) (wrongs i) (wrongs-small i))))
+        ∙ sym (total-swap long wide cell)
+        ∙ total-same long (λ i. total wide (cell i))
+            (λ i. doubles (up long i * j) (times (poly wide row (up long i)) (wrongs i)))
+            (λ i _. one_place wide (up long i) j (wrongs i) row small (wrongs-small i)))
+
+pub located : (long few : ℕ) (row wrongs sums : ℕ → ℕ) → long < 256 → Small row → Small wrongs
+    → count long (some_at wrongs) ≤ few
+    → ((k : ℕ) → k < 2 * few → sums k ≡ moment long wrongs k)
+    → ((j : ℕ) → j < few → defect (few + 1) sums j row ≡ 0)
+    → (i : ℕ) → i < long → wrongs i ≢ 0 → poly (few + 1) row (up long i) ≡ 0
+unfolding weighed
+located long few row wrongs sums short_ small wrongs-small most are kills i less some_ =
+    let w = weighed long (few + 1) row wrongs in
+    let w-small : Small w = λ i. times-small (poly (few + 1) row (up long i)) (wrongs i) (wrongs-small i) in
+    let fewer : count long (some_at w) ≤ few =
+      omega (most, count-less long (some_at w) (some_at wrongs)
+        (λ i _ yes_. elim (is_or_not (some_at wrongs i)) [
+          | inl is ↦ is
+          | inr no_ ↦
+            let zero_ : w i ≡ 0 =
+              ap (times (poly (few + 1) row (up long i))) (none_at wrongs i no_)
+              ∙ times-zero (poly (few + 1) row (up long i)) in
+            absurd (grind (yes_, at_none w i zero_))
+        ])) in
+    let nothing : w i ≡ 0 =
+      vanish few long w short_ w-small fewer
+        (λ j less_. moment-weighed long (few + 1) (2 * few) j row wrongs sums small wrongs-small are (omega (less_))
+          ∙ kills j less_)
+        i less in
+    times-nothing (poly (few + 1) row (up long i)) (wrongs i) (poly-small (few + 1) (up long i) row small)
+      (wrongs-small i) nothing some_

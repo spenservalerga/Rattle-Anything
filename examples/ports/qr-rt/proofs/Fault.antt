@@ -1,0 +1,210 @@
+-- What is wrong at one place, once what is wrong at the others is out of the check sums.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use doubles
+from Rattle.port.specs.Damage use count
+from Rattle.port.specs.Repair use alone, another, fault, lower, over, pick, scale, up
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Count use count-drop, is_or_not
+from Rattle.port.crate.proofs.Field use doubles-small, times-doubles, times-one, xor-small
+from Rattle.port.crate.proofs.Lists use get_or-each, length-each
+from Rattle.port.crate.proofs.Power use
+    mix, mix-nothing, mix-small, times-nothing, times-xor, xor-nothing, xor-times
+from Rattle.port.crate.proofs.Roots use differ, inside_up
+from Rattle.port.crate.proofs.Table use pick-before, pick-is, pick-most
+from Rattle.port.crate.proofs.Total use Small
+from Rattle.port.crate.proofs.Vanish use moment, moment-one, moment-peel, peel, peel-here, peel-small, peel-zero
+from native.Bits use bit_xor_self
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub over-is : (a by : ℕ) → a < 256 → by < 256 → by ≢ 0 → over (times a by) by ≡ a
+unfolding over
+over-is a by one other some_ =
+    let is : ℕ → Bool = λ n. eqb (times n by) (times a by) in
+    let here : is a ≡ true = (eqb-eq-true_iff _ _).1 refl in
+    let n = pick 255 0 is in
+    let most : n ≤ 255 = pick-most 255 0 is in
+    let inside : n < 256 = omega (most) in
+    let same : times n by ≡ times a by =
+      elim (is_or_not (ltb n 255)) [
+        | inl yes_ ↦ (eqb-eq-true_iff _ _).0 (pick-is 255 0 is (grind (yes_)))
+        | inr no_ ↦
+          let last_ : n ≡ 255 = grind (no_, most) in
+          elim (is_or_not (ltb a 255)) [
+            | inl less ↦ absurd (grind (here, pick-before 255 0 is a omega (grind (less, last_))))
+            | inr top ↦ ap (λ k. times k by) (let is_ : n ≡ a = grind (last_, top, one) in is_)
+          ]
+      ] in
+    xor-nothing n a
+      (times-nothing (bit_xor n a) by (xor-small n a inside one) other
+        (xor-times n a by inside one other ∙ ap (λ k. bit_xor k (times a by)) same ∙ bit_xor_self (times a by)) some_)
+
+-- What is wrong, times what makes it 0 at the first `q` places that may be wrong, but for place `i`.
+unfoldable pub rest : (long i : ℕ) (may : ℕ → Bool) (wrongs : ℕ → ℕ) (q x : ℕ) → ℕ
+rest long i may wrongs zero x = wrongs x
+rest long i may wrongs (suc q) x =
+    cond (another may i q) (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)
+
+both_ways : (P : ℕ → Type 0) (b : Bool) (one other : ℕ) → (b ≡ true → P one) → (b ≡ false → P other) → P (cond b one other)
+both_ways P true one other yes_ no_ = yes_ refl
+both_ways P false one other yes_ no_ = no_ refl
+
+pub rest-small : (long i : ℕ) (may : ℕ → Bool) (wrongs : ℕ → ℕ) (q : ℕ) → Small wrongs → Small (rest long i may wrongs q)
+unfolding rest
+rest-small long i may wrongs zero small x = small x
+rest-small long i may wrongs (suc q) small x =
+    let before = rest-small long i may wrongs q small in
+    both_ways (λ n. n < 256) (another may i q) (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)
+      (λ _. peel-small long q (rest long i may wrongs q) before x) (λ _. before x)
+
+pub rest-zero : (long i : ℕ) (may : ℕ → Bool) (wrongs : ℕ → ℕ) (q x : ℕ) → wrongs x ≡ 0 → rest long i may wrongs q x ≡ 0
+unfolding rest
+rest-zero long i may wrongs zero x is = is
+rest-zero long i may wrongs (suc q) x is =
+    let before = rest-zero long i may wrongs q x is in
+    both_ways (λ n. n ≡ 0) (another may i q) (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)
+      (λ _. peel-zero long q x (rest long i may wrongs q) before) (λ _. before)
+
+last_or : (x q : ℕ) → x < suc q → (x < q) ⊎ (x ≡ q)
+last_or x q less = grind
+
+pub rest-done : (long i : ℕ) (may : ℕ → Bool) (wrongs : ℕ → ℕ) (q x : ℕ) → x < q → another may i x ≡ true
+    → rest long i may wrongs q x ≡ 0
+unfolding rest
+rest-done long i may wrongs zero x less is = absurd omega
+rest-done long i may wrongs (suc q) x less is = elim (last_or x q less) [
+  | inl before ↦
+    let done_ = rest-done long i may wrongs q x before is in
+    both_ways (λ n. n ≡ 0) (another may i q) (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)
+      (λ _. peel-zero long q x (rest long i may wrongs q) done_) (λ _. done_)
+  | inr same ↦
+    both_ways (λ n. n ≡ 0) (another may i q) (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)
+      (λ _. ap (peel long q (rest long i may wrongs q)) same ∙ peel-here long q (rest long i may wrongs q))
+      (λ no_. absurd (grind (no_, sym (ap (another may i) same) ∙ is)))
+]
+
+not_same : (b : Bool) (q i : ℕ) → (b && not (eqb q i)) ≡ true → i ≢ q
+not_same b q i is same = grind (is, same)
+
+pub scale-small : (long i : ℕ) (may : ℕ → Bool) (q : ℕ) → scale long i may q < 256
+unfolding scale
+scale-small long i may zero = omega
+scale-small long i may (suc q) =
+    let s = scale long i may q in
+    both_ways (λ n. n < 256) (another may i q) (mix (up long i) (up long q) s) s
+      (λ _. mix-small (up long i) (up long q) s (scale-small long i may q)) (λ _. scale-small long i may q)
+
+pub scale-some : (long i : ℕ) (may : ℕ → Bool) (q : ℕ) → long < 256 → i < long → q ≤ long → scale long i may q ≢ 0
+unfolding scale
+scale-some long i may zero short_ less inside = λ is. omega (is)
+scale-some long i may (suc q) short_ less inside =
+    let s = scale long i may q in
+    let before = scale-some long i may q short_ less (omega inside) in
+    both_ways (λ n. n ≢ 0) (another may i q) (mix (up long i) (up long q) s) s
+      (λ is zero_. before
+        (mix-nothing (up long i) (up long q) s (inside_up long i less short_) (inside_up long q (omega inside) short_)
+          (differ long i q less (omega inside) (not_same (may q) q i is)) (scale-small long i may q) zero_))
+      (λ _. before)
+
+product : (m n a b : ℕ) → b < 256 → mix m n (times a b) ≡ times a (mix m n b)
+product m n a b small =
+    (λ t. bit_xor (sym (times-doubles a m b small) t) (sym (times-doubles a n b small) t))
+    ∙ sym (times-xor a (doubles m b) (doubles n b) (doubles-small m b small) (doubles-small n b small))
+
+pub rest-here : (long i : ℕ) (may : ℕ → Bool) (wrongs : ℕ → ℕ) (q : ℕ) → Small wrongs
+    → rest long i may wrongs q i ≡ times (wrongs i) (scale long i may q)
+unfolding rest scale peel
+rest-here long i may wrongs zero small = sym (times-one (wrongs i) (small i))
+rest-here long i may wrongs (suc q) small =
+    let s = scale long i may q in
+    let before = rest-here long i may wrongs q small in
+    go (another may i q) (rest long i may wrongs q i) s before
+      (ap (mix (up long i) (up long q)) before ∙ product (up long i) (up long q) (wrongs i) s (scale-small long i may q))
+  where
+    go : (b : Bool) (r s : ℕ) → r ≡ times (wrongs i) s
+        → mix (up long i) (up long q) r ≡ times (wrongs i) (mix (up long i) (up long q) s)
+        → cond b (mix (up long i) (up long q) r) r ≡ times (wrongs i) (cond b (mix (up long i) (up long q) s) s)
+    go true r s one other = other
+    go false r s one other = one
+
+pub length-lower : (p : ℕ) (sums : List ℕ) → length (lower p sums) ≡ length sums - 1
+unfolding lower
+length-lower p sums = length-each (length sums - 1) (λ k. bit_xor (get_or sums (k + 1) 0) (doubles p (get_or sums k 0)))
+
+pub lower-at : (p : ℕ) (sums : List ℕ) (k : ℕ) → k < length sums - 1
+    → get_or (lower p sums) k 0 ≡ bit_xor (get_or sums (k + 1) 0) (doubles p (get_or sums k 0))
+unfolding lower
+lower-at p sums k less =
+    get_or-each (length sums - 1) (λ k. bit_xor (get_or sums (k + 1) 0) (doubles p (get_or sums k 0))) k less
+
+first_of : (a : ℕ) → doubles 0 a ≡ a
+unfolding doubles
+first_of a = refl
+
+abbrev pub used : (i : ℕ) (may : ℕ → Bool) (q : ℕ) → ℕ
+used i may q = count q (another may i)
+
+pub length-alone : (long i : ℕ) (may : ℕ → Bool) (sums : List ℕ) (q : ℕ)
+    → length (alone long i may sums q) ≡ length sums - used i may q
+unfolding alone count
+length-alone long i may sums zero = omega
+length-alone long i may sums (suc q) =
+    go (another may i q) (alone long i may sums q) (length-alone long i may sums q)
+  where
+    go : (b : Bool) (list : List ℕ) → length list ≡ length sums - used i may q
+        → length (cond b (lower (up long q) list) list) ≡ length sums - (used i may q + cond b 1 0)
+    go true list is = omega (is, length-lower (up long q) list)
+    go false list is = omega (is)
+
+pub alone-sums : (long i : ℕ) (may : ℕ → Bool) (sums : List ℕ) (wrongs : ℕ → ℕ) (q : ℕ) → Small wrongs
+    → ((k : ℕ) → k < length sums → get_or sums k 0 ≡ moment long wrongs k)
+    → (k : ℕ) → k + used i may q < length sums
+    → get_or (alone long i may sums q) k 0 ≡ moment long (rest long i may wrongs q) k
+unfolding alone rest count
+alone-sums long i may sums wrongs zero small are k less = are k (omega (less))
+alone-sums long i may sums wrongs (suc q) small are k less =
+    go (another may i q) (alone long i may sums q) (length-alone long i may sums q)
+      (alone-sums long i may sums wrongs q small are) less
+  where
+    go : (b : Bool) (list : List ℕ) → length list ≡ length sums - used i may q
+        → ((k : ℕ) → k + used i may q < length sums → get_or list k 0 ≡ moment long (rest long i may wrongs q) k)
+        → k + (used i may q + cond b 1 0) < length sums
+        → get_or (cond b (lower (up long q) list) list) k 0
+          ≡ moment long (λ x. cond b (peel long q (rest long i may wrongs q) x) (rest long i may wrongs q x)) k
+    go false list is before inside = before k (omega (inside))
+    go true list is before inside =
+        lower-at (up long q) list k (omega (inside, is))
+        ∙ (λ t. bit_xor ((ap (λ n. get_or list n 0) (let next : k + 1 ≡ suc k = omega in next) ∙ before (suc k) (omega (inside))) t)
+            (doubles (up long q) (before k (omega (inside)) t)))
+        ∙ sym (moment-peel long q k (rest long i may wrongs q) (rest-small long i may wrongs q small))
+
+pub fault-is : (long i few : ℕ) (may : ℕ → Bool) (sums : List ℕ) (wrongs : ℕ → ℕ) → long < 256 → i < long
+    → Small wrongs → ((x : ℕ) → x < long → wrongs x ≢ 0 → may x ≡ true) → may i ≡ true
+    → count long may ≤ few → few ≤ length sums
+    → ((k : ℕ) → k < length sums → get_or sums k 0 ≡ moment long wrongs k)
+    → fault long may sums i ≡ wrongs i
+unfolding fault
+fault-is long i few may sums wrongs short_ less small all_ here most enough are =
+    let s = scale long i may long in
+    let less_used : used i may long + 1 ≤ count long may =
+      count-drop long i (another may i) may less (grind) here (λ x _ is. grind (is)) in
+    let others : (x : ℕ) → x < long → x ≢ i → rest long i may wrongs long x ≡ 0 =
+      λ x inside not_. elim (is_or_not (may x)) [
+        | inl yes_ ↦ rest-done long i may wrongs long x inside (grind (yes_, not_))
+        | inr no_ ↦ rest-zero long i may wrongs long x (elim (is_or_not (eqb (wrongs x) 0)) [
+          | inl zero_ ↦ (eqb-eq-true_iff _ _).0 zero_
+          | inr some_ ↦ absurd (grind (no_, all_ x inside (λ is. grind (some_, is))))
+        ])
+      ] in
+    let first_ : get_or (alone long i may sums long) 0 0 ≡ times (wrongs i) s =
+      alone-sums long i may sums wrongs long small are 0 (omega (less_used, most, enough))
+      ∙ moment-one long i 0 (rest long i may wrongs long) less others
+      ∙ ap (λ n. doubles n (rest long i may wrongs long i)) (let is : up long i * 0 ≡ 0 = omega in is)
+      ∙ first_of (rest long i may wrongs long i)
+      ∙ rest-here long i may wrongs long small in
+    ap (λ a. over a s) first_
+    ∙ over-is (wrongs i) s (small i) (scale-small long i may long) (scale-some long i may long short_ less omega)

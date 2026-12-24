@@ -9,7 +9,10 @@ from RattleGenerated.Prelude use
 from native.List use get_or
 
 from Rattle.port.crate.given use
-    blank-given, data_bytes-given, drawn-given, generator-given, line_penalty-given, penalty-given, qr-given,
+    bits-given, blank-given, clean-given, data_bytes-given, defects-given, fault-given, first_some-given, form_of-given,
+    gathered-given, is_sound-given, locator-given, lower-given, mended-given, misses-given, over-given, part-given, poly-given,
+    power-given, sift-given, stream-given, sums_of-given, suspects-given, text_of-given, value-given,
+    version_of-given, drawn-given, generator-given, line_penalty-given, penalty-given, qr-given,
     stir-given, sum-given, sums-given, times-given, words-given
 from Rattle.port.crate.proofs.Picture use Drawn, steps
 use Rattle.port.specs as specs
@@ -109,4 +112,192 @@ qr = record {
   loop-mask = λ now. (now.mask ≤ 8)
     × ((mask : ℕ) × (mask < 8) × specs.steps.Finished now.best now.words now.version now.level mask);
   loop-mask-measure = λ now. 8 - now.mask;
+}
+
+-- The reader's loops. Most make a list from the front: what is there so far is the answer's first part.
+
+abbrev pub clean {𝓁} : clean-given {𝓁, _}
+clean = record {
+  loop-i = λ now. (now.i ≤ length now.picture.now)
+    × (now.out ≡ specs.each now.i (λ i. cond (eqb (specs.at now.picture.now i) 0) 0 1));
+  loop-i-measure = λ now. length now.picture - now.i;
+}
+
+-- No version above this one fits.
+abbrev pub version_of {𝓁} : version_of-given {𝓁, _}
+version_of = record {
+  loop-version = λ now. (now.version ≤ 10) × (specs.version_of 10 now.dots ≡ specs.version_of now.version now.dots);
+  loop-version-measure = λ now. now.version;
+}
+
+abbrev pub misses {𝓁} : misses-given {𝓁, _}
+misses = record {
+  loop-i = λ now. (now.i ≤ 30) × (now.n ≤ now.i)
+    × (now.n ≡ specs.wrong now.i (λ i. specs.at now.dots.now (specs.say_spot (specs.side now.version) i))
+        (λ i. specs.bit (specs.format (now.form / 8) (now.form % 8)) (i % 15)));
+  loop-i-measure = λ now. 30 - now.i;
+}
+
+abbrev pub form_of {𝓁} : form_of-given {𝓁, _}
+form_of = record {
+  loop-form = λ now. (now.form ≤ 32)
+    × (specs.repair.form_of now.dots.now now.version
+        ≡ specs.repair.pick (32 - now.form) now.form (λ form. ltb (specs.repair.misses now.dots.now now.version form) 7));
+  loop-form-measure = λ now. 32 - now.form;
+}
+
+abbrev pub bits {𝓁} : bits-given {𝓁, _}
+bits = record {
+  loop-i = λ now. (now.i ≤ steps now.version) × (now.out ≡ specs.bits now.dots.now now.version now.mask now.i);
+  loop-i-measure = λ now. steps now.version - now.i;
+}
+
+abbrev pub stream {𝓁} : stream-given {𝓁, _}
+stream = record {
+  loop-k = λ now. (now.k ≤ specs.room now.version) × (now.out ≡ specs.each now.k (specs.byte now.all));
+  loop-k-measure = λ now. specs.room now.version - now.k;
+}
+
+abbrev pub part {𝓁} : part-given {𝓁, _}
+part = record {
+  loop-i = λ now. (now.i ≤ now.count)
+    × (now.out ≡ specs.each now.i (λ i. specs.at now.words.now (specs.place now.level now.version now.block i)));
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub power {𝓁} : power-given {𝓁, _}
+power = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.out ≡ specs.doubles now.i 1);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+-- What is done, and what is left, is all of it.
+abbrev pub value {𝓁} : value-given {𝓁, _}
+value = record {
+  loop-i = λ now. (now.i ≤ length now.block.now)
+    × (specs.value now.k 0 now.block.now ≡ specs.value now.k now.out (drop now.i now.block.now));
+  loop-i-measure = λ now. length now.block - now.i;
+}
+
+abbrev pub sums_of {𝓁} : sums_of-given {𝓁, _}
+sums_of = record {
+  loop-k = λ now. (now.k ≤ now.count) × (now.out ≡ specs.each now.k (λ k. specs.value k 0 now.block.now));
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub defects {𝓁} : defects-given {𝓁, _}
+defects = record {
+  loop-m = λ now. (now.m ≤ now.wide)
+    × (now.out ≡ specs.each now.m (λ m. specs.repair.defect now.wide (specs.at now.sums.now) now.j
+        (λ k. specs.at now.rows.now (m * now.wide + k))));
+  loop-m-measure = λ now. now.wide - now.m;
+  loop-k = λ now. (now.k ≤ now.wide) × (now.m < now.wide)
+    × (now.total ≡ specs.repair.defect now.k (specs.at now.sums.now) now.j
+        (λ k. specs.at now.rows.now (now.m * now.wide + k)));
+  loop-k-measure = λ now. now.wide - now.k;
+}
+
+abbrev pub first_some {𝓁} : first_some-given {𝓁, _}
+first_some = record {
+  loop-m = λ now. (now.m ≤ length now.list.now)
+    × (specs.repair.pick (length now.list.now) 0 (λ m. not (eqb (specs.at now.list.now m) 0))
+        ≡ specs.repair.pick (length now.list.now - now.m) now.m (λ m. not (eqb (specs.at now.list.now m) 0)));
+  loop-m-measure = λ now. length now.list - now.m;
+}
+
+abbrev pub sift {𝓁} : sift-given {𝓁, _}
+sift = record {
+  loop-i = λ now. (now.i ≤ now.wide * now.wide)
+    × (now.out ≡ specs.each now.i
+        (λ i. specs.repair.sift now.wide (specs.at now.sums.now) now.j (λ m k. specs.at now.rows.now (m * now.wide + k))
+          (i / now.wide) (i % now.wide)));
+  loop-i-measure = λ now. now.wide * now.wide - now.i;
+}
+
+abbrev pub locator {𝓁} : locator-given {𝓁, _}
+locator = record {
+  loop-i = λ now. (now.i ≤ now.wide * now.wide)
+    × (now.rows ≡ specs.each now.i (λ i. cond (eqb (i / now.wide) (i % now.wide)) 1 0));
+  loop-i-measure = λ now. now.wide * now.wide - now.i;
+  loop-j = λ now. (now.j ≤ now.few)
+    × (now.rows ≡ specs.each (now.wide * now.wide)
+        (λ i. specs.repair.table now.j now.wide (specs.at now.sums.now) (i / now.wide) (i % now.wide)));
+  loop-j-measure = λ now. now.few - now.j;
+  loop-m = λ now. (now.m ≤ now.wide)
+    × (specs.repair.pick now.wide 0 (λ m. not (eqb (specs.at now.rows (m * now.wide + m)) 0))
+        ≡ specs.repair.pick (now.wide - now.m) now.m (λ m. not (eqb (specs.at now.rows (m * now.wide + m)) 0)));
+  loop-m-measure = λ now. now.wide - now.m;
+  loop-k = λ now. (now.k ≤ now.wide)
+    × (now.out ≡ specs.each now.k (λ k. specs.at now.rows (now.m * now.wide + k)));
+  loop-k-measure = λ now. now.wide - now.k;
+}
+
+-- From the highest coefficient down.
+abbrev pub poly {𝓁} : poly-given {𝓁, _}
+poly = record {
+  loop-left = λ now. (now.left ≤ length now.list.now)
+    × (now.out ≡ specs.repair.poly (length now.list.now - now.left) (λ k. specs.at now.list.now (now.left + k)) now.p);
+  loop-left-measure = λ now. now.left;
+}
+
+abbrev pub suspects {𝓁} : suspects-given {𝓁, _}
+suspects = record {
+  loop-i = λ now. (now.i ≤ now.long)
+    × (now.out ≡ specs.each now.i (λ i. specs.dark (specs.repair.suspect now.count now.long now.sums.now i)));
+  loop-i-measure = λ now. now.long - now.i;
+}
+
+abbrev pub lower {𝓁} : lower-given {𝓁, _}
+lower = record {
+  loop-k = λ now. (now.k ≤ length now.sums.now - 1)
+    × (now.out ≡ specs.each now.k
+        (λ k. bit_xor (specs.at now.sums.now (k + 1)) (specs.doubles now.p (specs.at now.sums.now k))));
+  loop-k-measure = λ now. length now.sums - now.k;
+}
+
+abbrev pub over {𝓁} : over-given {𝓁, _}
+over = record {
+  loop-n = λ now. (now.n ≤ 255)
+    × (specs.repair.over now.a now.by
+        ≡ specs.repair.pick (255 - now.n) now.n (λ n. eqb (specs.steps.times n now.by) now.a));
+  loop-n-measure = λ now. 255 - now.n;
+}
+
+abbrev pub fault {𝓁} : fault-given {𝓁, _}
+fault = record {
+  loop-q = λ now. (now.q ≤ now.long)
+    × (now.left ≡ specs.repair.alone now.long now.i (λ q. eqb (specs.at now.may.now q) 1) now.sums.now now.q)
+    × (now.scale ≡ specs.repair.scale now.long now.i (λ q. eqb (specs.at now.may.now q) 1) now.q);
+  loop-q-measure = λ now. now.long - now.q;
+}
+
+abbrev pub mended {𝓁} : mended-given {𝓁, _}
+mended = record {
+  loop-i = λ now. (now.i ≤ length now.block.now)
+    × (now.out ≡ specs.each now.i (specs.repair.mended_byte now.count now.block.now));
+  loop-i-measure = λ now. length now.block - now.i;
+}
+
+abbrev pub is_sound {𝓁} : is_sound-given {𝓁, _}
+is_sound = record {
+  loop-k = λ now. (now.k ≤ now.count) × (specs.repair.sound now.k now.block.now ≡ true);
+  loop-k-measure = λ now. now.count - now.k;
+}
+
+abbrev pub gathered {𝓁} : gathered-given {𝓁, _}
+gathered = record {
+  loop-b = λ now. (now.b ≤ specs.blocks now.level now.version)
+    × (specs.repair.gathered now.dots.now now.version now.level now.mask now.b ≡ Some now.out);
+  loop-b-measure = λ now. specs.blocks now.level now.version - now.b;
+  loop-i = λ now. (now.i ≤ specs.long now.level now.version now.b)
+    × ((before : List ℕ) × (specs.repair.gathered now.dots.now now.version now.level now.mask now.b ≡ Some before)
+      × (now.out ≡ before ++ specs.each now.i (specs.at now.block)));
+  loop-i-measure = λ now. specs.long now.level now.version now.b - now.i;
+}
+
+abbrev pub text_of {𝓁} : text_of-given {𝓁, _}
+text_of = record {
+  loop-i = λ now. (now.i ≤ now.count)
+    × (now.out ≡ specs.each now.i (λ i. specs.half now.bytes.now (specs.head now.version + i)));
+  loop-i-measure = λ now. now.count - now.i;
 }

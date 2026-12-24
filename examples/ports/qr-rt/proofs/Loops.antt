@@ -1,0 +1,533 @@
+-- One step, and the end, of each loop in the reader.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    clean, blocks, checks, dark, doubles, each, half, head, long, side, text_of, value, version_of
+from Rattle.port.specs.Damage use at
+from Rattle.port.specs.Repair use
+    alone, answer, defect, fault, form_of, gathered, healed, left_over, locator, lower, mended_byte, over,
+    pick, pivot, poly, scale, sift, sound, sums_of, suspect, table, text_in, total, up
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Count use is_or_not
+from Rattle.port.crate.proofs.Field use Bytes
+from Rattle.port.crate.proofs.Heal use at-small
+from Rattle.port.crate.proofs.Lists use each-next, each-same, get_or-each, length-each
+from Rattle.port.crate.proofs.Power use mix-times
+from Rattle.port.crate.proofs.Table use left-inside, rows-table
+from Rattle.port.crate.proofs.Total use total-same
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from native.List use drop, get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A list that a loop makes one item at a time.
+pub each-more : (n n' v : ℕ) (f : ℕ → ℕ) (old new : List ℕ) → old ≡ each n f → new ≡ old ++ [ v ] → n' ≡ n + 1 → v ≡ f n
+    → new ≡ each n' f
+each-more n n' v f old new so_far more next is =
+    more ∙ (λ t. so_far t ++ [ is t ]) ∙ sym (each-next n f) ∙ ap (λ n. each n f) (sym next)
+
+-- A search from the front.
+pub pick-next : (n i : ℕ) (is : ℕ → Bool) → i < n → is i ≡ false → pick (n - i) i is ≡ pick (n - (i + 1)) (i + 1) is
+unfolding pick
+pick-next n i is less not_ =
+    let one : n - i ≡ suc (n - (i + 1)) = omega (less) in
+    ap (λ k. pick k i is) one ∙ ap (λ b. cond b i (pick (n - (i + 1)) (i + 1) is)) not_
+
+pub pick-here : (n i : ℕ) (is : ℕ → Bool) → i ≤ n → (n ≤ i) ⊎ ((i < n) × (is i ≡ true)) → pick (n - i) i is ≡ i
+unfolding pick
+pick-here n i is most (inl end) = ap (λ k. pick k i is) (let none_ : n - i ≡ 0 = omega (end) in none_)
+pick-here n i is most (inr (less, here)) =
+    let one : n - i ≡ suc (n - (i + 1)) = omega (less) in
+    ap (λ k. pick k i is) one ∙ ap (λ b. cond b i (pick (n - (i + 1)) (i + 1) is)) here
+
+pub version-next : (version dots : ℕ) → 0 < version → side version * side version ≢ dots
+    → version_of version dots ≡ version_of (version - 1) dots
+unfolding version_of
+version-next zero dots some_ not_ = absurd (omega (some_))
+version-next (suc version) dots some_ not_ = grind (not_)
+
+pub version-here : (version dots : ℕ) → (version ≤ 0) ⊎ ((0 < version) × (side version * side version ≡ dots))
+    → version_of version dots ≡ version
+unfolding version_of
+version-here zero dots way = refl
+version-here (suc version) dots (inl none_) = absurd (omega (none_))
+version-here (suc version) dots (inr (some_, is)) = grind (is)
+
+-- Horner's rule, from the front of a block.
+value-suc : (power out i one : ℕ) (block : List ℕ) → i < length block → get_or block i 0 ≡ one
+    → value power out (drop i block) ≡ value power (bit_xor (doubles power out) one) (drop (suc i) block)
+unfolding value
+value-suc power out i one [] less is = absurd (omega (less))
+value-suc power out zero one (first ∷ rest) less is = λ t. value power (bit_xor (doubles power out) (is t)) rest
+value-suc power out (suc i) one (first ∷ rest) less is = value-suc power out i one rest (grind (less)) is
+
+pub value-next : (power out i one : ℕ) (block : List ℕ) → i < length block → get_or block i 0 ≡ one
+    → value power out (drop i block) ≡ value power (bit_xor (doubles power out) one) (drop (i + 1) block)
+value-next power out i one block less is =
+    value-suc power out i one block less is
+    ∙ ap (λ i. value power (bit_xor (doubles power out) one) (drop i block)) (let is : suc i ≡ i + 1 = omega in is)
+
+pub value-over : (power out i : ℕ) (block : List ℕ) → length block ≤ i → value power out (drop i block) ≡ out
+unfolding value
+value-over power out zero [] less = refl
+value-over power out (suc i) [] less = refl
+value-over power out zero (first ∷ rest) less = absurd (grind (less))
+value-over power out (suc i) (first ∷ rest) less = value-over power out i rest (grind (less))
+
+-- And from the back of a polynomial.
+pub poly-same : (n power : ℕ) (f g : ℕ → ℕ) → ((k : ℕ) → k < n → f k ≡ g k) → poly n f power ≡ poly n g power
+unfolding poly
+poly-same zero power f g same = refl
+poly-same (suc n) power f g same =
+    λ t. bit_xor (same 0 omega t)
+      (doubles power (poly-same n power (λ k. f (suc k)) (λ k. g (suc k)) (λ k less. same (suc k) (omega (less))) t))
+
+pub poly-next : (long left out power : ℕ) (f : ℕ → ℕ) → 0 < left → left ≤ long
+    → out ≡ poly (long - left) (λ k. f (left + k)) power
+    → bit_xor (f (left - 1)) (doubles power out) ≡ poly (long - (left - 1)) (λ k. f (left - 1 + k)) power
+unfolding poly
+poly-next long left out power f some_ most so_far =
+    let one : long - (left - 1) ≡ suc (long - left) = omega (some_, most) in
+    (λ t. bit_xor (f (let is : left - 1 ≡ left - 1 + 0 = omega in is t))
+      (doubles power
+        ((so_far ∙ poly-same (long - left) power (λ k. f (left + k)) (λ k. f (left - 1 + suc k))
+          (λ k _. ap f (let is : left + k ≡ left - 1 + suc k = omega (some_) in is))) t)))
+    ∙ ap (λ n. poly n (λ k. f (left - 1 + k)) power) (sym one)
+
+-- The table of the elimination.
+pub defect-next : (k j : ℕ) (sums row : ℕ → ℕ)
+    → bit_xor (defect k sums j row) (times (row k) (sums (k + j))) ≡ defect (k + 1) sums j row
+unfolding defect total
+defect-next k j sums row = ap (λ n. defect n sums j row) (let is : suc k ≡ k + 1 = omega in is)
+
+pub index : (wide m k : ℕ) → k < wide → ((m * wide + k) / wide ≡ m) × ((m * wide + k) % wide ≡ k)
+index wide m k less = (grind (less), grind (less))
+
+pub index-inside : (wide m k : ℕ) → k < wide → m < wide → m * wide + k < wide * wide
+index-inside wide m k less inside = grind (less, inside)
+
+pub pick-same : (left from : ℕ) (one other : ℕ → Bool) → ((i : ℕ) → from ≤ i → i < from + left → one i ≡ other i)
+    → pick left from one ≡ pick left from other
+unfolding pick
+pick-same zero from one other same = refl
+pick-same (suc left) from one other same =
+    λ t. cond (same from omega omega t) from
+      (pick-same left (from + 1) one other (λ i more less. same i (omega (more)) (omega (less))) t)
+
+defect-within : (wide j : ℕ) (sums one other : ℕ → ℕ) → ((k : ℕ) → k < wide → one k ≡ other k)
+    → defect wide sums j one ≡ defect wide sums j other
+unfolding defect
+defect-within wide j sums one other same =
+    total-same wide (λ k. times (one k) (sums (k + j))) (λ k. times (other k) (sums (k + j)))
+      (λ k less t. times (same k less t) (sums (k + j)))
+
+pivot-same : (wide j : ℕ) (sums : ℕ → ℕ) (one other : ℕ → ℕ → ℕ)
+    → ((m k : ℕ) → m < wide → k < wide → one m k ≡ other m k) → pivot wide sums j one ≡ pivot wide sums j other
+unfolding pivot
+pivot-same wide j sums one other same =
+    pick-same wide 0 (λ m. not (eqb (defect wide sums j (one m)) 0)) (λ m. not (eqb (defect wide sums j (other m)) 0))
+      (λ m _ less t. not (eqb (defect-within wide j sums (one m) (other m) (λ k. same m k (omega (less))) t) 0))
+
+-- The item that a branch gives, if something is known on that branch only.
+three : (a b : Bool) (x y z w : ℕ) → (a ≡ true → w ≡ x) → (a ≡ false → b ≡ true → w ≡ y)
+    → (a ≡ false → b ≡ false → w ≡ z) → w ≡ cond a x (cond b y z)
+three true b x y z w one two three_ = one refl
+three false true x y z w one two three_ = two refl refl
+three false false x y z w one two three_ = three_ refl refl
+
+pub sift-same : (wide j m k : ℕ) (sums : ℕ → ℕ) (one other : ℕ → ℕ → ℕ)
+    → ((m k : ℕ) → m < wide → k < wide → one m k ≡ other m k) → m < wide → k < wide
+    → sift wide sums j one m k ≡ sift wide sums j other m k
+unfolding sift
+sift-same wide j m k sums one other same less inside =
+    let p = pivot wide sums j other in
+    ap (λ p. cond (ltb m p) (one m k)
+      (cond (eqb m p) 0
+        (bit_xor (times (defect wide sums j (one p)) (one m k)) (times (defect wide sums j (one m)) (one p k)))))
+      (pivot-same wide j sums one other same)
+    ∙ three (ltb m p) (eqb m p) (other m k) 0
+        (bit_xor (times (defect wide sums j (other p)) (other m k)) (times (defect wide sums j (other m)) (other p k)))
+        (cond (ltb m p) (one m k)
+          (cond (eqb m p) 0
+            (bit_xor (times (defect wide sums j (one p)) (one m k)) (times (defect wide sums j (one m)) (one p k)))))
+        (λ yes_. ap (λ b. cond b (one m k)
+            (cond (eqb m p) 0
+              (bit_xor (times (defect wide sums j (one p)) (one m k)) (times (defect wide sums j (one m)) (one p k)))))
+            yes_ ∙ same m k less inside)
+        (λ no_ yes_. grind (no_, yes_))
+        (λ no_ not_.
+          let within : p < wide = grind (no_, not_, less) in
+          ap (λ b. cond b (one m k)
+            (cond (eqb m p) 0
+              (bit_xor (times (defect wide sums j (one p)) (one m k)) (times (defect wide sums j (one m)) (one p k))))) no_
+          ∙ ap (λ b. cond b 0
+              (bit_xor (times (defect wide sums j (one p)) (one m k)) (times (defect wide sums j (one m)) (one p k)))) not_
+          ∙ λ t. bit_xor
+            (times (defect-within wide j sums (one p) (other p) (λ k. same p k within) t) (same m k less inside t))
+            (times (defect-within wide j sums (one m) (other m) (λ k. same m k less) t) (same p k within inside t)))
+
+pub sift-is : (wide i j p next : ℕ) (sums : ℕ → ℕ) (rows by : List ℕ) → i < wide * wide
+    → by ≡ each wide (λ m. defect wide sums j (λ k. at rows (m * wide + k)))
+    → p ≡ pick (length by) 0 (λ m. not (eqb (at by m) 0))
+    → ((i / wide < p) × (next ≡ at rows i))
+      ⊎ ((p ≤ i / wide)
+        × (((i / wide ≡ p) × (next ≡ 0))
+          ⊎ ((i / wide ≢ p)
+            × (next ≡ bit_xor (times (at by p) (at rows i)) (times (at by (i / wide)) (at rows (p * wide + i % wide)))))))
+    → next ≡ sift wide sums j (λ m k. at rows (m * wide + k)) (i / wide) (i % wide)
+unfolding sift pivot
+sift-is wide i j p next sums rows by inside made first way =
+    let some_ : 0 < wide = grind (inside) in
+    let m = i / wide in
+    let k = i % wide in
+    let R : ℕ → ℕ → ℕ = λ m k. at rows (m * wide + k) in
+    let D : ℕ → ℕ = λ m. defect wide sums j (R m) in
+    let less : m < wide = grind (inside, some_) in
+    let place_ : at rows i ≡ R m k = ap (at rows) (let is : i ≡ m * wide + k = grind (some_) in is) in
+    let long_ : length by ≡ wide = ap length made ∙ length-each wide D in
+    let by_is : (m : ℕ) → m < wide → at by m ≡ D m = λ m less. ap (λ list. at list m) made ∙ get_or-each wide D m less in
+    let same : p ≡ pivot wide sums j R =
+      first ∙ ap (λ n. pick n 0 (λ m. not (eqb (at by m) 0))) long_
+      ∙ pick-same wide 0 (λ m. not (eqb (at by m) 0)) (λ m. not (eqb (D m) 0))
+          (λ m _ less t. not (eqb (by_is m (omega (less)) t) 0)) in
+    go p m (R m k) (D p) (D m) (R p k) next way place_ (λ less. by_is p less) (by_is m less) less
+    ∙ ap (λ p. cond (ltb m p) (R m k) (cond (eqb m p) 0 (bit_xor (times (D p) (R m k)) (times (D m) (R p k))))) same
+  where
+    go : (p m now dp dm there next : ℕ)
+        → ((m < p) × (next ≡ at rows i))
+          ⊎ ((p ≤ m)
+            × (((m ≡ p) × (next ≡ 0))
+              ⊎ ((m ≢ p) × (next ≡ bit_xor (times (at by p) (at rows i)) (times (at by m) there)))))
+        → at rows i ≡ now → (p < wide → at by p ≡ dp) → at by m ≡ dm → m < wide
+        → next ≡ cond (ltb m p) now (cond (eqb m p) 0 (bit_xor (times dp now) (times dm there)))
+    go p m now dp dm there next (inl (a, b)) same one two less = b ∙ same ∙ grind (a)
+    go p m now dp dm there next (inr (a, inl (b, c))) same one two less = c ∙ grind (a, b)
+    go p m now dp dm there next (inr (a, inr (b, c))) same one two less =
+        c ∙ (λ t. bit_xor (times (one (omega (a, b, less)) t) (same t)) (times (two t) there)) ∙ grind (a, b)
+
+-- The table as one list, row after row.
+abbrev pub cells : (steps wide : ℕ) (sums : ℕ → ℕ) (i : ℕ) → ℕ
+cells steps wide sums i = table steps wide sums (i / wide) (i % wide)
+
+pub cell : (steps wide m k : ℕ) (sums : ℕ → ℕ) (rows : List ℕ) → rows ≡ each (wide * wide) (cells steps wide sums)
+    → m < wide → k < wide → at rows (m * wide + k) ≡ table steps wide sums m k
+cell steps wide m k sums rows is less inside =
+    let (row, column) = index wide m k inside in
+    ap (λ list. at list (m * wide + k)) is
+    ∙ get_or-each (wide * wide) (cells steps wide sums) (m * wide + k) (index-inside wide m k inside less)
+    ∙ λ t. table steps wide sums (row t) (column t)
+
+pub table-start : (wide i : ℕ) (sums : ℕ → ℕ) (rows : List ℕ) → i ≤ wide * wide → wide * wide ≤ i
+    → rows ≡ each i (λ i. cond (eqb (i / wide) (i % wide)) 1 0) → rows ≡ each (wide * wide) (cells 0 wide sums)
+unfolding table
+table-start wide i sums rows most end is =
+    is ∙ ap (λ n. each n (λ i. cond (eqb (i / wide) (i % wide)) 1 0)) (let same : i ≡ wide * wide = omega (most, end) in same)
+
+pub table-next : (steps wide : ℕ) (sums : ℕ → ℕ) (rows next : List ℕ) → rows ≡ each (wide * wide) (cells steps wide sums)
+    → next ≡ each (wide * wide) (λ i. sift wide sums steps (λ m k. at rows (m * wide + k)) (i / wide) (i % wide))
+    → next ≡ each (wide * wide) (cells (steps + 1) wide sums)
+unfolding table
+table-next steps wide sums rows next is made =
+    made
+    ∙ each-same (wide * wide) (λ i. sift wide sums steps (λ m k. at rows (m * wide + k)) (i / wide) (i % wide))
+        (cells (suc steps) wide sums)
+        (λ i less.
+          let some_ : 0 < wide = grind (less) in
+          sift-same wide steps (i / wide) (i % wide) sums (λ m k. at rows (m * wide + k)) (table steps wide sums)
+            (λ m k less inside. cell steps wide m k sums rows is less inside) (grind (less, some_)) (grind (some_)))
+    ∙ ap (λ n. each (wide * wide) (cells n wide sums)) (let same : suc steps ≡ steps + 1 = omega in same)
+
+pub locator-is : (few m k : ℕ) (sums rows out : List ℕ) → Bytes sums
+    → rows ≡ each ((few + 1) * (few + 1)) (cells few (few + 1) (at sums))
+    → m ≡ pick (few + 1) 0 (λ m. not (eqb (at rows (m * (few + 1) + m)) 0))
+    → k ≡ few + 1 → out ≡ each k (λ k. at rows (m * (few + 1) + k)) → out ≡ locator few sums
+unfolding locator left_over
+locator-is few m k sums rows out small is first whole made =
+    let wide = few + 1 in
+    let R = table few wide (at sums) in
+    let same : m ≡ left_over wide R =
+      first ∙ pick-same wide 0 (λ m. not (eqb (at rows (m * wide + m)) 0)) (λ m. not (eqb (R m m) 0))
+        (λ m _ less t. not (eqb (cell few wide m m (at sums) rows is (omega (less)) (omega (less)) t) 0)) in
+    let inside : left_over wide R < wide =
+      left-inside few wide (at sums) R (let less : few < few + 1 = omega in less)
+        (rows-table few wide (at sums) (at-small sums small)) in
+    made ∙ ap (λ n. each n (λ k. at rows (m * wide + k))) whole
+    ∙ each-same wide (λ k. at rows (m * wide + k)) (R (left_over wide R))
+      (λ k less. ap (λ m. at rows (m * wide + k)) same ∙ cell few wide (left_over wide R) k (at sums) rows is inside less)
+
+pub length-locator : (few : ℕ) (sums : List ℕ) → length (locator few sums) ≡ few + 1
+unfolding locator
+length-locator few sums =
+    length-each (few + 1)
+      (table few (few + 1) (λ k. get_or sums k 0) (left_over (few + 1) (table few (few + 1) (λ k. get_or sums k 0))))
+
+pub suspect-is : (count long i value : ℕ) (sums zeros : List ℕ) → zeros ≡ locator (count / 2) sums
+    → ((poly (length zeros) (at zeros) (long - 1 - i) ≡ 0) × (value ≡ 1))
+      ⊎ ((poly (length zeros) (at zeros) (long - 1 - i) ≢ 0) × (value ≡ 0))
+    → value ≡ dark (suspect count long sums i)
+unfolding suspect locator up dark
+suspect-is count long i value sums zeros is way =
+    let wide = count / 2 + 1 in
+    let rows = table (count / 2) wide (λ k. get_or sums k 0) in
+    let row = rows (left_over wide rows) in
+    let same : poly (length zeros) (at zeros) (long - 1 - i) ≡ poly wide row (long - 1 - i) =
+      (λ t. poly ((ap length is ∙ length-each wide row) t) (at (is t)) (long - 1 - i))
+      ∙ poly-same wide (long - 1 - i) (at (each wide row)) row (λ k less. get_or-each wide row k less) in
+    go (poly (length zeros) (at zeros) (long - 1 - i)) way ∙ λ t. cond (eqb (same t) 0) 1 0
+  where
+    go : (n : ℕ) → ((n ≡ 0) × (value ≡ 1)) ⊎ ((n ≢ 0) × (value ≡ 0)) → value ≡ cond (eqb n 0) 1 0
+    go n (inl (a, b)) = grind (a, b)
+    go n (inr (a, b)) = grind (a, b)
+
+pub lower-is : (power k : ℕ) (sums out : List ℕ) → k ≤ length sums - 1 → length sums - 1 ≤ k
+    → out ≡ each k (λ k. bit_xor (at sums (k + 1)) (doubles power (at sums k))) → out ≡ lower power sums
+unfolding lower
+lower-is power k sums out most end is =
+    is ∙ ap (λ n. each n (λ k. bit_xor (at sums (k + 1)) (doubles power (at sums k))))
+      (let same : k ≡ length sums - 1 = omega (most, end) in same)
+
+-- Taking the other suspects off, one after the other.
+pub alone-other : (long i q : ℕ) (may : ℕ → Bool) (sums left next : List ℕ) → left ≡ alone long i may sums q
+    → may q ≡ true → q ≢ i → next ≡ lower (long - 1 - q) left → next ≡ alone long i may sums (q + 1)
+unfolding alone up
+alone-other long i q may sums left next so_far yes_ not_ made =
+    made ∙ ap (lower (long - 1 - q)) so_far
+    ∙ ap (λ b. cond b (lower (long - 1 - q) (alone long i may sums q)) (alone long i may sums q))
+        (let is : true ≡ (may q && not (eqb q i)) = grind (yes_, not_) in is)
+    ∙ ap (alone long i may sums) (let is : suc q ≡ q + 1 = omega in is)
+
+not-other : (b : Bool) (i q : ℕ) → (b ≢ true) ⊎ ((b ≡ true) × (q ≡ i)) → false ≡ (b && not (eqb q i))
+not-other true i q (inl a) = absurd (a refl)
+not-other false i q (inl a) = refl
+not-other b i q (inr (a, c)) = grind (a, c)
+
+pub alone-same : (long i q : ℕ) (may : ℕ → Bool) (sums left : List ℕ) → left ≡ alone long i may sums q
+    → (may q ≢ true) ⊎ ((may q ≡ true) × (q ≡ i)) → left ≡ alone long i may sums (q + 1)
+unfolding alone
+alone-same long i q may sums left so_far way =
+    so_far
+    ∙ ap (λ b. cond b (lower (up long q) (alone long i may sums q)) (alone long i may sums q)) (not-other (may q) i q way)
+    ∙ ap (alone long i may sums) (let is : suc q ≡ q + 1 = omega in is)
+
+pub scale-other : (long i q now next here there : ℕ) (may : ℕ → Bool) → now ≡ scale long i may q → now < 256
+    → may q ≡ true → q ≢ i → here ≡ doubles (long - 1 - i) 1 → there ≡ doubles (long - 1 - q) 1
+    → next ≡ times now (bit_xor here there) → next ≡ scale long i may (q + 1)
+unfolding scale up
+scale-other long i q now next here there may so_far small yes_ not_ one two made =
+    let S = scale long i may q in
+    made ∙ (λ t. times now (bit_xor (one t) (two t)))
+    ∙ sym (mix-times (long - 1 - i) (long - 1 - q) now small)
+    ∙ ap (λ s. bit_xor (doubles (long - 1 - i) s) (doubles (long - 1 - q) s)) so_far
+    ∙ ap (λ b. cond b (bit_xor (doubles (long - 1 - i) S) (doubles (long - 1 - q) S)) S)
+        (let is : true ≡ (may q && not (eqb q i)) = grind (yes_, not_) in is)
+    ∙ ap (scale long i may) (let is : suc q ≡ q + 1 = omega in is)
+
+pub scale-same : (long i q now : ℕ) (may : ℕ → Bool) → now ≡ scale long i may q
+    → (may q ≢ true) ⊎ ((may q ≡ true) × (q ≡ i)) → now ≡ scale long i may (q + 1)
+unfolding scale
+scale-same long i q now may so_far way =
+    let S = scale long i may q in
+    so_far
+    ∙ ap (λ b. cond b (bit_xor (doubles (up long i) S) (doubles (up long q) S)) S) (not-other (may q) i q way)
+    ∙ ap (scale long i may) (let is : suc q ≡ q + 1 = omega in is)
+
+pub fault-is : (long i q answer_ first now : ℕ) (may : ℕ → Bool) (sums left : List ℕ) → q ≡ long
+    → left ≡ alone long i may sums q → now ≡ scale long i may q → first ≡ at left 0 → answer_ ≡ over first now
+    → answer_ ≡ fault long may sums i
+unfolding fault
+fault-is long i q answer_ first now may sums left whole one two three_ is =
+    is ∙ λ t. over ((three_ ∙ ap (λ list. at list 0) (one ∙ ap (alone long i may sums) whole)) t)
+      ((two ∙ ap (scale long i may) whole) t)
+
+alone-within : (long i q : ℕ) (one other : ℕ → Bool) (sums : List ℕ) → ((k : ℕ) → k < q → one k ≡ other k)
+    → alone long i one sums q ≡ alone long i other sums q
+unfolding alone
+alone-within long i zero one other sums same = refl
+alone-within long i (suc q) one other sums same =
+    let before = alone-within long i q one other sums (λ k less. same k (omega (less))) in
+    λ t. cond (same q omega t && not (eqb q i)) (lower (up long q) (before t)) (before t)
+
+scale-within : (long i q : ℕ) (one other : ℕ → Bool) → ((k : ℕ) → k < q → one k ≡ other k)
+    → scale long i one q ≡ scale long i other q
+unfolding scale
+scale-within long i zero one other same = refl
+scale-within long i (suc q) one other same =
+    let before = scale-within long i q one other (λ k less. same k (omega (less))) in
+    λ t. cond (same q omega t && not (eqb q i)) (bit_xor (doubles (up long i) (before t)) (doubles (up long q) (before t)))
+      (before t)
+
+pub fault-same : (long i : ℕ) (one other : ℕ → Bool) (sums : List ℕ) → ((k : ℕ) → k < long → one k ≡ other k)
+    → fault long one sums i ≡ fault long other sums i
+unfolding fault
+fault-same long i one other sums same =
+    λ t. over (at (alone-within long i long one other sums same t) 0) (scale-within long i long one other same t)
+
+one_dark : (b : Bool) → eqb (dark b) 1 ≡ b
+unfolding dark
+one_dark true = refl
+one_dark false = refl
+
+pub mended-is : (count i now value : ℕ) (block sums may : List ℕ) → i < length block → sums ≡ sums_of count block
+    → may ≡ each (length block) (λ i. dark (suspect count (length block) sums i)) → at block i ≡ now
+    → ((at may i ≡ 1) × (value ≡ bit_xor now (fault (length may) (λ q. eqb (at may q) 1) sums i)))
+      ⊎ ((at may i ≢ 1) × (value ≡ now))
+    → value ≡ mended_byte count block i
+mended-is count i now value block sums may less one two is way =
+    let long_ = length block in
+    let S : ℕ → Bool = suspect count long_ sums in
+    let same : (q : ℕ) → q < long_ → eqb (at may q) 1 ≡ S q =
+      λ q less. ap (λ list. eqb (at list q) 1) two
+        ∙ ap (λ n. eqb n 1) (get_or-each long_ (λ i. dark (S i)) q less) ∙ one_dark (S q) in
+    let whole : length may ≡ long_ = ap length two ∙ length-each long_ (λ i. dark (S i)) in
+    go (eqb (at may i) 1)
+      (elim way [
+        | inl (a, b) ↦ inl (grind (a),
+            b ∙ (λ t. bit_xor (sym is t) (fault (whole t) (λ q. eqb (at may q) 1) sums i))
+            ∙ ap (bit_xor (at block i)) (fault-same long_ i (λ q. eqb (at may q) 1) S sums same))
+        | inr (a, b) ↦ inr (grind (a), b ∙ sym is)
+      ])
+    ∙ (λ t. cond (same i less t) (bit_xor (at block i) (fault long_ S sums i)) (at block i))
+    ∙ ap (λ sums. cond (suspect count long_ sums i)
+          (bit_xor (at block i) (fault long_ (suspect count long_ sums) sums i)) (at block i)) one
+  where
+    go : (b : Bool) → ((b ≡ true) × (value ≡ bit_xor (at block i) (fault (length block) (suspect count (length block) sums) sums i)))
+        ⊎ ((b ≡ false) × (value ≡ at block i))
+        → value ≡ cond b (bit_xor (at block i) (fault (length block) (suspect count (length block) sums) sums i)) (at block i)
+    go b (inl (a, c)) = c ∙ grind (a)
+    go b (inr (a, c)) = c ∙ grind (a)
+
+-- Whether a block is sound, and then all of them.
+pub sound-next : (k : ℕ) (block : List ℕ) → sound k block ≡ true → value k 0 block ≡ 0 → sound (k + 1) block ≡ true
+unfolding sound
+sound-next k block so_far here =
+    ap (λ k. sound k block) (let is : k + 1 ≡ suc k = omega in is) ∙ grind (so_far, here)
+
+sound-not : (count k : ℕ) (block : List ℕ) → k < count → value k 0 block ≢ 0 → sound count block ≡ false
+unfolding sound
+sound-not zero k block less not_ = absurd (omega (less))
+sound-not (suc count) k block less not_ = elim (is_or_not (eqb k count)) [
+      | inl yes_ ↦ grind (yes_, not_)
+      | inr no_ ↦ grind (sound-not count k block (let less_ : k < count = grind (less, no_) in less_) not_)
+    ]
+
+pub sound-end : (count k : ℕ) (block : List ℕ) → k ≤ count → sound k block ≡ true
+    → (count ≤ k) ⊎ ((k < count) × (value k 0 block ≢ 0)) → eqb k count ≡ sound count block
+sound-end count k block most so_far (inl end) =
+    let same : k ≡ count = omega (most, end) in
+    ap (λ k. eqb k count) same ∙ grind ∙ sym so_far ∙ ap (λ k. sound k block) same
+sound-end count k block most so_far (inr (less, not_)) = grind (less) ∙ sym (sound-not count k block less not_)
+
+pub gathered-none : (picture : List ℕ) (version level mask b count : ℕ) → b < count
+    → sound (checks level version) (healed picture version level mask b) ≡ false
+    → gathered picture version level mask count ≡ none
+unfolding gathered
+gathered-none picture version level mask b zero less bad = absurd (omega (less))
+gathered-none picture version level mask b (suc count) less bad = elim (is_or_not (eqb b count)) [
+      | inl yes_ ↦
+        go (gathered picture version level mask count)
+          (sound (checks level version) (healed picture version level mask count))
+          (at (healed picture version level mask count))
+          (inl (ap (λ b. sound (checks level version) (healed picture version level mask b)) (sym ((eqb-eq-true_iff _ _).0 yes_))
+            ∙ bad))
+      | inr no_ ↦
+        go (gathered picture version level mask count)
+          (sound (checks level version) (healed picture version level mask count))
+          (at (healed picture version level mask count))
+          (inr (gathered-none picture version level mask b count (let less_ : b < count = grind (less, no_) in less_) bad))
+    ]
+  where
+    go : (so_far : Option (List ℕ)) (good : Bool) (f : ℕ → ℕ) → (good ≡ false) ⊎ (so_far ≡ none)
+        → elim so_far [
+            | some before ↦ cond good (some (before ++ each (long level version count) f)) none
+            | none ↦ none
+          ] ≡ none
+    go none good f way = refl
+    go (some before) good f (inl bad) = ap (λ b. cond b (some (before ++ each (long level version count) f)) none) bad
+    go (some before) good f (inr is) = absurd (grind (is))
+
+pub gathered-more : (picture before out block : List ℕ) (version level mask b : ℕ)
+    → gathered picture version level mask b ≡ some before → block ≡ healed picture version level mask b
+    → sound (checks level version) block ≡ true → out ≡ before ++ each (long level version b) (at block)
+    → gathered picture version level mask (b + 1) ≡ some out
+unfolding gathered
+gathered-more picture before out block version level mask b so_far is good made =
+    ap (gathered picture version level mask) (let same : b + 1 ≡ suc b = omega in same)
+    ∙ (λ t. elim (so_far t) [
+        | some before ↦
+          cond (sound (checks level version) (sym is t)) (some (before ++ each (long level version b) (at (sym is t)))) none
+        | none ↦ none
+      ])
+    ∙ ap (λ b_. cond b_ (some (before ++ each (long level version b) (at block))) none) good
+    ∙ ap (λ list. some list) (sym made)
+
+pub count_is : (version count one two : ℕ)
+    → ((version < 10) × (count ≡ one)) ⊎ ((10 ≤ version) × (count ≡ one * 256 + two))
+    → count ≡ cond (ltb version 10) one (one * 256 + two)
+count_is version count one two way = grind (way)
+
+pub text-none : (version count : ℕ) (bytes : List ℕ)
+    → count ≡ cond (ltb version 10) (half bytes 0) (half bytes 0 * 256 + half bytes 1)
+    → (at bytes 0 / 16 ≢ 4) ⊎ ((at bytes 0 / 16 ≡ 4) × (length bytes ≤ head version + count)) → none ≡ text_of version bytes
+unfolding text_of
+text-none version count bytes is way =
+    grind (way)
+    ∙ λ t. cond (eqb (at bytes 0 / 16) 4 && ltb (head version + is t) (length bytes))
+      (some (each (is t) (λ i. half bytes (head version + i)))) none
+
+pub text-some : (version count : ℕ) (bytes out : List ℕ)
+    → count ≡ cond (ltb version 10) (half bytes 0) (half bytes 0 * 256 + half bytes 1)
+    → at bytes 0 / 16 ≡ 4 → head version + count < length bytes
+    → out ≡ each count (λ i. half bytes (head version + i)) → some out ≡ text_of version bytes
+unfolding text_of
+text-some version count bytes out is four less made =
+    ap (λ list. some list) made
+    ∙ ap (λ b. cond b (some (each count (λ i. half bytes (head version + i)))) none)
+        (let yes_ : true ≡ (eqb (at bytes 0 / 16) 4 && ltb (head version + count) (length bytes)) = grind (four, less) in yes_)
+    ∙ λ t. cond (eqb (at bytes 0 / 16) 4 && ltb (head version + is t) (length bytes))
+      (some (each (is t) (λ i. half bytes (head version + i)))) none
+
+-- What the reader answers, by the way it ends.
+pub answer-no-version : (picture : List ℕ) (version : ℕ) → version ≡ version_of 10 (length picture) → version ≡ 0
+    → none ≡ answer picture
+unfolding answer
+answer-no-version picture version is none_ =
+    ap (λ v. cond (eqb v 0) none
+      (cond (eqb (form_of (clean picture) (version_of 10 (length picture))) 32) none
+        (text_in (clean picture) (version_of 10 (length picture)) (form_of (clean picture) (version_of 10 (length picture))))))
+      (sym none_ ∙ is)
+
+pub answer-no-form : (picture dots : List ℕ) (version form : ℕ) → version ≡ version_of 10 (length picture)
+    → dots ≡ clean picture → form ≡ form_of dots version → version ≢ 0 → form ≡ 32 → none ≡ answer picture
+unfolding answer
+answer-no-form picture dots version form is clean_ form_ some_ none_ =
+    go version form some_ none_
+    ∙ λ t. cond (eqb (is t) 0) none
+      (cond (eqb ((form_ ∙ λ s. form_of (clean_ s) (is s)) t) 32) none
+        (text_in (clean_ t) (is t) ((form_ ∙ λ s. form_of (clean_ s) (is s)) t)))
+  where
+    go : (version form : ℕ) → version ≢ 0 → form ≡ 32
+        → none ≡ cond (eqb version 0) none (cond (eqb form 32) none (text_in dots version form))
+    go version form a b = grind (a, b)
+
+pub answer-is : (picture dots : List ℕ) (version form : ℕ) (value : Option (List ℕ)) → version ≡ version_of 10 (length picture)
+    → dots ≡ clean picture → form ≡ form_of dots version → version ≢ 0 → form ≢ 32
+    → ((bytes : List ℕ) × (gathered dots version (form / 8) (form % 8) (blocks (form / 8) version) ≡ some bytes)
+        × (value ≡ text_of version bytes))
+      ⊎ ((gathered dots version (form / 8) (form % 8) (blocks (form / 8) version) ≡ none) × (value ≡ none))
+    → value ≡ answer picture
+unfolding answer text_in
+answer-is picture dots version form value is clean_ form_ some_ more way =
+    (elim way [
+      | inl (bytes, a, b) ↦ b ∙ λ t. elim (sym a t) [ | some bytes ↦ text_of version bytes | none ↦ none ]
+      | inr (a, b) ↦ b ∙ λ t. elim (sym a t) [ | some bytes ↦ text_of version bytes | none ↦ none ]
+    ])
+    ∙ go version form some_ more
+    ∙ λ t. cond (eqb (is t) 0) none
+      (cond (eqb ((form_ ∙ λ s. form_of (clean_ s) (is s)) t) 32) none
+        (text_in (clean_ t) (is t) ((form_ ∙ λ s. form_of (clean_ s) (is s)) t)))
+  where
+    go : (version form : ℕ) → version ≢ 0 → form ≢ 32
+        → text_in dots version form ≡ cond (eqb version 0) none (cond (eqb form 32) none (text_in dots version form))
+    go version form a b = grind (a, b)

@@ -1,0 +1,94 @@
+-- What a damaged picture is, and when it can still be read.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs.Field use value
+from Rattle.port.specs.Lists use bit, each
+from Rattle.port.specs.Standard use
+    Colored, Plain, Sound, blocks, checks, format, level_of, long, mask_of, part, read, side, stream, text_of, version_of
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, not
+from std.List use List, [], ◌++◌
+from std.Option use some
+from std.Logic use ◌≢◌
+from std.Path use ◌≡◌
+
+-- How many of the first `n` numbers something is true of.
+unfoldable pub count : (n : ℕ) (is : ℕ → Bool) → ℕ
+count zero is = 0
+count (suc n) is = count n is + cond (is n) 1 0
+
+-- In how many of the first `n` places two things differ.
+unfoldable pub wrong : (n : ℕ) (one other : ℕ → ℕ) → ℕ
+wrong n one other = count n (λ i. not (eqb (one i) (other i)))
+
+-- Item `i` of a list, or 0.
+abbrev pub at : (list : List ℕ) → ℕ → ℕ
+at list i = get_or list i 0
+
+-- Where the dots are that say the level and the mask: 15 around the top left corner, and the same 15 again,
+-- below the top right corner and beside the bottom left one.
+unfoldable pub say_spot : (size i : ℕ) → ℕ
+say_spot size i =
+    let j = i % 15 in
+    cond (ltb i 15)
+      (cond (ltb j 6) (j * size + 8)
+        (cond (ltb j 8) ((j + 1) * size + 8) (cond (eqb j 8) (8 * size + 7) (8 * size + (14 - j)))))
+      (cond (ltb j 8) (8 * size + (size - 1 - j)) ((size + j - 15) * size + 8))
+
+-- How many bytes a block has, with its check bytes.
+unfoldable pub whole_long : (level version block : ℕ) → ℕ
+whole_long level version block = long level version block + checks level version
+
+-- All the bytes of a block, as they are in a picture.
+unfoldable pub found : (picture : List ℕ) (version level mask block : ℕ) → List ℕ
+found picture version level mask block =
+    part (stream picture version mask) level version block (whole_long level version block)
+
+-- A code that nothing is wrong with, and the text in it. This is what the contract of `qr` says of its pictures.
+abbrev pub Good : (picture text : List ℕ) → Type 0
+Good picture text =
+    let version = version_of 10 (length picture) in
+    let level = level_of picture version in
+    let mask = mask_of picture version in
+    (read picture ≡ some text) × Plain picture × Colored picture version level mask
+    × Sound picture version level mask
+
+-- A picture that is damaged little enough: every dot is still dark or light, at most 6 of the 30 dots with the
+-- level and the mask are wrong, and in no block are more bytes wrong than half its check bytes.
+-- Nothing is said of the other dots that are the same whatever the text, so all of those may be wrong.
+abbrev pub Slight : (whole picture : List ℕ) → Type 0
+Slight whole picture =
+    let version = version_of 10 (length whole) in
+    let level = level_of whole version in
+    let mask = mask_of whole version in
+    (length picture ≡ length whole) × Plain picture
+    × (wrong 30 (λ i. at picture (say_spot (side version) i)) (λ i. at whole (say_spot (side version) i)) ≤ 6)
+    × ((block : ℕ) → block < blocks level version
+        → wrong (whole_long level version block) (at (found picture version level mask block))
+            (at (found whole version level mask block))
+          ≤ checks level version / 2)
+
+-- A picture with a 1 for every dot that isn't 0.
+unfoldable pub clean : (picture : List ℕ) → List ℕ
+clean picture = each (length picture) (λ i. cond (eqb (at picture i) 0) 0 1)
+
+-- The data of the first `count` blocks, one block after the other.
+unfoldable pub joined : (block : ℕ → List ℕ) (level version count : ℕ) → List ℕ
+joined block level version zero = []
+joined block level version (suc b) =
+    joined block level version b ++ each (long level version b) (at (block b))
+
+-- That the standard has a code for this text, and that a picture is that close to it: a level, a mask and blocks
+-- of bytes that the standard allows, with the text in them.
+abbrev pub Close : (picture text : List ℕ) → Type 0
+Close picture text =
+    let version = version_of 10 (length picture) in
+    (level mask : ℕ) × (block : ℕ → List ℕ) × (version ≢ 0) × (level < 4) × (mask < 8)
+    × (wrong 30 (λ i. at (clean picture) (say_spot (side version) i)) (λ i. bit (format level mask) (i % 15)) ≤ 6)
+    × ((b : ℕ) → b < blocks level version
+        → (length (block b) ≡ whole_long level version b)
+          × ((i : ℕ) → at (block b) i < 256)
+          × ((k : ℕ) → k < checks level version → value k 0 (block b) ≡ 0)
+          × (wrong (whole_long level version b) (at (found (clean picture) version level mask b)) (at (block b))
+            ≤ checks level version / 2))
+    × (text_of version (joined block level version (blocks level version)) ≡ some text)

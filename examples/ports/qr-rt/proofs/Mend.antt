@@ -1,0 +1,385 @@
+-- The three things that the contract says of the reader.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    Close, Colored, Good, Plain, Slight, bit, blocks, checks, clean, color, data_of, dot, each, fixed, format,
+    found, joined, level_of, long, mask_of, part, place, read, said, say_spot, side, stream, text_of, value,
+    version_of, whole_long
+from Rattle.port.specs.Damage use at, count, wrong
+from Rattle.port.specs.Repair use
+    answer, fault, form_of, gathered, healed, mended, misses, over, pick, sound, sums_of, suspect, text_in
+from Rattle.port.crate.proofs.Count use count-less, count-same, is_or_not
+from Rattle.port.crate.proofs.Field use Bytes, xor-small
+from Rattle.port.crate.proofs.Heal use at-small, few-suspects, heal, small-bytes, sums-small
+from Rattle.port.crate.proofs.Lists use each-is, each-same, get_or-each, length-each
+from Rattle.port.crate.proofs.Reader use
+    clean-plain, each-small, found-bytes, gathered-all, gathered-some, length-found, sound-all, sound-is,
+    whole-short
+from Rattle.port.crate.proofs.Table use pick-before, pick-is, pick-most
+from Rattle.port.crate.proofs.Total use Small
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use all_below, eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff, of_all_below
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The version and what follows from it.
+
+pub version-most : (most dots : ℕ) → version_of most dots ≤ most
+unfolding version_of
+version-most zero dots = omega
+version-most (suc most) dots = grind (version-most most dots)
+
+-- Two things that differ in few places from a third don't differ in many from each other.
+pub wrong-through : (n : ℕ) (a b c : ℕ → ℕ) → wrong n a c ≤ wrong n b a + wrong n b c
+unfolding wrong count
+wrong-through zero a b c = omega
+wrong-through (suc n) a b c = grind (wrong-through n a b c)
+
+pub wrong-same : (n : ℕ) (a b c d : ℕ → ℕ) → ((i : ℕ) → i < n → a i ≡ b i) → ((i : ℕ) → i < n → c i ≡ d i)
+    → wrong n a c ≡ wrong n b d
+unfolding wrong
+wrong-same n a b c d one other =
+    count-same n (λ i. not (eqb (a i) (c i))) (λ i. not (eqb (b i) (d i)))
+      (λ i less t. not (eqb (one i less t) (other i less t)))
+
+-- The 32 ways that the 30 dots can be differ in more than 12 places from each other.
+
+unfoldable pub says : (form i : ℕ) → ℕ
+says form i = bit (format (form / 8) (form % 8)) (i % 15)
+
+far_one : (a b : ℕ) → Bool
+far_one a b = eqb a b || ltb 12 (wrong 30 (says a) (says b))
+
+far_all : all_below 32 (λ a. all_below 32 (far_one a)) ≡ true
+unfolding far_one says wrong count format bit Rattle.port.specs.remainder
+far_all = refl
+
+pub far : (a b : ℕ) → a < 32 → b < 32 → wrong 30 (says a) (says b) ≤ 12 → a ≡ b
+unfolding far_one
+far a b one two close_ =
+    go (wrong 30 (says a) (says b)) close_ (of_all_below 32 (far_one a) (of_all_below 32 (λ a. all_below 32 (far_one a)) far_all a one) b two)
+  where
+    go : (n : ℕ) → n ≤ 12 → (eqb a b || ltb 12 n) ≡ true → a ≡ b
+    go n less is = grind (less, is)
+
+pub form-found : (picture : List ℕ) (version form : ℕ) → form < 32 → misses picture version form ≤ 6
+    → form_of picture version ≡ form
+unfolding form_of misses wrong count says
+form-found picture version form less few =
+    let dots : ℕ → ℕ = λ i. at picture (say_spot (side version) i) in
+    let is : ℕ → Bool = λ form. ltb (misses picture version form) 7 in
+    let here : is form ≡ true = grind (few) in
+    let f = pick 32 0 is in
+    let inside : f < 32 = elim (is_or_not (ltb f 32)) [
+      | inl yes_ ↦ grind (yes_)
+      | inr no_ ↦ absurd (grind (here, pick-before 32 0 is form omega (grind (no_, less))))
+    ] in
+    let first_ : wrong 30 dots (says f) ≤ 6 = few_of f (pick-is 32 0 is (omega (inside))) in
+    far f form inside less (omega (first_, few_of form here, wrong-through 30 (says f) dots (says form)))
+  where
+    few_of : (form : ℕ) → ltb (misses picture version form) 7 ≡ true
+        → wrong 30 (λ i. at picture (say_spot (side version) i)) (says form) ≤ 6
+    few_of form is = omega ((ltb-eq-true_iff _ _).0 is)
+
+pub form-fits : (picture : List ℕ) (version : ℕ) → form_of picture version ≢ 32
+    → (form_of picture version < 32) × (misses picture version (form_of picture version) ≤ 6)
+unfolding form_of
+form-fits picture version not_ =
+    let is : ℕ → Bool = λ form. ltb (misses picture version form) 7 in
+    let inside : pick 32 0 is < 32 = omega (not_, pick-most 32 0 is) in
+    (inside, omega ((ltb-eq-true_iff _ _).0 (pick-is 32 0 is (omega (inside)))))
+
+-- Whatever is close to a code is read as that code.
+
+text_after : (version : ℕ) (so_far : Option (List ℕ)) → Option (List ℕ)
+text_after version so_far = elim so_far [
+  | some bytes ↦ text_of version bytes
+  | none ↦ none
+]
+
+pub finds : (picture text : List ℕ) → Close picture text → answer picture ≡ some text
+unfolding answer text_in healed misses says text_after text_of
+finds picture text (level, mask, block, some_, one, two, form_near, near, is) =
+    let version = version_of 10 (length picture) in
+    let less : version < 11 = omega (version-most 10 (length picture)) in
+    let c = clean picture in
+    let plain = clean-plain picture in
+    let form = 8 * level + mask in
+    let level_is : form / 8 ≡ level = omega (two) in
+    let mask_is : form % 8 ≡ mask = omega (two) in
+    let form_is : form_of c version ≡ form =
+      form-found c version form (omega (one, two))
+        (subst (λ n. n ≤ 6)
+          (λ t. wrong 30 (λ i. at c (say_spot (side version) i)) (λ i. bit (format (sym level_is t) (sym mask_is t)) (i % 15)))
+          form_near) in
+    let all_ : gathered c version level mask (blocks level version) ≡ some (joined block level version (blocks level version)) =
+      gathered-all c version level mask (blocks level version) block
+        (λ b inside.
+          let (same, small, zeros, few) = near b inside in
+          let long_ = length-found c version level mask b in
+          heal (checks level version) (found c version level mask b) (block b)
+            (omega (long_, whole-short level version b one less inside)) (same ∙ sym long_)
+            (found-bytes c version level mask b plain) (small-bytes (block b) (λ i _. small i))
+            (subst (λ n. wrong n (at (found c version level mask b)) (at (block b)) ≤ checks level version / 2) (sym long_) few)
+            zeros)
+        (λ b inside. sound-is (checks level version) (block b) (near b inside).2) in
+    go (version_of 10 (length picture)) (form_of c version) some_ (omega (form_is, one, two))
+    ∙ ap (text_in c version) form_is
+    ∙ (λ t. text_after version (gathered c version (level_is t) (mask_is t) (blocks (level_is t) version)))
+    ∙ ap (text_after version) all_ ∙ is
+  where
+    go : (version form : ℕ) → version ≢ 0 → form ≢ 32
+        → cond (eqb version 0) none (cond (eqb form 32) none (text_in (clean picture) version form))
+          ≡ text_in (clean picture) version form
+    go version form a b = grind (a, b)
+
+-- Whatever the reader answers is in a code that is close.
+
+pub length-mended : (n : ℕ) (block : List ℕ) → length (mended n block) ≡ length block
+unfolding mended
+length-mended n block = length-each (length block) _
+
+over-most : (a by : ℕ) → over a by < 256
+unfolding over
+over-most a by = omega (pick-most 255 0 (λ n. eqb (Rattle.port.specs.Steps.times n by) a))
+
+pub mended-small : (n : ℕ) (block : List ℕ) → length block < 256 → Bytes block → Small (at (mended n block))
+unfolding mended fault
+mended-small n block short_ small =
+    let long_ = length block in
+    let sums = sums_of n block in
+    let may = suspect n long_ sums in
+    each-small long_ (λ i. cond (may i) (bit_xor (at block i) (fault long_ may sums i)) (at block i))
+      (λ i. go (may i) (at block i) (fault long_ may sums i) (at-small block small i) (over-most _ _))
+  where
+    go : (b : Bool) (one other : ℕ) → one < 256 → other < 256 → cond b (bit_xor one other) one < 256
+    go true one other a b = xor-small one other a b
+    go false one other a b = a
+
+pub few-mended : (n : ℕ) (block : List ℕ) → length block < 256 → Bytes block
+    → wrong (length block) (at block) (at (mended n block)) ≤ n / 2
+unfolding mended wrong
+few-mended n block short_ small =
+    let long_ = length block in
+    let sums = sums_of n block in
+    let may = suspect n long_ sums in
+    omega (few-suspects n long_ sums short_ (sums-small n block small),
+      count-less long_ (λ i. not (eqb (at block i) (at (mended n block) i))) may
+        (λ i less differ_. elim (is_or_not (may i)) [
+          | inl yes_ ↦ yes_
+          | inr no_ ↦
+            absurd (grind (differ_,
+              get_or-each long_ (λ i. cond (may i) (bit_xor (at block i) (fault long_ may sums i)) (at block i)) i less, no_))
+        ]))
+
+block-close : (c : List ℕ) (version level mask b : ℕ) → level < 4 → version < 11 → b < blocks level version → Plain c
+    → sound (checks level version) (healed c version level mask b) ≡ true
+    → (length (healed c version level mask b) ≡ whole_long level version b)
+      × ((i : ℕ) → at (healed c version level mask b) i < 256)
+      × ((k : ℕ) → k < checks level version → value k 0 (healed c version level mask b) ≡ 0)
+      × (wrong (whole_long level version b) (at (found c version level mask b)) (at (healed c version level mask b))
+        ≤ checks level version / 2)
+unfolding healed
+block-close c version level mask b one two inside plain good =
+    let n = checks level version in
+    let block = found c version level mask b in
+    let long_ = length-found c version level mask b in
+    let short_ : length block < 256 = omega (long_, whole-short level version b one two inside) in
+    let small = found-bytes c version level mask b plain in
+    (length-mended n block ∙ long_, mended-small n block short_ small, sound-all n (mended n block) good,
+      subst (λ k. wrong k (at block) (at (mended n block)) ≤ n / 2) long_ (few-mended n block short_ small))
+
+pub honest : (picture text : List ℕ) → answer picture ≡ some text → Close picture text
+unfolding answer text_in misses text_after
+honest picture text is =
+    let version = version_of 10 (length picture) in
+    let c = clean picture in
+    let form = form_of c version in
+    let (some_, there, answered) = open_ (version_of 10 (length picture)) (form_of c version) is in
+    let less : version < 11 = omega (version-most 10 (length picture)) in
+    let plain = clean-plain picture in
+    let (small, few) = form-fits c version there in
+    let level = form / 8 in
+    let mask = form % 8 in
+    let one : level < 4 = omega (small) in
+    let two : mask < 8 = omega in
+    let (bytes, gathered_, read_) = through version (gathered c version level mask (blocks level version)) answered in
+    let (bytes_are, sounds) = gathered-some c version level mask (blocks level version) bytes gathered_ in
+    (level, mask, healed c version level mask, some_, one, two, few,
+      (λ b inside. block-close c version level mask b one less inside plain (sounds b inside)),
+      ap (text_of version) (sym bytes_are) ∙ read_)
+  where
+    open_ : (version form : ℕ)
+        → cond (eqb version 0) none (cond (eqb form 32) none (text_in (clean picture) version form)) ≡ some text
+        → (version ≢ 0) × (form ≢ 32) × (text_in (clean picture) version form ≡ some text)
+    open_ version form is = elim (is_or_not (eqb version 0)) [
+      | inl yes_ ↦ absurd (grind (is, yes_))
+      | inr no_ ↦ elim (is_or_not (eqb form 32)) [
+        | inl yes_ ↦ absurd (grind (is, no_, yes_))
+        | inr not_ ↦ (grind (no_), grind (not_), grind (is, no_, not_))
+      ]
+    ]
+    through : (version : ℕ) (so_far : Option (List ℕ)) → text_after version so_far ≡ some text
+        → (bytes : List ℕ) × (so_far ≡ some bytes) × (text_of version bytes ≡ some text)
+    through version none is = absurd (grind (is))
+    through version (some bytes) is = (bytes, refl, is)
+
+-- A whole code, and what is left of it.
+
+side-some : (version : ℕ) → 0 < side version
+unfolding side
+side-some version = omega
+
+spots_one : (version i form : ℕ) → Bool
+spots_one version i form =
+    let size = side version in
+    let p = say_spot size i in
+    eqb (color version (form / 8) (form % 8) (p % size) (p / size)) (says form i)
+
+spots_in : (version i : ℕ) → Bool
+spots_in version i =
+    let size = side version in
+    let p = say_spot size i in
+    eqb version 0 || (ltb (p / size) size && fixed version (p % size) (p / size) && all_below 32 (spots_one version i))
+
+spots_all : all_below 11 (λ version. all_below 30 (spots_in version)) ≡ true
+unfolding spots_in spots_one says say_spot side fixed color format Rattle.port.specs.remainder bit
+    Rattle.port.specs.corner Rattle.port.specs.small Rattle.port.specs.off Rattle.port.specs.apart Rattle.port.specs.dark
+    Rattle.port.specs.large Rattle.port.specs.numbered Rattle.port.specs.number
+spots_all = refl
+
+pub says-whole : (picture : List ℕ) (version level mask i : ℕ) → version < 11 → version ≢ 0 → level < 4 → mask < 8
+    → i < 30 → Colored picture version level mask
+    → at picture (say_spot (side version) i) ≡ bit (format level mask) (i % 15)
+unfolding spots_in spots_one says dot
+says-whole picture version level mask i less some_ one two inside colored =
+    let size = side version in
+    let p = say_spot size i in
+    let form = 8 * level + mask in
+    let level_is : form / 8 ≡ level = omega (two) in
+    let mask_is : form % 8 ≡ mask = omega (two) in
+    let all_ = of_all_below 30 (spots_in version) (of_all_below 11 (λ version. all_below 30 (spots_in version)) spots_all version less) i inside in
+    let (in_, fixed_, color_) = parts version _ _ _ some_ all_ in
+    let wide : 0 < size = side-some version in
+    let place_ : p / size * size + p % size ≡ p = grind (wide) in
+    ap (at picture) (sym place_)
+    ∙ colored (p % size) (p / size) (mod_small p size wide) ((ltb-eq-true_iff _ _).0 in_) fixed_
+    ∙ (λ t. color version (sym level_is t) (sym mask_is t) (p % size) (p / size))
+    ∙ (eqb-eq-true_iff _ _).0 (of_all_below 32 (spots_one version i) color_ form (omega (one, two)))
+    ∙ λ t. bit (format (level_is t) (mask_is t)) (i % 15)
+  where
+    parts : (version : ℕ) (a b c : Bool) → version ≢ 0 → (eqb version 0 || (a && b && c)) ≡ true
+        → (a ≡ true) × (b ≡ true) × (c ≡ true)
+    parts version a b c some_ is = grind_qf
+    mod_small : (p size : ℕ) → 0 < size → p % size < size
+    mod_small p size some_ = grind (some_)
+
+
+pub said-small : (picture : List ℕ) (version : ℕ) → Plain picture → said picture version < 32
+unfolding said dot
+said-small picture version plain =
+    let d : ℕ → ℕ = λ x. get_or picture (8 * side version + x) 0 in
+    bit_xor-lt-two-pow 5 (16 * d 0 + 8 * d 1 + 4 * d 2 + 2 * d 3 + d 4) 21
+      (omega (plain (8 * side version + 0), plain (8 * side version + 1), plain (8 * side version + 2),
+        plain (8 * side version + 3), plain (8 * side version + 4)))
+      omega
+
+pub level-small : (picture : List ℕ) (version : ℕ) → Plain picture
+    → (level_of picture version < 4) × (mask_of picture version < 8)
+unfolding level_of mask_of
+level-small picture version plain =
+    (bit_xor-lt-two-pow 2 (said picture version / 8) 1 (omega (said-small picture version plain)) omega, omega)
+
+pub clean-same : (picture : List ℕ) → Plain picture → clean picture ≡ picture
+unfolding clean
+clean-same picture plain =
+    sym (each-is picture (length picture) (λ i. cond (eqb (at picture i) 0) 0 1) refl (λ i _. go (at picture i) (plain i)))
+  where
+    go : (d : ℕ) → d < 2 → d ≡ cond (eqb d 0) 0 1
+    go d less = grind (less)
+
+pub data-joined : (picture : List ℕ) (version level mask n : ℕ)
+    → joined (found picture version level mask) level version n ≡ data_of (stream picture version mask) level version n
+unfolding joined data_of found part whole_long
+data-joined picture version level mask zero = refl
+data-joined picture version level mask (suc b) =
+    let cell : ℕ → ℕ = λ i. get_or (stream picture version mask) (place level version b i) 0 in
+    λ t. data-joined picture version level mask b t
+      ++ each-same (long level version b) (at (each (long level version b + checks level version) cell)) cell
+        (λ i less. get_or-each (long level version b + checks level version) cell i (omega (less))) t
+
+read-is : (picture text : List ℕ) (version : ℕ) → version_of 10 (length picture) ≡ version → read picture ≡ some text
+    → (version ≢ 0)
+      × (text_of version
+          (data_of (stream picture version (mask_of picture version)) (level_of picture version) version
+            (blocks (level_of picture version) version))
+        ≡ some text)
+unfolding read
+read-is picture text version same is =
+    go (version_of 10 (length picture)) version same is
+  where
+    go : (one version : ℕ) → one ≡ version
+        → cond (eqb one 0) none
+            (text_of one
+              (data_of (stream picture one (mask_of picture one)) (level_of picture one) one (blocks (level_of picture one) one)))
+          ≡ some text
+        → (version ≢ 0)
+          × (text_of version
+              (data_of (stream picture version (mask_of picture version)) (level_of picture version) version
+                (blocks (level_of picture version) version))
+            ≡ some text)
+    go one version same is =
+        subst (λ version. (version ≢ 0)
+            × (text_of version
+                (data_of (stream picture version (mask_of picture version)) (level_of picture version) version
+                  (blocks (level_of picture version) version))
+              ≡ some text))
+          same
+          (elim (is_or_not (eqb one 0)) [
+            | inl yes_ ↦ absurd (grind (is, yes_))
+            | inr no_ ↦ (grind (no_), grind (is, no_))
+          ])
+
+abbrev Close_in : (version : ℕ) (c text : List ℕ) → Type 0
+Close_in version c text =
+    (level mask : ℕ) × (block : ℕ → List ℕ) × (version ≢ 0) × (level < 4) × (mask < 8)
+    × (wrong 30 (λ i. at c (say_spot (side version) i)) (λ i. bit (format level mask) (i % 15)) ≤ 6)
+    × ((b : ℕ) → b < blocks level version
+        → (length (block b) ≡ whole_long level version b)
+          × ((i : ℕ) → at (block b) i < 256)
+          × ((k : ℕ) → k < checks level version → value k 0 (block b) ≡ 0)
+          × (wrong (whole_long level version b) (at (found c version level mask b)) (at (block b))
+            ≤ checks level version / 2))
+    × (text_of version (joined block level version (blocks level version)) ≡ some text)
+
+abbrev Close_at : (version : ℕ) (picture text : List ℕ) → Type 0
+Close_at version picture text = Close_in version (clean picture) text
+
+pub close_enough : (whole picture text : List ℕ) → Good whole text → Slight whole picture → Close picture text
+unfolding found part whole_long
+close_enough whole picture text (reads, plain, colored, sound_) (long_, still, few, near) =
+    let version = version_of 10 (length whole) in
+    let level = level_of whole version in
+    let mask = mask_of whole version in
+    let same : version_of 10 (length picture) ≡ version = ap (version_of 10) long_ in
+    let less : version < 11 = omega (version-most 10 (length whole)) in
+    let (some_, is) = read-is whole text version refl reads in
+    let (one, two) = level-small whole version plain in
+    subst (λ v. Close_at v picture text) (sym same)
+      (subst (λ c. Close_in version c text) (sym (clean-same picture still))
+        (level, mask, found whole version level mask, some_, one, two,
+          omega (few,
+            wrong-same 30 (λ i. at picture (say_spot (side version) i)) (λ i. at picture (say_spot (side version) i))
+              (λ i. at whole (say_spot (side version) i)) (λ i. bit (format level mask) (i % 15)) (λ i _. refl)
+              (λ i inside. says-whole whole version level mask i less some_ one two inside colored)),
+          (λ b inside.
+            (length-found whole version level mask b,
+              at-small (found whole version level mask b) (found-bytes whole version level mask b plain),
+              (λ k less_. sound_ b k inside less_), near b inside)),
+          ap (text_of version) (data-joined whole version level mask (blocks level version)) ∙ is))
+
+pub heals : (whole picture text : List ℕ) → Good whole text → Slight whole picture → answer picture ≡ some text
+heals whole picture text good slight = finds picture text (close_enough whole picture text good slight)

@@ -1,0 +1,106 @@
+-- Few places that are wrong show in few check sums: if all of those are 0, nothing is wrong.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use doubles
+from Rattle.port.specs.Damage use count
+from Rattle.port.specs.Repair use total, up
+from Rattle.port.crate.proofs.Count use count-drop, count-find, count-none, is_or_not
+from Rattle.port.crate.proofs.Field use doubles-add, doubles-small, doubles-xor, doubles-zero, doubles_swap
+from Rattle.port.crate.proofs.Power use doubles-nothing, mix, mix-nothing, mix-same, mix-small, mix-zero
+from Rattle.port.crate.proofs.Total use Small, total-doubles, total-one, total-same, total-xor
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, not, false
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- The check sum with number `k`, of what is wrong at each place.
+unfoldable pub moment : (long : ℕ) (off_by : ℕ → ℕ) (k : ℕ) → ℕ
+moment long off_by k = total long (λ i. doubles (up long i * k) (off_by i))
+
+-- What is wrong, times something that is 0 at place `p` and nowhere else.
+unfoldable pub peel : (long p : ℕ) (off_by : ℕ → ℕ) (i : ℕ) → ℕ
+peel long p off_by i = mix (up long i) (up long p) (off_by i)
+
+pub peel-small : (long p : ℕ) (f : ℕ → ℕ) → Small f → Small (peel long p f)
+unfolding peel
+peel-small long p f small i = mix-small (up long i) (up long p) (f i) (small i)
+
+pub peel-here : (long p : ℕ) (f : ℕ → ℕ) → peel long p f p ≡ 0
+unfolding peel
+peel-here long p f = mix-same (up long p) (f p)
+
+pub peel-zero : (long p i : ℕ) (f : ℕ → ℕ) → f i ≡ 0 → peel long p f i ≡ 0
+unfolding peel
+peel-zero long p i f is = ap (mix (up long i) (up long p)) is ∙ mix-zero (up long i) (up long p)
+
+pub peel-other : (long p i : ℕ) (f : ℕ → ℕ) → long < 256 → p < long → i < long → i ≢ p → Small f
+    → peel long p f i ≡ 0 → f i ≡ 0
+unfolding peel up
+peel-other long p i f few one other not_ small is =
+    mix-nothing (long - 1 - i) (long - 1 - p) (f i) (omega (few, other)) (omega (few, one))
+      (λ same. not_ (omega (same, one, other))) (small i) is
+
+term : (u q k z : ℕ) → z < 256
+    → doubles (u * k) (mix u q z) ≡ bit_xor (doubles (u * suc k) z) (doubles q (doubles (u * k) z))
+term u q k z small =
+    let count : u * k + u ≡ u * suc k = grind in
+    doubles-xor (u * k) (doubles u z) (doubles q z) (doubles-small u z small) (doubles-small q z small)
+    ∙ λ t. bit_xor ((sym (doubles-add (u * k) u z) ∙ ap (λ n. doubles n z) count) t) (doubles_swap (u * k) q z t)
+
+pub moment-peel : (long p k : ℕ) (f : ℕ → ℕ) → Small f
+    → moment long (peel long p f) k ≡ bit_xor (moment long f (suc k)) (doubles (up long p) (moment long f k))
+unfolding moment peel
+moment-peel long p k f small =
+    total-same long (λ i. doubles (up long i * k) (peel long p f i))
+      (λ i. bit_xor (doubles (up long i * suc k) (f i)) (doubles (up long p) (doubles (up long i * k) (f i))))
+      (λ i _. term (up long i) (up long p) k (f i) (small i))
+    ∙ total-xor long (λ i. doubles (up long i * suc k) (f i))
+        (λ i. doubles (up long p) (doubles (up long i * k) (f i)))
+    ∙ ap (bit_xor (moment long f (suc k)))
+        (total-doubles long (up long p) (λ i. doubles (up long i * k) (f i))
+          (λ i. doubles-small (up long i * k) (f i) (small i)))
+
+abbrev pub some_at : (f : ℕ → ℕ) (i : ℕ) → Bool
+some_at f i = not (eqb (f i) 0)
+
+pub none_at : (f : ℕ → ℕ) (i : ℕ) → some_at f i ≡ false → f i ≡ 0
+none_at f i is = grind (is)
+
+pub at_none : (f : ℕ → ℕ) (i : ℕ) → f i ≡ 0 → some_at f i ≡ false
+at_none f i is = grind (is)
+
+pub moment-one : (long p k : ℕ) (f : ℕ → ℕ) → p < long → ((i : ℕ) → i < long → i ≢ p → f i ≡ 0)
+    → moment long f k ≡ doubles (up long p * k) (f p)
+unfolding moment
+moment-one long p k f less others =
+    total-one long p (λ i. doubles (up long i * k) (f i)) less
+      (λ i less_ not_. ap (doubles (up long i * k)) (others i less_ not_) ∙ doubles-zero (up long i * k))
+
+pub vanish : (few long : ℕ) (f : ℕ → ℕ) → long < 256 → Small f → count long (some_at f) ≤ few
+    → ((k : ℕ) → k < few → moment long f k ≡ 0) → (i : ℕ) → i < long → f i ≡ 0
+vanish zero long f short_ small most none_ =
+    λ i less. none_at f i (count-none long (some_at f) (omega (most)) i less)
+vanish (suc few) long f short_ small most none_ = elim (count-find long (some_at f)) [
+  | inr all_ ↦ λ i less. none_at f i (all_ i less)
+  | inl (p, inside, is) ↦
+    let g = peel long p f in
+    let fewer : count long (some_at g) ≤ few =
+      omega (most, count-drop long p (some_at g) (some_at f) inside (at_none g p (peel-here long p f)) is
+        (λ i less some_. elim (is_or_not (some_at f i)) [
+          | inl yes_ ↦ yes_
+          | inr no_ ↦ absurd (grind (some_, at_none g i (peel-zero long p i f (none_at f i no_))))
+        ])) in
+    let sums : (k : ℕ) → k < few → moment long g k ≡ 0 =
+      λ k less. moment-peel long p k f small
+        ∙ (λ t. bit_xor (none_ (suc k) (omega less) t) (doubles (up long p) (none_ k (omega less) t)))
+        ∙ ap (bit_xor 0) (doubles-zero (up long p)) in
+    let rest = vanish few long g short_ (peel-small long p f small) fewer sums in
+    let others : (i : ℕ) → i < long → i ≢ p → f i ≡ 0 =
+      λ i less not_. peel-other long p i f short_ inside less not_ small (rest i less) in
+    let here : f p ≡ 0 =
+      doubles-nothing (up long p * 0) (f p) (small p)
+        (sym (moment-one long p 0 f inside others) ∙ none_ 0 omega) in
+    λ i less. elim (is_or_not (eqb i p)) [
+      | inl same ↦ ap f ((eqb-eq-true_iff _ _).0 same) ∙ here
+      | inr not_ ↦ others i less (λ same. grind (not_, same))
+    ]
+]

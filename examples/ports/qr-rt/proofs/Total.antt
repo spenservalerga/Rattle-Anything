@@ -1,0 +1,82 @@
+-- Sums in the field.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌<◌
+from Rattle.port.specs use doubles
+from Rattle.port.specs.Repair use total
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Field use crossed, doubles-xor, doubles-zero, times-zero, xor-small
+from Rattle.port.crate.proofs.Power use times-xor
+from native.Bits use bit_xor-zero, bit_xor_assoc, zero-bit_xor
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Small : (f : ℕ → ℕ) → Type 0
+Small f = (i : ℕ) → f i < 256
+
+pub total-small : (n : ℕ) (f : ℕ → ℕ) → Small f → total n f < 256
+unfolding total
+total-small zero f small = omega
+total-small (suc n) f small = xor-small (total n f) (f n) (total-small n f small) (small n)
+
+pub total-same : (n : ℕ) (f g : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ g i) → total n f ≡ total n g
+unfolding total
+total-same zero f g same = refl
+total-same (suc n) f g same = λ t. bit_xor (total-same n f g (λ i less. same i (omega less)) t) (same n omega t)
+
+pub total-zero : (n : ℕ) (f : ℕ → ℕ) → ((i : ℕ) → i < n → f i ≡ 0) → total n f ≡ 0
+unfolding total
+total-zero zero f all_ = refl
+total-zero (suc n) f all_ = λ t. bit_xor (total-zero n f (λ i less. all_ i (omega less)) t) (all_ n omega t)
+
+pub total-xor : (n : ℕ) (f g : ℕ → ℕ) → total n (λ i. bit_xor (f i) (g i)) ≡ bit_xor (total n f) (total n g)
+unfolding total
+total-xor zero f g = refl
+total-xor (suc n) f g =
+    ap (λ a. bit_xor a (bit_xor (f n) (g n))) (total-xor n f g) ∙ crossed (total n f) (total n g) (f n) (g n)
+
+pub total-doubles : (n p : ℕ) (f : ℕ → ℕ) → Small f → total n (λ i. doubles p (f i)) ≡ doubles p (total n f)
+unfolding total
+total-doubles zero p f small = sym (doubles-zero p)
+total-doubles (suc n) p f small =
+    ap (λ a. bit_xor a (doubles p (f n))) (total-doubles n p f small)
+    ∙ sym (doubles-xor p (total n f) (f n) (total-small n f small) (small n))
+
+pub total-times : (n a : ℕ) (f : ℕ → ℕ) → Small f → total n (λ i. times a (f i)) ≡ times a (total n f)
+unfolding total
+total-times zero a f small = sym (times-zero a)
+total-times (suc n) a f small =
+    ap (λ b. bit_xor b (times a (f n))) (total-times n a f small)
+    ∙ sym (times-xor a (total n f) (f n) (total-small n f small) (small n))
+
+-- Rows first or columns first.
+pub total-swap : (m n : ℕ) (f : ℕ → ℕ → ℕ)
+    → total m (λ i. total n (f i)) ≡ total n (λ k. total m (λ i. f i k))
+unfolding total
+total-swap zero n f = sym (total-zero n (λ _. 0) (λ _ _. refl))
+total-swap (suc m) n f =
+    ap (λ a. bit_xor a (total n (f m))) (total-swap m n f)
+    ∙ sym (total-xor n (λ k. total m (λ i. f i k)) (f m))
+
+-- The first term apart.
+pub total-first : (n : ℕ) (f : ℕ → ℕ) → total (suc n) f ≡ bit_xor (f 0) (total n (λ i. f (suc i)))
+unfolding total
+total-first zero f = zero-bit_xor (f 0) ∙ sym (bit_xor-zero (f 0))
+total-first (suc n) f =
+    ap (λ a. bit_xor a (f (suc n))) (total-first n f)
+    ∙ bit_xor_assoc (f 0) (total n (λ i. f (suc i))) (f (suc n))
+
+-- All but one term are 0.
+pub total-one : (n p : ℕ) (f : ℕ → ℕ) → p < n → ((i : ℕ) → i < n → i ≢ p → f i ≡ 0) → total n f ≡ f p
+unfolding total
+total-one zero p f less others = absurd omega
+total-one (suc n) p f less others = elim (at_last n p less) [
+  | inl before ↦
+    (λ t. bit_xor (total-one n p f before (λ i less_ not_. others i (omega less_) not_) t)
+      (others n omega (λ same. omega (same, before)) t))
+    ∙ bit_xor-zero (f p)
+  | inr same ↦
+    ap (λ a. bit_xor a (f n)) (total-zero n f (λ i less_. others i (omega less_) (λ is. omega (is, less_, same))))
+    ∙ zero-bit_xor (f n) ∙ ap f (sym same)
+]
+  where
+    at_last : (n i : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+    at_last n i less = grind

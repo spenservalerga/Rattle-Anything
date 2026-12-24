@@ -226,7 +226,7 @@ value_moved : (i : ℕ) (rest : List ℕ) → value i 0 (rest ++ [ 0 ]) ≡ doub
 unfolding value
 value_moved i rest = value-append i 0 rest [ 0 ] ∙ bit_xor-zero (doubles i (value i 0 rest))
 
-value_first : (i r : ℕ) (rest : List ℕ) → r < 256 → Bytes rest
+pub value_first : (i r : ℕ) (rest : List ℕ) → r < 256 → Bytes rest
     → value i 0 (r ∷ rest) ≡ bit_xor (value i 0 rest) (doubles (i * length rest) r)
 unfolding value
 value_first i r rest small all_ =

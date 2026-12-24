@@ -1,0 +1,91 @@
+-- Counting the places where something is true.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.port.specs.Damage use count
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use Bool, cond, true, false
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+at_last : (n i : ℕ) → i < suc n → (i < n) ⊎ (i ≡ n)
+at_last n i less = grind
+
+pub is_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+is_or_not true = inl refl
+is_or_not false = inr refl
+
+pub count-most : (n : ℕ) (is : ℕ → Bool) → count n is ≤ n
+unfolding count
+count-most zero is = omega
+count-most (suc n) is = grind (count-most n is)
+
+pub count-none : (n : ℕ) (is : ℕ → Bool) → count n is ≡ 0 → (i : ℕ) → i < n → is i ≡ false
+unfolding count
+count-none zero is none_ i less = absurd omega
+count-none (suc n) is none_ i less = elim (at_last n i less) [
+  | inl before ↦ count-none n is (omega (none_)) i before
+  | inr same ↦ ap is same ∙ grind (none_)
+]
+
+pub count-zero : (n : ℕ) (is : ℕ → Bool) → ((i : ℕ) → i < n → is i ≡ false) → count n is ≡ 0
+unfolding count
+count-zero zero is all_ = refl
+count-zero (suc n) is all_ = grind (all_ n omega, count-zero n is (λ i less. all_ i (omega less)))
+
+pub count-less : (n : ℕ) (one other : ℕ → Bool) → ((i : ℕ) → i < n → one i ≡ true → other i ≡ true)
+    → count n one ≤ count n other
+unfolding count
+count-less zero one other all_ = omega
+count-less (suc n) one other all_ = grind (all_ n omega, count-less n one other (λ i less. all_ i (omega less)))
+
+pub count-same : (n : ℕ) (one other : ℕ → Bool) → ((i : ℕ) → i < n → one i ≡ other i) → count n one ≡ count n other
+unfolding count
+count-same zero one other all_ = refl
+count-same (suc n) one other all_ =
+    λ t. count-same n one other (λ i less. all_ i (omega less)) t + cond (all_ n omega t) 1 0
+
+pub count-all : (n : ℕ) (is : ℕ → Bool) → ((i : ℕ) → i < n → is i ≡ true) → count n is ≡ n
+unfolding count
+count-all zero is all_ = refl
+count-all (suc n) is all_ = grind (all_ n omega, count-all n is (λ i less. all_ i (omega less)))
+
+-- One place more.
+pub count-more : (n p : ℕ) (one other : ℕ → Bool)
+    → ((i : ℕ) → i < n → i ≢ p → one i ≡ true → other i ≡ true) → count n one ≤ count n other + 1
+unfolding count
+count-more zero p one other all_ = omega
+count-more (suc n) p one other all_ = elim (is_or_not (eqb n p)) [
+  | inl is ↦
+    let same : n ≡ p = (eqb-eq-true_iff _ _).0 is in
+    grind (count-less n one other (λ i less one_. all_ i (omega less) (λ no_. omega (less, same, no_)) one_))
+  | inr is ↦
+    grind (all_ n omega (λ no_. grind (is, no_)),
+      count-more n p one other (λ i less. all_ i (omega less)))
+]
+
+pub count-drop : (n p : ℕ) (one other : ℕ → Bool) → p < n → one p ≡ false → other p ≡ true
+    → ((i : ℕ) → i < n → one i ≡ true → other i ≡ true) → count n one + 1 ≤ count n other
+unfolding count
+count-drop zero p one other less not_ is all_ = absurd omega
+count-drop (suc n) p one other less not_ is all_ = elim (at_last n p less) [
+  | inl before ↦
+    grind (all_ n omega, count-drop n p one other before not_ is (λ i less_. all_ i (omega less_)))
+  | inr same ↦
+    let no_ : one n ≡ false = ap one (sym same) ∙ not_ in
+    let yes_ : other n ≡ true = ap other (sym same) ∙ is in
+    grind (no_, yes_, count-less n one other (λ i less_. all_ i (omega less_)))
+]
+
+-- Either there is a place, or there is none.
+pub count-find : (n : ℕ) (is : ℕ → Bool)
+    → ((p : ℕ) × (p < n) × (is p ≡ true)) ⊎ ((i : ℕ) → i < n → is i ≡ false)
+count-find zero is = inr (λ i less. absurd omega)
+count-find (suc n) is = elim (count-find n is) [
+  | inl (p, less, yes_) ↦ inl (p, omega less, yes_)
+  | inr none_ ↦ elim (is_or_not (is n)) [
+    | inl yes_ ↦ inl (n, omega, yes_)
+    | inr not_ ↦ inr (λ i less. elim (at_last n i less) [
+      | inl before ↦ none_ i before
+      | inr same ↦ ap is same ∙ not_
+    ])
+  ]
+]

@@ -6,7 +6,7 @@
 | [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
-| [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes | the port **yes**; the drawing **no** |
+| [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -202,12 +202,14 @@ What it took:
 
 ```sh
 rattle-anything run --release examples/qr/main.rs "https://example.com/"      # draws it in the terminal
+rattle-anything run --release examples/qr/main.rs "https://example.com/" H --hole      # with a hole in it
 ```
 
 Point a phone at the left one: it opens this project. The right one comes from the same program with two digits
 swapped in one of 32 numbers, and neither zxing nor OpenCV can read it. That number is only used when a code of
-level M gets mask 7: 6 of the 2,249 short texts that we tried. All 288 recorded cases pass. One of the gate's 100
-fresh inputs happens to find it, and the proof always refuses it.
+level M gets mask 7: 6 of the 2,249 short texts that we tried. All 288 recorded texts pass. One of the gate's 100
+fresh ones happens to find it, and so do three of the damaged codes below, since the reader uses the same numbers. The
+proof always refuses it.
 
 Rattle checked [`qr-rt`](ports/qr-rt/src/lib.rt) for **every** text and every level:
 
@@ -218,25 +220,47 @@ Rattle checked [`qr-rt`](ports/qr-rt/src/lib.rt) for **every** text and every le
   level.
 - **What a camera looks for is in its place**: the large and small squares, the dotted lines, and the numbers that
   say the level, the mask and the version.
-- **The check bytes add up** in every block, as the standard says. Readers use them to mend a code that is dirty or
-  torn.
+- **The check bytes add up** in every block, as the standard says.
+
+### A torn code still reads
+
+![A QR code, and the same one with a hole that takes 382 of its 1,681 dots. Both open this project](media/torn.png)
+
+QR codes are made to survive dirt and tears: the check bytes tell a reader what is wrong. `mend`, in the same port,
+is such a reader, and Rattle checked it for **every** picture:
+
+- **A damaged code still gives its text**, byte for byte, if in each block at most half as many bytes are wrong as it
+  has check bytes, and at most 6 of the 30 dots that say the level and the mask. At level H that is about 30% of the bytes.
+  Every other dot that is the same whatever the text can be wrong. It doesn't matter where the damage is or what it
+  looks like, and `mend` isn't told.
+- **It never makes a text up.** If it answers, there is a code that close to the picture with that text in it. If there
+  is one, it answers.
+
+The hole above is the largest round one in the middle that `mend` can still read. zxing and OpenCV read that code too.
 
 What it took:
 
-- Some 2,900 lines of [proofs](ports/qr-rt/proofs) with the comments. Three ideas carry them: dividing by the
-  right polynomial makes a block add up, the walk through the picture never comes to a dot twice, and every byte
-  comes back out of the place that it went into. The standard's tables have only 40 rows, so Rattle checks what
-  they say by going through all of them.
-- `mutate --proofs` planted 100 of the 652 small bugs that it knows here, and the proof refused 86. Of the other
-  14, ten are in the scoring that picks a mask, which the contract leaves open, and four change nothing: they ask
-  `y <= 6` for `y < 6` after row 6 is dealt with, say, or set aside another amount of memory.
+- Some 6,800 lines of [proofs](ports/qr-rt/proofs) with the comments, 3,900 of them for the reader. Three ideas carry
+  the first part: dividing by the right polynomial makes a block add up, the walk through the picture never comes to a
+  dot twice, and every byte comes back out of the place that it went into. The standard's tables have only 40 rows, so
+  Rattle checks what they say by going through all of them.
+- The reader's part is the theorem behind Reed-Solomon codes, which CDs use too: the check sums of a block only depend
+  on what is wrong with it, and no two ways to be wrong in that few places give the same ones. The port finds the wrong
+  places by elimination. The original does it as the textbooks do, so the two have little in common, and the
+  recorded cases compare them.
+- In the reader, `mutate --proofs` planted 100 of the 661 small bugs that it knows, and the proof refused all of them.
+  The recorded cases miss 22 of those.
+- In the part that makes codes, it planted 100 of 652, and the proof refused 86. Of the other 14, ten are in the
+  scoring that picks a mask, which the contract leaves open, and four change nothing: they ask `y <= 6` for `y < 6`
+  after row 6 is dealt with, say, or set aside another amount of memory.
 
 What isn't proved:
 
 - That the spec is the standard. It was written from what the standard says, and we tried it: the original draws
   the same picture as the Python library `qrcode` for each of the 320 sizes, levels and masks, and zxing and
   OpenCV read what the port draws.
-- That a reader mends a damaged code. The proof ends where the check bytes add up.
+- That your phone reads as much of a damaged code. The proof is about this port's reader, which gets the dots and not
+  a photo. A camera also has to find the code, and needs the three large squares for that.
 - Which of the eight masks is picked. Each gives a code that reads back, and the contract takes them all. The port
   scores them as the original does, and the recorded cases compare that.
 - The program that draws the code, and your phone. It makes codes of up to 57 by 57 dots, and stores every text as
