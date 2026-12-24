@@ -1,0 +1,330 @@
+-- The check bytes: every block, with them, has the value 0 at every root.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use bit, checks, double, doubles, each, value
+from Rattle.port.specs.Steps use divided, generator, scaled, stir, times
+from native.Bits use
+    bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor-mul-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_comm,
+    bit_xor_left_comm, bit_xor_self, zero-bit_xor
+from native.Bool use all_below, eq_of_all_below, eqb, ltb, of_all_below
+from native.List use get_or, length
+from std.Bool use Bool, cond, true, false, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `bit_xor` in another order.
+pub crossed : (a b c d : ℕ) → bit_xor (bit_xor a b) (bit_xor c d) ≡ bit_xor (bit_xor a c) (bit_xor b d)
+crossed a b c d = simp (bit_xor_assoc, bit_xor_left_comm b c d)
+
+pub zero_or_one : (a : ℕ) → a < 256 → (a / 128 ≡ 0) ⊎ (a / 128 ≡ 1)
+zero_or_one a small = grind
+
+tops : (p q : ℕ) → (p ≡ 0) ⊎ (p ≡ 1) → (q ≡ 0) ⊎ (q ≡ 1) → bit_xor p q * 285 ≡ bit_xor (p * 285) (q * 285)
+tops p q (inl a) (inl b) = rw (a, b) refl
+tops p q (inl a) (inr b) = rw (a, b) refl
+tops p q (inr a) (inl b) = rw (a, b) refl
+tops p q (inr a) (inr b) = rw (a, b) refl
+
+pub double-xor : (a b : ℕ) → a < 256 → b < 256 → double (bit_xor a b) ≡ bit_xor (double a) (double b)
+unfolding double
+double-xor a b one other =
+    (λ t. bit_xor (bit_xor-mul-two-pow 1 a b t) (bit_xor-div-two-pow 7 a b t * 285))
+    ∙ ap (bit_xor (bit_xor (a * 2) (b * 2))) (tops (a / 128) (b / 128) (zero_or_one a one) (zero_or_one b other))
+    ∙ crossed (a * 2) (b * 2) (a / 128 * 285) (b / 128 * 285)
+
+all_small : all_below 256 (λ a. eqb (double a / 256) 0) ≡ true
+unfolding double
+all_small = refl
+
+pub double-small : (a : ℕ) → a < 256 → double a < 256
+double-small a small = omega (eq_of_all_below 256 (λ n. double n / 256) (λ _. 0) all_small a small)
+
+pub doubles-small : (n a : ℕ) → a < 256 → doubles n a < 256
+unfolding doubles
+doubles-small zero a small = small
+doubles-small (suc n) a small = double-small (doubles n a) (doubles-small n a small)
+
+pub xor-small : (a b : ℕ) → a < 256 → b < 256 → bit_xor a b < 256
+xor-small a b one other = bit_xor-lt-two-pow 8 a b one other
+
+pub doubles-xor : (n a b : ℕ) → a < 256 → b < 256 → doubles n (bit_xor a b) ≡ bit_xor (doubles n a) (doubles n b)
+unfolding doubles
+doubles-xor zero a b one other = refl
+doubles-xor (suc n) a b one other =
+    ap double (doubles-xor n a b one other)
+    ∙ double-xor (doubles n a) (doubles n b) (doubles-small n a one) (doubles-small n b other)
+
+pub doubles-zero : (n : ℕ) → doubles n 0 ≡ 0
+unfolding doubles double
+doubles-zero zero = refl
+doubles-zero (suc n) = ap double (doubles-zero n)
+
+pub doubles-double : (n a : ℕ) → doubles n (double a) ≡ double (doubles n a)
+unfolding doubles
+doubles-double zero a = refl
+doubles-double (suc n) a = ap double (doubles-double n a)
+
+pub doubles-add : (m n a : ℕ) → doubles (m + n) a ≡ doubles m (doubles n a)
+unfolding doubles
+doubles-add zero n a = ap (λ k. doubles k a) omega
+doubles-add (suc m) n a =
+    let next : suc m + n ≡ suc (m + n) = omega in
+    ap (λ k. doubles k a) next ∙ ap double (doubles-add m n a)
+
+pub doubles_swap : (m n a : ℕ) → doubles m (doubles n a) ≡ doubles n (doubles m a)
+doubles_swap m n a = sym (doubles-add m n a) ∙ ap (λ k. doubles k a) omega ∙ doubles-add n m a
+
+-- Products.
+
+picked : (c : ℕ) (b : ℕ) → b < 256 → cond (eqb c 1) b 0 < 256
+picked c b small = grind
+
+pub scaled-small : (n a b : ℕ) → b < 256 → scaled n a b < 256
+unfolding scaled
+scaled-small zero a b small = omega
+scaled-small (suc n) a b small =
+    xor-small (double (scaled n a b)) (cond (eqb (bit a (7 - n)) 1) b 0)
+      (double-small (scaled n a b) (scaled-small n a b small)) (picked (bit a (7 - n)) b small)
+
+pick-double : (c b : ℕ) → cond (eqb c 1) (double b) 0 ≡ double (cond (eqb c 1) b 0)
+unfolding double
+pick-double c b = grind_qf
+
+pub scaled-double : (n a b : ℕ) → b < 256 → scaled n a (double b) ≡ double (scaled n a b)
+unfolding scaled double doubles
+scaled-double zero a b small = sym (doubles-zero 1)
+scaled-double (suc n) a b small =
+    let c = bit a (7 - n) in
+    (λ t. bit_xor (double (scaled-double n a b small t)) (pick-double c b t))
+    ∙ sym (double-xor (double (scaled n a b)) (cond (eqb c 1) b 0)
+        (double-small (scaled n a b) (scaled-small n a b small)) (picked c b small))
+
+pick-xor : (c b d : ℕ) → cond (eqb c 1) (bit_xor b d) 0 ≡ bit_xor (cond (eqb c 1) b 0) (cond (eqb c 1) d 0)
+pick-xor c b d = elim (eqb c 1) as (λ is. cond is (bit_xor b d) 0 ≡ bit_xor (cond is b 0) (cond is d 0)) [
+  | true ↦ refl
+  | false ↦ refl
+]
+
+pub scaled-xor : (n a b d : ℕ) → b < 256 → d < 256 → scaled n a (bit_xor b d) ≡ bit_xor (scaled n a b) (scaled n a d)
+unfolding scaled
+scaled-xor zero a b d one other = refl
+scaled-xor (suc n) a b d one other =
+    let c = bit a (7 - n) in
+    (λ t. bit_xor
+      ((ap double (scaled-xor n a b d one other)
+        ∙ double-xor (scaled n a b) (scaled n a d) (scaled-small n a b one) (scaled-small n a d other)) t)
+      (pick-xor c b d t))
+    ∙ crossed (double (scaled n a b)) (double (scaled n a d)) (cond (eqb c 1) b 0) (cond (eqb c 1) d 0)
+
+pub times-doubles : (a n b : ℕ) → b < 256 → times a (doubles n b) ≡ doubles n (times a b)
+unfolding doubles
+times-doubles a zero b small = refl
+times-doubles a (suc n) b small =
+    scaled-double 8 a (doubles n b) (doubles-small n b small) ∙ ap double (times-doubles a n b small)
+
+times-one-all : all_below 256 (λ a. eqb (times a 1) a) ≡ true
+unfolding scaled double bit
+times-one-all = refl
+
+pub times-one : (a : ℕ) → a < 256 → times a 1 ≡ a
+times-one a small = eq_of_all_below 256 (λ n. times n 1) (λ n. n) times-one-all a small
+
+-- Lists of bytes, and their values.
+
+abbrev pub Bytes : List ℕ → Type 0
+Bytes [] = ◌≡◌ {A = ℕ} 0 0
+Bytes (x ∷ xs) = (x < 256) × Bytes xs
+
+pub value-append : (i s : ℕ) (xs ys : List ℕ) → value i s (xs ++ ys) ≡ value i (value i s xs) ys
+unfolding value
+value-append i s [] ys = refl
+value-append i s (x ∷ xs) ys = value-append i (bit_xor (doubles i s) x) xs ys
+
+pub value-small : (i s : ℕ) (xs : List ℕ) → s < 256 → Bytes xs → value i s xs < 256
+unfolding value
+value-small i s [] small all_ = small
+value-small i s (x ∷ xs) small all_ =
+    value-small i (bit_xor (doubles i s) x) xs (xor-small (doubles i s) x (doubles-small i s small) all_.0) all_.1
+
+pub value-xor : (i s d : ℕ) (xs : List ℕ) → s < 256 → d < 256 → Bytes xs
+    → value i (bit_xor s d) xs ≡ bit_xor (value i s xs) (doubles (i * length xs) d)
+unfolding value doubles
+value-xor i s d [] one other all_ = ap (λ k. bit_xor s (doubles k d)) (let is : 0 ≡ i * 0 = omega in is)
+value-xor i s d (x ∷ xs) one other all_ =
+    let s' = doubles i s in
+    let d' = doubles i d in
+    let count : i * length xs + i ≡ i * length (x ∷ xs) = omega in
+    ap (λ n. value i n xs)
+      (ap (λ n. bit_xor n x) (doubles-xor i s d one other) ∙ bit_xor_assoc s' d' x
+        ∙ ap (bit_xor s') (bit_xor_comm d' x) ∙ sym (bit_xor_assoc s' x d'))
+    ∙ value-xor i (bit_xor s' x) d' xs (xor-small s' x (doubles-small i s one) all_.0) (doubles-small i d other) all_.1
+    ∙ ap (bit_xor (value i (bit_xor s' x) xs))
+        (sym (doubles-add (i * length xs) i d) ∙ ap (λ k. doubles k d) count)
+
+pick-zero : (c : ℕ) → cond {A = ℕ} (eqb c 1) 0 0 ≡ 0
+pick-zero c = elim (eqb c 1) as (λ is. cond {A = ℕ} is 0 0 ≡ 0) [
+  | true ↦ refl
+  | false ↦ refl
+]
+
+pub scaled-zero : (n f : ℕ) → scaled n f 0 ≡ 0
+unfolding scaled double
+scaled-zero zero f = refl
+scaled-zero (suc n) f = λ t. bit_xor (double (scaled-zero n f t)) (pick-zero (bit f (7 - n)) t)
+
+pub times-zero : (f : ℕ) → times f 0 ≡ 0
+times-zero f = scaled-zero 8 f
+
+pub byte_at : (xs : List ℕ) → Bytes xs → get_or xs 0 0 < 256
+byte_at [] all_ = omega
+byte_at (x ∷ xs) all_ = all_.0
+
+-- One step of the division, as values: the rest moves up, and `f` times the divisor comes in.
+step : (i f s t r g : ℕ) → s < 256 → t < 256 → f < 256 → g < 256
+    → bit_xor (doubles i (bit_xor s (times f t))) (bit_xor r (times f g))
+      ≡ bit_xor (bit_xor (doubles i s) r) (times f (bit_xor (doubles i t) g))
+step i f s t r g one other small last_ =
+    ap (λ n. bit_xor n (bit_xor r (times f g)))
+      (doubles-xor i s (times f t) one (scaled-small 8 f t other)
+        ∙ ap (bit_xor (doubles i s)) (sym (times-doubles f i t other)))
+    ∙ crossed (doubles i s) (times f (doubles i t)) r (times f g)
+    ∙ ap (bit_xor (bit_xor (doubles i s) r)) (sym (scaled-xor 8 f (doubles i t) g (doubles-small i t other) last_))
+
+pub value-stir : (i f s t r : ℕ) (rest by : List ℕ) → s < 256 → t < 256 → f < 256 → Bytes rest → Bytes by
+    → length by ≡ suc (length rest)
+    → value i (bit_xor s (times f t)) (stir f (r ∷ rest) by)
+      ≡ bit_xor (value i s (rest ++ [ 0 ])) (times f (value i t by))
+unfolding value stir
+value-stir i f s t r rest [] one other small all_ divisor long = absurd omega
+value-stir i f s t r [] (g ∷ []) one other small all_ divisor long = step i f s t 0 g one other small divisor.0
+value-stir i f s t r [] (g ∷ h ∷ by) one other small all_ divisor long = absurd omega
+value-stir i f s t r (r' ∷ rest) (g ∷ by) one other small all_ divisor long =
+    ap (λ n. value i n (stir f (r' ∷ rest) by)) (step i f s t r' g one other small divisor.0)
+    ∙ value-stir i f (bit_xor (doubles i s) r') (bit_xor (doubles i t) g) r' rest by
+        (xor-small (doubles i s) r' (doubles-small i s one) all_.0)
+        (xor-small (doubles i t) g (doubles-small i t other) divisor.0) small all_.1 divisor.1 (omega long)
+
+pub length-stir : (f : ℕ) (rest by : List ℕ) → length by ≡ length rest → length (stir f rest by) ≡ length rest
+unfolding stir
+length-stir f [] by long = refl
+length-stir f (r ∷ rest) [] long = absurd omega
+length-stir f (r ∷ rest) (b ∷ by) long = omega (length-stir f rest by (omega long))
+
+pub bytes-stir : (f : ℕ) (rest by : List ℕ) → Bytes rest → Bytes by → Bytes (stir f rest by)
+unfolding stir
+bytes-stir f [] by all_ divisor = refl
+bytes-stir f (r ∷ rest) [] all_ divisor = refl
+bytes-stir f (r ∷ rest) (b ∷ by) all_ divisor =
+    (xor-small (get_or rest 0 0) (times f b) (byte_at rest all_.1) (scaled-small 8 f b divisor.0),
+      bytes-stir f rest by all_.1 divisor.1)
+
+-- What a divisor needs: at every root its value makes up for the leading 1 that it leaves out.
+abbrev pub Divides : (i : ℕ) (by : List ℕ) → Type 0
+Divides i by = value i 0 by ≡ doubles (i * length by) 1
+
+value_moved : (i : ℕ) (rest : List ℕ) → value i 0 (rest ++ [ 0 ]) ≡ doubles i (value i 0 rest)
+unfolding value
+value_moved i rest = value-append i 0 rest [ 0 ] ∙ bit_xor-zero (doubles i (value i 0 rest))
+
+value_first : (i r : ℕ) (rest : List ℕ) → r < 256 → Bytes rest
+    → value i 0 (r ∷ rest) ≡ bit_xor (value i 0 rest) (doubles (i * length rest) r)
+unfolding value
+value_first i r rest small all_ =
+    ap (λ n. value i (bit_xor n r) rest) (doubles-zero i) ∙ value-xor i 0 r rest omega small all_
+
+pub value_step : (i b : ℕ) (rest by : List ℕ) → b < 256 → Bytes rest → Bytes by → length by ≡ length rest
+    → 0 < length rest → Divides i by
+    → value i 0 (stir (bit_xor b (get_or rest 0 0)) rest by)
+      ≡ bit_xor (doubles i (value i 0 rest)) (doubles (i * length rest) b)
+value_step i b [] by small all_ divisor same some_ divides = absurd omega
+value_step i b (r ∷ rest) by small all_ divisor same some_ divides =
+    let f = bit_xor b r in
+    let n = i * length (r ∷ rest) in
+    let V = value i 0 rest in
+    let tiny : f < 256 = xor-small b r small all_.0 in
+    let count : i + i * length rest ≡ n = omega in
+    let V-small : V < 256 = value-small i 0 rest omega all_.1 in
+    let start : bit_xor 0 (times f 0) ≡ 0 = ap (bit_xor 0) (times-zero f) in
+    let old : doubles i (value i 0 (r ∷ rest)) ≡ bit_xor (doubles i V) (doubles n r) =
+      ap (doubles i) (value_first i r rest all_.0 all_.1)
+      ∙ doubles-xor i V (doubles (i * length rest) r) V-small (doubles-small (i * length rest) r all_.0)
+      ∙ ap (bit_xor (doubles i V)) (sym (doubles-add i (i * length rest) r) ∙ ap (λ k. doubles k r) count) in
+    let product : times f (value i 0 by) ≡ bit_xor (doubles n b) (doubles n r) =
+      ap (times f) (divides ∙ ap (λ k. doubles (i * k) 1) same)
+      ∙ times-doubles f n 1 omega ∙ ap (doubles n) (times-one f tiny) ∙ doubles-xor n b r small all_.0 in
+    ap (λ k. value i k (stir f (r ∷ rest) by)) (sym start)
+    ∙ value-stir i f 0 0 r rest by omega omega tiny all_.1 divisor (omega same)
+    ∙ (λ t. bit_xor (value_moved i rest t) (product t))
+    ∙ ap (bit_xor (doubles i V)) (bit_xor_comm (doubles n b) (doubles n r))
+    ∙ sym (bit_xor_assoc (doubles i V) (doubles n r) (doubles n b))
+    ∙ ap (λ k. bit_xor k (doubles n b)) (sym old)
+
+pub length-divided : (by rest block : List ℕ) → length by ≡ length rest → length (divided by rest block) ≡ length rest
+unfolding divided
+length-divided by rest [] same = refl
+length-divided by rest (b ∷ block) same =
+    let next = stir (bit_xor b (get_or rest 0 0)) rest by in
+    let is : length next ≡ length rest = length-stir (bit_xor b (get_or rest 0 0)) rest by same in
+    length-divided by next block (same ∙ sym is) ∙ is
+
+pub bytes-divided : (by rest block : List ℕ) → Bytes by → Bytes rest → Bytes (divided by rest block)
+unfolding divided
+bytes-divided by rest [] divisor all_ = all_
+bytes-divided by rest (b ∷ block) divisor all_ =
+    bytes-divided by (stir (bit_xor b (get_or rest 0 0)) rest by) block divisor
+      (bytes-stir (bit_xor b (get_or rest 0 0)) rest by all_ divisor)
+
+pub value-divided : (i s : ℕ) (by rest block : List ℕ) → s < 256 → Bytes by → Bytes rest → Bytes block
+    → length by ≡ length rest → 0 < length rest → Divides i by
+    → value i 0 rest ≡ doubles (i * length rest) s
+    → value i 0 (divided by rest block) ≡ doubles (i * length rest) (value i s block)
+unfolding divided value
+value-divided i s by rest [] small divisor all_ block-small same some_ divides so_far = so_far
+value-divided i s by rest (b ∷ block) small divisor all_ block-small same some_ divides so_far =
+    let f = bit_xor b (get_or rest 0 0) in
+    let next = stir f rest by in
+    let n = i * length rest in
+    let long : length next ≡ length rest = length-stir f rest by same in
+    let s' = bit_xor (doubles i s) b in
+    let now : value i 0 next ≡ doubles n s' =
+      value_step i b rest by block-small.0 all_ divisor same some_ divides
+      ∙ ap (λ k. bit_xor k (doubles n b)) (ap (doubles i) so_far ∙ doubles_swap i n s)
+      ∙ sym (doubles-xor n (doubles i s) b (doubles-small i s small) block-small.0) in
+    value-divided i s' by next block (xor-small (doubles i s) b (doubles-small i s small) block-small.0) divisor
+      (bytes-stir f rest by all_ divisor) block-small.1 (same ∙ sym long) (omega (some_, long)) divides
+      (now ∙ ap (λ k. doubles (i * k) s') (sym long))
+    ∙ ap (λ k. doubles (i * k) (value i s' block)) long
+
+-- The theorem: a block with the rest of its division after it has the value 0.
+pub whole_block : (i : ℕ) (by rest block : List ℕ) → Bytes by → Bytes rest → Bytes block
+    → length by ≡ length rest → 0 < length rest → Divides i by → value i 0 rest ≡ 0
+    → value i 0 (block ++ divided by rest block) ≡ 0
+whole_block i by rest block divisor all_ small same some_ divides nothing =
+    let R = divided by rest block in
+    let V = value i 0 block in
+    let V-small : V < 256 = value-small i 0 block omega small in
+    let long : length R ≡ length rest = length-divided by rest block same in
+    value-append i 0 block R
+    ∙ ap (λ k. value i k R) (sym (zero-bit_xor V))
+    ∙ value-xor i 0 V R omega V-small (bytes-divided by rest block divisor all_)
+    ∙ ap (λ k. bit_xor k (doubles (i * length R) V))
+        (value-divided i 0 by rest block omega divisor all_ small same some_ divides
+            (nothing ∙ sym (doubles-zero (i * length rest)))
+          ∙ ap (λ k. doubles (i * k) V) (sym long))
+    ∙ bit_xor_self (doubles (i * length R) V)
+
+-- The generator, for every number of check bytes in the tables: few enough to work them all out.
+
+unfoldable pub bytes : List ℕ → Bool
+bytes [] = true
+bytes (x ∷ xs) = ltb x 256 && bytes xs
+
+unfoldable pub good : (count : ℕ) → Bool
+good count =
+    let by = generator count count in
+    eqb (length by) count && bytes by
+    && all_below count (λ i. eqb (value i 0 by) (doubles (i * count) 1))
+
+pub all_good : all_below 4 (λ level. all_below 11 (λ version. good (checks level version))) ≡ true
+unfolding good generator stir scaled bit bytes value doubles double checks each
+all_good = refl

@@ -1,0 +1,166 @@
+-- What one more turn of each loop in the port does to a list.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use bit, blocks, byte, checks, double, doubles, each, half, head, held, long, short, shorts
+from Rattle.port.specs.Steps use divided, filled, framed, generator, scaled, slice, start, stir, sum, sums, times
+from Rattle.port.crate.proofs.Blocks use generator-length, start-next
+from Rattle.port.crate.proofs.Lists use each-next, each-same, length-each
+from Rattle.port.crate.proofs.Text use filled-half
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What the port reads from a list is what the spec reads.
+pub at_index : (list : List ℕ) (k value other : ℕ) → get_elem? list k ≡ some value → get_or list k other ≡ value
+at_index [] k value other is = grind is
+at_index (x ∷ list) zero value other is = grind is
+at_index (x ∷ list) (suc k) value other is = at_index list k value other is
+
+stir-suc : (factor i : ℕ) (rest by : List ℕ) → length by ≡ length rest → i < length rest
+    → stir factor (drop i rest) (drop i by)
+      ≡ bit_xor (get_or rest (suc i) 0) (times factor (get_or by i 0)) ∷ stir factor (drop (suc i) rest) (drop (suc i) by)
+unfolding stir
+stir-suc factor i [] by same less = absurd omega
+stir-suc factor i (r ∷ rest) [] same less = absurd (omega same)
+stir-suc factor zero (r ∷ rest) (b ∷ by) same less = refl
+stir-suc factor (suc i) (r ∷ rest) (b ∷ by) same less = stir-suc factor i rest by (omega same) (omega less)
+
+pub stir-next : (factor i : ℕ) (rest by : List ℕ) → length by ≡ length rest → i < length rest
+    → stir factor (drop i rest) (drop i by)
+      ≡ bit_xor (get_or rest (i + 1) 0) (times factor (get_or by i 0)) ∷ stir factor (drop (i + 1) rest) (drop (i + 1) by)
+stir-next factor i rest by same less =
+    let is : suc i ≡ i + 1 = omega in
+    stir-suc factor i rest by same less
+    ∙ λ t. bit_xor (get_or rest (is t) 0) (times factor (get_or by i 0)) ∷ stir factor (drop (is t) rest) (drop (is t) by)
+
+pub stir-over : (factor i : ℕ) (rest by : List ℕ) → length rest ≤ i → stir factor (drop i rest) (drop i by) ≡ []
+unfolding stir
+stir-over factor zero [] by past = refl
+stir-over factor (suc i) [] by past = refl
+stir-over factor zero (r ∷ rest) by past = absurd (omega past)
+stir-over factor (suc i) (r ∷ rest) [] past = none_left (drop i rest)
+  where
+    none_left : (list : List ℕ) → stir factor list [] ≡ []
+    none_left [] = refl
+    none_left (x ∷ list) = refl
+stir-over factor (suc i) (r ∷ rest) (b ∷ by) past = stir-over factor i rest by (omega past)
+
+-- One more byte of a block.
+divided-end : (by rest xs : List ℕ) (b : ℕ)
+    → divided by rest (xs ++ [ b ]) ≡ stir (bit_xor b (get_or (divided by rest xs) 0 0)) (divided by rest xs) by
+unfolding divided
+divided-end by rest [] b = refl
+divided-end by rest (x ∷ xs) b = divided-end by (stir (bit_xor x (get_or rest 0 0)) rest by) xs b
+
+pub divided-next : (by rest : List ℕ) (k : ℕ) (f : ℕ → ℕ)
+    → divided by rest (each (k + 1) f)
+      ≡ stir (bit_xor (f k) (get_or (divided by rest (each k f)) 0 0)) (divided by rest (each k f)) by
+divided-next by rest k f = ap (divided by rest) (each-next k f) ∙ divided-end by rest (each k f) (f k)
+
+pub first_rest : (by rest : List ℕ) (f : ℕ → ℕ) → divided by rest (each 0 f) ≡ rest
+unfolding divided each
+first_rest by rest f = refl
+
+-- One more bit, one more root and one more block.
+pub scaled-next : (n a b : ℕ) → scaled (n + 1) a b ≡ bit_xor (double (scaled n a b)) (cond (eqb (bit a (7 - n)) 1) b 0)
+unfolding scaled
+scaled-next n a b = let is : n + 1 ≡ suc n = omega in ap (λ k. scaled k a b) is
+
+pub generator-next : (count n : ℕ)
+    → generator count (n + 1) ≡ stir (doubles n 1) (generator count n) (generator count n)
+unfolding generator
+generator-next count n = let is : n + 1 ≡ suc n = omega in ap (generator count) is
+
+pub doubles-next : (n a : ℕ) → doubles (n + 1) a ≡ double (doubles n a)
+unfolding doubles
+doubles-next n a = let is : n + 1 ≡ suc n = omega in ap (λ k. doubles k a) is
+
+pub sums-next : (bytes : List ℕ) (level version block : ℕ)
+    → sums bytes level version (block + 1) ≡ sums bytes level version block ++ sum bytes level version block
+unfolding sums
+sums-next bytes level version block =
+    let is : block + 1 ≡ suc block = omega in ap (sums bytes level version) is
+
+pub sum-is : (bytes by : List ℕ) (level version block from many : ℕ) → level < 4 → version < 11
+    → by ≡ generator (checks level version) (checks level version) → from ≡ start level version block
+    → many ≡ long level version block
+    → divided by (each (length by) (λ _. 0)) (each many (λ i. get_or bytes (from + i) 0)) ≡ sum bytes level version block
+unfolding sum slice
+sum-is bytes by level version block from many one two is-by is-from is-many =
+    let count = checks level version in
+    let is-long : length by ≡ count = ap length is-by ∙ generator-length level version one two in
+    λ t. divided (is-by t) (each (is-long t) (λ _. 0)) (each (is-many t) (λ i. get_or bytes (is-from t + i) 0))
+
+-- The text with its length before it.
+pub framed-large : (version : ℕ) (text : List ℕ) → 10 ≤ version
+    → framed version text ≡ 4 ∷ length text / 256 ∷ length text % 256 ∷ text
+unfolding framed
+framed-large version text large = grind_qf
+
+pub framed-little : (version : ℕ) (text : List ℕ) → version < 10 → length text < 256
+    → framed version text ≡ 4 ∷ length text % 256 ∷ text
+unfolding framed
+framed-little version text less short_ =
+    let is : length text % 256 ≡ length text = omega short_ in
+    let no : ltb version 10 ≡ true = grind in
+    ap (λ b. cond b (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text)) no
+    ∙ λ t. 4 ∷ sym is t ∷ text
+
+pub length-framed : (version : ℕ) (text : List ℕ) → length (framed version text) ≡ head version + length text + 1
+unfolding framed head
+length-framed version text = go (ltb version 10)
+  where
+    go : (is : Bool)
+        → length (cond is (4 ∷ length text ∷ text) (4 ∷ length text / 256 ∷ length text % 256 ∷ text))
+          ≡ cond is 1 2 + length text + 1
+    go true = omega
+    go false = omega
+
+-- The frame as the port makes it.
+pub frame_made : (version : ℕ) (text start_ : List ℕ) → (version < 10 → length text < 256)
+    → ((10 ≤ version) × (start_ ≡ [ 4, length text / 256 ])) ⊎ ((version < 10) × (start_ ≡ [ 4 ]))
+    → (start_ ++ [ length text % 256 ]) ++ text ≡ framed version text
+frame_made version text start_ small (inl (large, is)) =
+    ap (λ list. (list ++ [ length text % 256 ]) ++ text) is ∙ sym (framed-large version text large)
+frame_made version text start_ small (inr (less, is)) =
+    ap (λ list. (list ++ [ length text % 256 ]) ++ text) is ∙ sym (framed-little version text less (small less))
+
+pub long-is : (level version block : ℕ)
+    → long level version block ≡ cond (ltb block (shorts level version)) (short level version) (short level version + 1)
+unfolding long
+long-is level version block = go (ltb block (shorts level version)) (short level version)
+  where
+    go : (is : Bool) (n : ℕ) → n + cond is 0 1 ≡ cond is n (n + 1)
+    go true n = omega
+    go false n = refl
+
+pub start-first : (level version : ℕ) → start level version 0 ≡ 0
+unfolding start
+start-first level version = omega
+
+pub start-more : (level version block : ℕ)
+    → start level version (block + 1) ≡ start level version block + long level version block
+start-more level version block =
+    let is : block + 1 ≡ suc block = omega in ap (start level version) is ∙ start-next level version block
+
+-- A byte of the data as the port makes it, before the end of the text and after it.
+pub filled-in : (version count i a b value : ℕ) (frame : List ℕ) → i ≤ head version + count
+    → value ≡ a % 16 * 16 + b / 16 → get_or frame i 0 ≡ a → get_or frame (i + 1) 0 ≡ b
+    → value ≡ filled version count frame i
+unfolding half
+filled-in version count i a b value frame inside is one two =
+    is ∙ (λ t. sym one t % 16 * 16 + sym two t / 16) ∙ sym (filled-half version count i frame inside)
+
+pub filled-out : (version count i used value : ℕ) (frame : List ℕ) → used ≡ head version + count → used < i
+    → (((i - used) % 2 ≡ 1) × (value ≡ 236)) ⊎ (((i - used) % 2 ≢ 1) × (value ≡ 17))
+    → value ≡ filled version count frame i
+unfolding filled
+filled-out version count i used value frame same past is =
+    subst (λ n. value ≡ cond (leb i n) (half frame i) (cond (eqb ((i - n) % 2) 1) 236 17)) same (go used past is)
+  where
+    go : (n : ℕ) → n < i → (((i - n) % 2 ≡ 1) × (value ≡ 236)) ⊎ (((i - n) % 2 ≢ 1) × (value ≡ 17))
+        → value ≡ cond (leb i n) (half frame i) (cond (eqb ((i - n) % 2) 1) 236 17)
+    go n past is = grind_qf

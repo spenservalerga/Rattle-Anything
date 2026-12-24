@@ -80,9 +80,10 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
     let mut ports = vec!["examples/ports/larger-rt"];
-    // The Game of Life, which Rattle proved too.
+    // The Game of Life and the QR code maker, which Rattle proved too.
     if has("python3") {
         ports.push("examples/ports/life-rt");
+        ports.push("examples/ports/qr-rt");
     }
     // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
     if has("go") {

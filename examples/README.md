@@ -6,6 +6,7 @@
 | [Life at full speed](#life-at-full-speed) | the same rules, 256 cells at a time, and a race against the first port | the port **yes**; the race **no** |
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
+| [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes | the port **yes**; the drawing **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -194,6 +195,49 @@ What it took:
   of those reads a byte past the end of the world, and still gives the right answer when you try it.
 - What isn't proved: that the land is pretty, the program that builds and draws, and the sizes in the table,
   which are measured. Change how land grows, and files from before no longer open as they were.
+
+## A QR code maker
+
+![Two QR codes that look alike. The proved port made the left one. In the right one's program, two digits are swapped, and readers can't read it](media/qr.png)
+
+```sh
+rattle-anything run --release examples/qr/main.rs "https://example.com/"      # draws it in the terminal
+```
+
+Point a phone at the left one: it opens this project. The right one comes from the same program with two digits
+swapped in one of 32 numbers, and neither zxing nor OpenCV can read it. That number is only used when a code of
+level M gets mask 7: 6 of the 2,249 short texts that we tried. All 288 recorded cases pass. One of the gate's 100
+fresh inputs happens to find it, and the proof always refuses it.
+
+Rattle checked [`qr-rt`](ports/qr-rt/src/lib.rt) for **every** text and every level:
+
+- **Whoever reads the code gets the text back**, byte for byte. The [spec](ports/qr-rt/specs/Standard.antt) has a
+  reader that follows the standard: it finds the size, the level and the mask, walks through the dots, puts the
+  blocks together and takes out the text.
+- **The code is the smallest that has room**, and there is none only if the text is too long or there is no such
+  level.
+- **What a camera looks for is in its place**: the large and small squares, the dotted lines, and the numbers that
+  say the level, the mask and the version.
+- **The check bytes add up** in every block, as the standard says. Readers use them to mend a code that is dirty or
+  torn.
+
+What it took:
+
+- Some 2,900 lines of [proofs](ports/qr-rt/proofs) with the comments. Three ideas carry them: dividing by the
+  right polynomial makes a block add up, the walk through the picture never comes to a dot twice, and every byte
+  comes back out of the place that it went into. The standard's tables have only 40 rows, so Rattle checks what
+  they say by going through all of them.
+
+What isn't proved:
+
+- That the spec is the standard. It was written from what the standard says, and we tried it: the original draws
+  the same picture as the Python library `qrcode` for each of the 320 sizes, levels and masks, and zxing and
+  OpenCV read what the port draws.
+- That a reader mends a damaged code. The proof ends where the check bytes add up.
+- Which of the eight masks is picked. Each gives a code that reads back, and the contract takes them all. The port
+  scores them as the original does, and the recorded cases compare that.
+- The program that draws the code, and your phone. It makes codes of up to 57 by 57 dots, and stores every text as
+  bytes, without the shorter forms for numbers and capital letters.
 
 ## A museum of famous bugs
 

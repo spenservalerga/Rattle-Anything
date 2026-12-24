@@ -1,0 +1,112 @@
+-- The walk through the picture never comes to the same dot twice.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use across, down
+from native.Bool use eqb, ltb
+from native.Nat use div-add-mod', mod-lt, mul-add-div_right
+from std.Bool use Bool, cond, true, false
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `y * wide + x` stands for one `x` and one `y`.
+pub one_place : (wide x y x' y' : ℕ) → x < wide → x' < wide → y * wide + x ≡ y' * wide + x' → (x ≡ x') × (y ≡ y')
+one_place wide x y x' y' small small' same = (omega (ap (λ n. n * wide) rows, same), rows)
+  where
+    pos_ : 0 < wide
+    pos_ = omega small
+    over : (a b : ℕ) → a < wide → (b * wide + a) / wide ≡ b
+    over a b less = grind (mul-add-div_right pos_ b a)
+    rows : y ≡ y'
+    rows = sym (over x y small) ∙ ap (λ n. n / wide) same ∙ over x' y' small'
+
+-- What step `i` is made of: a column of two, a row in it, and the right or the left dot.
+abbrev pub Parts : (half i c t r : ℕ) → Type 0
+Parts half i c t r = (i ≡ c * (2 * (2 * half + 1)) + (2 * t + r)) × (c < half) × (t < 2 * half + 1) × (r < 2)
+
+pub parts : (half i : ℕ) → i < (2 * half + 1) * (2 * half)
+    → Parts half i (i / (2 * (2 * half + 1))) (i % (2 * (2 * half + 1)) / 2) (i % 2)
+parts half i inside =
+    let two = 2 * (2 * half + 1) in
+    let c = i / two in
+    let m = i % two in
+    let whole : c * two + m ≡ i = div-add-mod' i two in
+    let small : m < two = mod-lt i {m = two} omega in
+    let few : c < half = below c half two (omega (whole, inside)) in
+    let odd : i % 2 ≡ m % 2 = omega (whole) in
+    (omega (whole, odd), few, omega small, omega)
+  where
+    below : (c half two : ℕ) → c * two < half * two → c < half
+    below c half two less = grind
+
+pub across_is : (half i c t r : ℕ) → 4 ≤ half → Parts half i c t r → i / (2 * (2 * half + 1)) ≡ c → i % 2 ≡ r
+    → ((across (2 * half + 1) i ≡ 2 * half - 2 * c - r) × (7 ≤ 2 * half - 2 * c - r))
+      ⊎ ((across (2 * half + 1) i + 1 ≡ 2 * half - 2 * c - r) × (2 * half - 2 * c - r < 7))
+unfolding across
+across_is half i c t r wide (_, few, _, bit_) is odd =
+    let first : 2 * half + 1 - 1 - 2 * (i / (2 * (2 * half + 1))) - i % 2 ≡ 2 * half - 2 * c - r = omega (is, odd) in
+    let some_ : 1 ≤ 2 * half - 2 * c - r = omega (few, bit_) in
+    go (2 * half + 1 - 1 - 2 * (i / (2 * (2 * half + 1))) - i % 2) first some_
+  where
+    go : (n : ℕ) → n ≡ 2 * half - 2 * c - r → 1 ≤ 2 * half - 2 * c - r
+        → ((cond (ltb n 7) (n - 1) n ≡ 2 * half - 2 * c - r) × (7 ≤ 2 * half - 2 * c - r))
+          ⊎ ((cond (ltb n 7) (n - 1) n + 1 ≡ 2 * half - 2 * c - r) × (2 * half - 2 * c - r < 7))
+    go n same some_ = grind
+
+
+even_part : (half i : ℕ) → i % (2 * (2 * half + 1)) % 2 ≡ i % 2
+even_part half i = grind (div-add-mod' i (2 * (2 * half + 1)))
+
+pub down_is : (half i c t r : ℕ) → Parts half i c t r → i / (2 * (2 * half + 1)) ≡ c
+    → i % (2 * (2 * half + 1)) / 2 ≡ t
+    → down (2 * half + 1) i ≡ cond (eqb (c % 2) 0) (2 * half - t) t
+unfolding down
+down_is half i c t r known is row =
+    (λ u. cond (eqb (is u % 2) 0) (2 * half + 1 - 1 - row u) (row u))
+    ∙ ap (λ n. cond (eqb (c % 2) 0) n t) (let same : 2 * half + 1 - 1 - t ≡ 2 * half - t = omega in same)
+
+pub down-small : (half i : ℕ) → i < (2 * half + 1) * (2 * half) → down (2 * half + 1) i < 2 * half + 1
+down-small half i inside =
+    let known = parts half i inside in
+    let two = 2 * (2 * half + 1) in
+    grind only (down_is half i (i / two) (i % two / 2) (i % 2) known refl refl, known.2)
+
+pub across-small : (half i : ℕ) → 4 ≤ half → i < (2 * half + 1) * (2 * half) → across (2 * half + 1) i < 2 * half + 1
+across-small half i wide inside =
+    let known = parts half i inside in
+    let two = 2 * (2 * half + 1) in
+    elim (across_is half i (i / two) (i % two / 2) (i % 2) wide known refl refl) [
+      | inl a ↦ omega a
+      | inr a ↦ omega a
+    ]
+
+row_back : (half c t t' : ℕ) → t < 2 * half + 1 → t' < 2 * half + 1
+    → cond (eqb (c % 2) 0) (2 * half - t) t ≡ cond (eqb (c % 2) 0) (2 * half - t') t' → t ≡ t'
+row_back half c t t' small small' same = grind
+
+-- Two steps that come to the same dot are the same step.
+pub once : (half i j : ℕ) → 4 ≤ half → i < (2 * half + 1) * (2 * half) → j < (2 * half + 1) * (2 * half)
+    → across (2 * half + 1) i ≡ across (2 * half + 1) j → down (2 * half + 1) i ≡ down (2 * half + 1) j → i ≡ j
+once half i j wide inside inside' same-x same-y =
+    let two = 2 * (2 * half + 1) in
+    let c = i / two in
+    let c' = j / two in
+    let t = i % two / 2 in
+    let t' = j % two / 2 in
+    let known = parts half i inside in
+    let known' = parts half j inside' in
+    let raw : 2 * half - 2 * c - i % 2 ≡ 2 * half - 2 * c' - j % 2 =
+      elim (across_is half i c t (i % 2) wide known refl refl) [
+        | inl a ↦ elim (across_is half j c' t' (j % 2) wide known' refl refl) [
+            | inl b ↦ omega (a, b, same-x)
+            | inr b ↦ absurd (omega (a, b, same-x))
+          ]
+        | inr a ↦ elim (across_is half j c' t' (j % 2) wide known' refl refl) [
+            | inl b ↦ absurd (omega (a, b, same-x))
+            | inr b ↦ omega (a, b, same-x)
+          ]
+      ] in
+    let column : c ≡ c' = omega (raw, known.1, known'.1, known.3, known'.3) in
+    let side_ : i % 2 ≡ j % 2 = omega (raw, known.1, known'.1, known.3, known'.3) in
+    let row : t ≡ t' = row_back half c t t' known.2 known'.2
+      (sym (down_is half i c t (i % 2) known refl refl) ∙ same-y ∙ down_is half j c' t' (j % 2) known' refl refl
+        ∙ ap (λ n. cond (eqb (n % 2) 0) (2 * half - t') t') (sym column)) in
+    known.0 ∙ (λ u. column u * two + (2 * row u + side_ u)) ∙ sym known'.0

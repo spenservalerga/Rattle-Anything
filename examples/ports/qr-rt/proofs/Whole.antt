@@ -1,0 +1,243 @@
+-- A picture with the right colors and the right bytes is one that a reader reads, and whose checks add up.
+from Prim.Native.Nat use bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use
+    Colored, Plain,
+    apart, bit, blocks, checks, color, corner, dark, data_of, dot, each, first, fits, fixed, format, head, held, large,
+    level_of, long, mask_of, number, numbered, off, part, read, remainder, room, said, side, small, smallest, stream,
+    text_of, value, version_of
+from Rattle.port.specs.Steps use Finished, blank, blank_dot, data_bytes, filled, framed, sums, word, words
+from Rattle.port.crate.proofs.Blocks use data_back, ends, sound
+from Rattle.port.crate.proofs.Lists use each-is, get_or-each, length-each
+from Rattle.port.crate.proofs.Picture use Drawn, drawn_whole, free, spot_inside, steps
+from Rattle.port.crate.proofs.Text use Counted, filled-small, framed-small, text_back
+from native.Bool use all_below, eqb, eqb-eq-true_iff, leb, ltb, of_all_below
+from native.List use get_or, get_or-eq_default, length, set
+from native.Nat use mul-add-div_right, mul-add-mod_self_right
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Right : (picture text : List ℕ) (version level mask : ℕ) → Type 0
+Right picture text version level mask =
+    Finished picture (words level version (data_bytes level version text)) version level mask
+
+-- Reading the level and the mask.
+abbrev says_right : (version level mask : ℕ) → Bool
+says_right version level mask =
+    let at : ℕ → ℕ = λ x. color version level mask x 8 in
+    let said = bit_xor (16 * at 0 + 8 * at 1 + 4 * at 2 + 2 * at 3 + at 4) 21 in
+    eqb version 0 || (eqb (bit_xor (said / 8) 1) level && eqb (said % 8) mask
+      && fixed version 0 8 && fixed version 1 8 && fixed version 2 8 && fixed version 3 8 && fixed version 4 8)
+
+says_all : all_below 11 (λ version. all_below 4 (λ level. all_below 8 (says_right version level))) ≡ true
+unfolding color corner small off apart dark large numbered number format remainder bit side fixed
+says_all = refl
+
+says : (version level mask : ℕ) → version < 11 → level < 4 → mask < 8 → says_right version level mask ≡ true
+says version level mask one two three =
+    of_all_below 8 (says_right version level)
+      (of_all_below 4 (λ level. all_below 8 (says_right version level))
+        (of_all_below 11 (λ version. all_below 4 (λ level. all_below 8 (says_right version level))) says_all version one)
+        level two)
+      mask three
+
+abbrev back_right : ℕ → Bool
+back_right version = eqb (version_of 10 (side version * side version)) version || eqb version 0
+
+version-back : all_below 11 back_right ≡ true
+unfolding version_of side
+version-back = refl
+
+pub version_found : (version : ℕ) → version < 11 → 0 < version → version_of 10 (side version * side version) ≡ version
+version_found version less some_ =
+    pick (version_of 10 (side version * side version)) version some_ (of_all_below 11 back_right version-back version less)
+  where
+    pick : (n version : ℕ) → 0 < version → (eqb n version || eqb version 0) ≡ true → n ≡ version
+    pick n version some_ is = grind_qf
+
+side-large : (version : ℕ) → 17 ≤ side version
+unfolding side
+side-large version = omega
+
+pub level_mask : (picture : List ℕ) (version level mask : ℕ) → version < 11 → 0 < version → level < 4 → mask < 8
+    → Colored picture version level mask
+    → (level_of picture version ≡ level) × (mask_of picture version ≡ mask)
+unfolding level_of mask_of said
+level_mask picture version level mask one some_ two three colored =
+    let is = says version level mask one two three in
+    let wide = side-large version in
+    let at : (x : ℕ) → x < 5 → fixed version x 8 ≡ true
+        → dot picture (side version) x 8 ≡ color version level mask x 8 =
+      λ x less is_fixed. colored x 8 (omega (less, wide)) (omega wide) is_fixed in
+    let (a, b, c, d, e, f, g) = open_ version _ _ _ _ _ _ _ some_ is in
+    let col : ℕ → ℕ = λ x. color version level mask x 8 in
+    let same : said picture version ≡ bit_xor (16 * col 0 + 8 * col 1 + 4 * col 2 + 2 * col 3 + col 4) 21 =
+      λ t. bit_xor (16 * at 0 omega c t + 8 * at 1 omega d t + 4 * at 2 omega e t + 2 * at 3 omega f t
+        + at 4 omega g t) 21 in
+    (ap (λ n. bit_xor (n / 8) 1) same ∙ (eqb-eq-true_iff _ _).0 a, ap (λ n. n % 8) same ∙ (eqb-eq-true_iff _ _).0 b)
+  where
+    open_ : (version : ℕ) (a b c d e f g : Bool) → 0 < version
+        → (eqb version 0 || (a && b && c && d && e && f && g)) ≡ true
+        → (a ≡ true) × (b ≡ true) × (c ≡ true) × (d ≡ true) × (e ≡ true) × (f ≡ true) × (g ≡ true)
+    open_ version a b c d e f g some_ is = grind_qf
+
+-- Whatever fits has a length that fits in its bytes.
+abbrev roomy_one : (level version : ℕ) → Bool
+roomy_one level version = ltb (held level version) 65536 && (leb 10 version || leb (held level version) 256)
+
+roomy : all_below 4 (λ level. all_below 11 (roomy_one level)) ≡ true
+unfolding held room blocks checks
+roomy = refl
+
+pub fitting : (level version count : ℕ) → level < 4 → version < 11 → fits level version count ≡ true
+    → (head version + count < held level version) × Counted version count
+unfolding fits
+fitting level version count one two is =
+    go (held level version) (head version) is 
+      (of_all_below 11 (roomy_one level) (of_all_below 4 (λ level. all_below 11 (roomy_one level)) roomy level one) version two)
+  where
+    go : (all_ first_ : ℕ) → ltb (first_ + count) all_ ≡ true
+        → (ltb all_ 65536 && (leb 10 version || leb all_ 256)) ≡ true
+        → (first_ + count < all_) × Counted version count
+    go all_ first_ is can = (grind_qf, (grind_qf, λ less. grind_qf))
+
+pub data-small : (level version : ℕ) (text : List ℕ) (k : ℕ) → ((k : ℕ) → get_or text k 0 < 256)
+    → Counted version (length text) → get_or (data_bytes level version text) k 0 < 256
+unfolding data_bytes
+data-small level version text k small counted =
+    let f = filled version (length text) (framed version text) in
+    elim (below (held level version)) [
+      | inl less ↦
+        subst (λ n. n < 256) (sym (get_or-each (held level version) f k less))
+          (filled-small version (length text) k (framed version text) (λ k. framed-small version text k small counted))
+      | inr past ↦
+        subst (λ n. n < 256)
+          (sym (get_or-eq_default (each (held level version) f) 0 (omega (past, length-each (held level version) f))))
+          omega
+    ]
+  where
+    below : (n : ℕ) → (k < n) ⊎ (n ≤ k)
+    below n = grind
+
+-- A reader reads the text.
+pub right_reads : (picture text : List ℕ) (version level mask : ℕ) → version < 11 → 0 < version → level < 4 → mask < 8
+    → ((k : ℕ) → get_or text k 0 < 256) → fits level version (length text) ≡ true
+    → Right picture text version level mask → read picture ≡ some text
+unfolding read words data_bytes
+right_reads picture text version level mask one some_ two three small fits_ (long, _, colored, is) =
+    let (inside, counted) = fitting level version (length text) two one fits_ in
+    let bytes = data_bytes level version text in
+    let f = filled version (length text) (framed version text) in
+    let which : version_of 10 (length picture) ≡ version = ap (version_of 10) long ∙ version_found version one some_ in
+    let (level-is, mask-is) = level_mask picture version level mask one some_ two three colored in
+    let all_ : data_of (stream picture version mask) level version (blocks level version) ≡ each (held level version) f =
+      data_back (stream picture version mask) bytes (sums bytes level version (blocks level version)) level version
+        (blocks level version) two one omega is
+      ∙ ap (λ n. each n (λ i. get_or bytes i 0)) (ends level version two one)
+      ∙ sym (each-is bytes (held level version) (λ i. get_or bytes i 0) (length-each (held level version) f)
+          (λ i less. refl)) in
+    let zero_not : eqb version 0 ≡ false = grind in
+    (λ t. cond (eqb (which t) 0) none
+      (text_of (which t) (data_of (stream picture (which t) (mask_of picture (which t))) (level_of picture (which t))
+        (which t) (blocks (level_of picture (which t)) (which t)))))
+    ∙ (λ t. cond (zero_not t) none
+      (text_of version (data_of (stream picture version (mask-is t)) (level-is t) version (blocks (level-is t) version))))
+    ∙ ap (text_of version) all_
+    ∙ text_back version (held level version) text (λ k. framed-small version text k small counted) inside
+
+-- Every block's checks add up.
+pub right_sound : (picture text : List ℕ) (version level mask block i : ℕ) → version < 11 → level < 4
+    → block < blocks level version → i < checks level version → ((k : ℕ) → get_or text k 0 < 256)
+    → fits level version (length text) ≡ true → Right picture text version level mask
+    → value i 0 (part (stream picture version mask) level version block
+          (long level version block + checks level version)) ≡ 0
+unfolding words
+right_sound picture text version level mask block i one two three four small fits_ (long, _, colored, is) =
+    sound (stream picture version mask) (data_bytes level version text) level version block i two one three four
+      (λ k. data-small level version text k small (fitting level version (length text) two one fits_).1) is
+
+-- The blank picture.
+pub blank-dot : (version level mask x y : ℕ) → x < side version → y < side version
+    → dot (blank version level mask) (side version) x y
+      ≡ cond (fixed version x y) (color version level mask x y) 0
+unfolding dot blank blank_dot
+blank-dot version level mask x y one other =
+    let size = side version in
+    let some_ : 0 < size = omega one in
+    let row : (y * size + x) / size ≡ y = grind (mul-add-div_right some_ y x) in
+    let column : (y * size + x) % size ≡ x = grind (mul-add-mod_self_right y size x) in
+    get_or-each (size * size) (blank_dot version level mask) (y * size + x) (spot_inside size x y one other)
+    ∙ λ t. cond (fixed version (column t) (row t)) (color version level mask (column t) (row t)) 0
+
+-- Dots stay plain.
+dark-small : (is : Bool) → dark is < 2
+unfolding dark
+dark-small true = omega
+dark-small false = omega
+
+bit-small : (n i : ℕ) → bit n i < 2
+unfolding bit
+bit-small n i = omega
+
+either : (is : Bool) (a b : ℕ) → a < 2 → b < 2 → cond is a b < 2
+either true a b one other = one
+either false a b one other = other
+
+color-small : (version level mask x y : ℕ) → color version level mask x y < 2
+unfolding color
+color-small version level mask x y =
+    let say = format level mask in
+    let size = side version in
+    let at = cond (ltb x 6) (3 * x + (y - (size - 11))) (3 * y + (x - (size - 11))) in
+    let column = cond (ltb y 6) (bit say y)
+      (cond (ltb y 9) (bit say (y - 1)) (cond (eqb y (size - 8)) 1 (bit say (y + 15 - size)))) in
+    let row = cond (ltb x 6) (bit say (14 - x)) (cond (eqb x 7) (bit say 8) (bit say (size - 1 - x))) in
+    let column-small : column < 2 =
+      either (ltb y 6) (bit say y) (cond (ltb y 9) (bit say (y - 1)) (cond (eqb y (size - 8)) 1 (bit say (y + 15 - size))))
+        (bit-small say y)
+        (either (ltb y 9) (bit say (y - 1)) (cond (eqb y (size - 8)) 1 (bit say (y + 15 - size))) (bit-small say (y - 1))
+          (either (eqb y (size - 8)) 1 (bit say (y + 15 - size)) omega (bit-small say (y + 15 - size)))) in
+    let row-small : row < 2 =
+      either (ltb x 6) (bit say (14 - x)) (cond (eqb x 7) (bit say 8) (bit say (size - 1 - x))) (bit-small say (14 - x))
+        (either (eqb x 7) (bit say 8) (bit say (size - 1 - x)) (bit-small say 8) (bit-small say (size - 1 - x))) in
+    let ring = large (min (apart 3 x) (apart (size - 4) x)) (min (apart 3 y) (apart (size - 4) y)) in
+    let square = not (eqb (max (off version x) (off version y)) 1) in
+    let line = dark (eqb ((x + y) % 2) 0) in
+    let four = cond (numbered version x y) (bit (number version) at) (cond (eqb x 8) column row) in
+    let three = cond (eqb x 6 || eqb y 6) line four in
+    either (corner version 0 x y) (dark ring) (cond (small version x y) (dark square) three) (dark-small ring)
+      (either (small version x y) (dark square) three (dark-small square)
+        (either (eqb x 6 || eqb y 6) line four (dark-small (eqb ((x + y) % 2) 0))
+          (either (numbered version x y) (bit (number version) at) (cond (eqb x 8) column row)
+            (bit-small (number version) at) (either (eqb x 8) column row column-small row-small))))
+
+pub blank-plain : (version level mask : ℕ) → Plain (blank version level mask)
+unfolding blank blank_dot
+blank-plain version level mask i =
+    elim (below (side version * side version)) [
+      | inl less ↦
+        subst (λ n. n < 2) (sym (get_or-each (side version * side version) (blank_dot version level mask) i less))
+          (either (fixed version (i % side version) (i / side version))
+            (color version level mask (i % side version) (i / side version)) 0
+            (color-small version level mask (i % side version) (i / side version)) omega)
+      | inr past ↦
+        subst (λ n. n < 2)
+          (sym (get_or-eq_default (blank version level mask) 0
+            (omega (past, length-each (side version * side version) (blank_dot version level mask)))))
+          omega
+    ]
+  where
+    below : (n : ℕ) → (i < n) ⊎ (n ≤ i)
+    below n = grind
+
+pub plain-set : (picture : List ℕ) (p v : ℕ) → v < 2 → Plain picture → Plain (set picture p v)
+plain-set picture p v small plain i = go picture p i (λ i. plain i)
+  where
+    go : (list : List ℕ) (p i : ℕ) → Plain list → get_or (set list p v) i 0 < 2
+    go [] p i plain = omega
+    go (x ∷ list) zero zero plain = small
+    go (x ∷ list) zero (suc i) plain = plain (suc i)
+    go (x ∷ list) (suc p) zero plain = plain 0
+    go (x ∷ list) (suc p) (suc i) plain = go list p i (λ i. plain (suc i))

@@ -1,0 +1,18 @@
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌/◌
+from std.List use List, [], ◌∷◌
+
+-- The check bytes, in the field of 256 numbers where adding is `bit_xor`.
+
+-- `a` times 2.
+unfoldable pub double : (a : ℕ) → ℕ
+double a = bit_xor (a * 2) (a / 128 * 0x11D)
+
+-- `a` times 2, `times` times.
+unfoldable pub doubles : (times a : ℕ) → ℕ
+doubles zero a = a
+doubles (suc times) a = double (doubles times a)
+
+-- A block as a polynomial, the first byte the highest coefficient, and its value at `2 ^ power`.
+unfoldable pub value : (power so_far : ℕ) (block : List ℕ) → ℕ
+value power so_far [] = so_far
+value power so_far (byte ∷ rest) = value power (bit_xor (doubles power so_far) byte) rest

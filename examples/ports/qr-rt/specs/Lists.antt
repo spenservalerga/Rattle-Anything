@@ -1,0 +1,11 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌, ◌^◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- The numbers from `f 0` up to `f (n - 1)`.
+unfoldable pub each : (n : ℕ) (f : ℕ → ℕ) → List ℕ
+each zero f = []
+each (suc n) f = each n f ++ [ f n ]
+
+-- Bit `i` of a number.
+unfoldable pub bit : (n i : ℕ) → ℕ
+bit n i = n / 2 ^ i % 2

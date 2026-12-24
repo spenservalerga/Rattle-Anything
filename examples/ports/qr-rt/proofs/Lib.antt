@@ -1,0 +1,935 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub mod Blocks
+pub mod Field
+pub mod Last
+pub mod Lists
+pub mod Picture
+pub mod Sizes
+pub mod Steps
+pub mod Text
+pub mod Walk
+pub mod Whole
+
+from Rattle.port.crate.needs use
+    apart-returns-goal,
+    bit-returns-goal,
+    blank-loop-i-init-goal,
+    blank-loop-i-preserved-goal,
+    blank-returns-goal,
+    blocks-returns-clause-is-goal,
+    checks-returns-clause-is-goal,
+    color-bit-else-x-eq7-requires-goal,
+    color-bit-requires-goal,
+    color-number-requires-goal,
+    color-overflow_sub-result-else-x-lt6-2-goal,
+    color-overflow_sub-result-else-y-size-goal,
+    color-overflow_sub-result-then-x-lt6-goal,
+    color-returns-goal,
+    corner-returns-goal,
+    data_bytes-cast-len-goal,
+    data_bytes-in_bounds-value-2-goal,
+    data_bytes-in_bounds-value-goal,
+    data_bytes-loop-i-init-goal,
+    data_bytes-loop-i-preserved-goal,
+    data_bytes-returns-goal,
+    double-cast-result-goal,
+    double-returns-goal,
+    drawn-in_bounds-value-goal,
+    drawn-loop-i-init-goal,
+    drawn-loop-i-preserved-goal,
+    drawn-overflow_sub-right-3-goal,
+    drawn-overflow_sub-x-goal,
+    drawn-returns-goal,
+    fits-returns-goal,
+    fixed-returns-goal,
+    format-returns-goal,
+    from_data-overflow_add-result-else-k-least-goal,
+    from_data-returns-clause-inside-goal,
+    from_data-returns-clause-is-goal,
+    from_data-start-else-k-least-requires-goal,
+    from_sums-returns-clause-inside-goal,
+    from_sums-returns-clause-is-goal,
+    generator-loop-i-init-goal,
+    generator-loop-i-preserved-goal,
+    generator-loop-n-init-goal,
+    generator-loop-n-preserved-goal,
+    head-returns-clause-is-goal,
+    held-overflow_sub-result-goal,
+    held-returns-clause-is-goal,
+    number-returns-goal,
+    numbered-returns-goal,
+    off-returns-goal,
+    qr-drawn-best-requires-goal,
+    qr-drawn-next-requires-goal,
+    qr-loop-version-preserved-goal,
+    qr-returns-clause-checks-goal,
+    qr-returns-clause-colors-goal,
+    qr-returns-clause-reads-goal,
+    qr-returns-clause-size-goal,
+    qr-returns-then-level-gt3-clause-size-goal,
+    qr-returns-then-version-gt10-clause-size-goal,
+    qr-words-words-requires-goal,
+    room-returns-clause-is-goal,
+    short-overflow_sub-result-goal,
+    short-returns-clause-is-goal,
+    shorts-returns-clause-is-goal,
+    side-returns-clause-is-goal,
+    small-returns-goal,
+    start-returns-clause-is-goal,
+    stir-loop-i-preserved-goal,
+    stir-returns-goal,
+    sum-loop-i-init-goal,
+    sum-loop-i-preserved-goal,
+    sum-loop-k-init-goal,
+    sum-loop-k-preserved-goal,
+    sums-loop-block-init-goal,
+    sums-loop-block-preserved-goal,
+    sums-overflow_add-from-goal,
+    sums-sum-requires-goal,
+    times-loop-n-init-goal,
+    times-loop-n-preserved-goal,
+    turned-returns-goal,
+    words-in_bounds-value-goal,
+    words-loop-k-init-goal,
+    words-loop-k-preserved-goal,
+    words-returns-goal
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.port.specs use
+    apart, bit, corner, double, fits, fixed, head, held, numbered, off, short, shorts, side, small, turned
+from Rattle.port.specs.Steps use from_data, from_sums, slice, start, times, word, words
+from Rattle.port.crate.proofs.Blocks use length-sums
+from Rattle.port.crate.proofs.Field use length-stir
+from Rattle.port.crate.proofs.Whole use fitting
+use Rattle.port.specs as specs
+from Rattle.port.crate.proofs.Last use
+    Answer, Going, answer, answer_colors, answer_reads, answer_size, answer_sound, column-fits, first-found, first-next, first-none, going_fixed, going_free, going_none, going_whole,
+    length-data, length-words, small_items, smallest-is, smallest-none, spot-inside
+from Rattle.port.crate.proofs.Picture use bit_of, spot, steps
+from Rattle.port.crate.proofs.Whole use level_mask, right_reads, right_sound
+from Rattle.port.specs use Colored, Plain, Sound, across, down, mask_of, smallest, value
+from Rattle.port.specs.Steps use Finished
+from native.List use get_or-eq_default
+from Rattle.port.specs.Steps use blank, blank_dot, data_bytes, filled, divided, framed, generator, scaled, stir, sum, sums
+from Rattle.port.crate.proofs.Lists use each-next, length-each
+from Rattle.port.crate.proofs.Sizes use
+    block_counts, check_counts, checks-fit, double-inside, formats, format-is, held-few, from_data-inside, from_sums-inside, numbers-are, rooms,
+    share-fits, slice-inside
+from Rattle.port.crate.proofs.Steps use
+    filled-in, filled-out, at_index, divided-next, doubles-next, first_rest, frame_made, generator-next, length-framed, long-is,
+    scaled-next, stir-next, start-first, start-more, stir-over,
+    sum-is, sums-next
+from Rattle.port.specs use color, dark, large, blocks, checks, doubles, each, format, long, number, room
+from Rattle.core.specs.Traits.Clone use all_equal
+
+pub ruleset default_tactic = (auto, with_elements, append-nil, append_assoc)
+
+pub side-returns-clause-is {𝓁} : side-returns-clause-is-goal {𝓁}
+unfolding side
+side-returns-clause-is known = refl
+
+pub head-returns-clause-is {𝓁} : head-returns-clause-is-goal {𝓁}
+unfolding head
+head-returns-clause-is known = grind_qf
+
+pub double-returns {𝓁} : double-returns-goal {𝓁}
+unfolding double
+double-returns known = λ t. double (known.wide.is t)
+
+pub apart-returns {𝓁} : apart-returns-goal {𝓁}
+unfolding apart
+apart-returns known = grind_qf
+
+pub off-returns {𝓁} : off-returns-goal {𝓁}
+unfolding off
+off-returns known = grind_qf
+
+pub corner-returns {𝓁} : corner-returns-goal {𝓁}
+unfolding corner
+corner-returns known = grind_qf
+
+pub small-returns {𝓁} : small-returns-goal {𝓁}
+unfolding small
+small-returns known = grind_qf
+
+pub numbered-returns {𝓁} : numbered-returns-goal {𝓁}
+unfolding numbered
+numbered-returns known = grind_qf
+
+pub fixed-returns {𝓁} : fixed-returns-goal {𝓁}
+unfolding fixed
+fixed-returns known = grind_qf
+
+pub bit-returns {𝓁} : bit-returns-goal {𝓁}
+unfolding bit
+bit-returns known = refl
+
+pub turned-returns {𝓁} : turned-returns-goal {𝓁}
+unfolding turned
+turned-returns known = grind_qf
+
+pub fits-returns {𝓁} : fits-returns-goal {𝓁}
+unfolding fits
+fits-returns known = grind_qf
+
+pub held-returns-clause-is {𝓁} : held-returns-clause-is-goal {𝓁}
+unfolding held
+held-returns-clause-is known = grind_qf
+
+pub short-returns-clause-is {𝓁} : short-returns-clause-is-goal {𝓁}
+unfolding short
+short-returns-clause-is known = grind_qf
+
+pub shorts-returns-clause-is {𝓁} : shorts-returns-clause-is-goal {𝓁}
+unfolding shorts
+shorts-returns-clause-is known = grind_qf
+
+pub start-returns-clause-is {𝓁} : start-returns-clause-is-goal {𝓁}
+unfolding start
+start-returns-clause-is known = grind_qf
+
+pub from_data-returns-clause-is {𝓁} : from_data-returns-clause-is-goal {𝓁}
+unfolding from_data
+from_data-returns-clause-is known = grind_qf
+
+pub from_sums-returns-clause-is {𝓁} : from_sums-returns-clause-is-goal {𝓁}
+unfolding from_sums
+from_sums-returns-clause-is known = grind_qf
+
+pub room-returns-clause-is {𝓁} : room-returns-clause-is-goal {𝓁}
+unfolding room
+room-returns-clause-is known = sym (at_index rooms known.args.version _ 0 known.element-table.is)
+
+pub checks-returns-clause-is {𝓁} : checks-returns-clause-is-goal {𝓁}
+unfolding checks
+checks-returns-clause-is known = sym (at_index check_counts (11 * known.args.level + known.args.version) _ 0 known.element-table.is)
+
+pub blocks-returns-clause-is {𝓁} : blocks-returns-clause-is-goal {𝓁}
+unfolding blocks
+blocks-returns-clause-is known = sym (at_index block_counts (11 * known.args.level + known.args.version) _ 0 known.element-table.is)
+
+pub format-returns {𝓁} : format-returns-goal {𝓁}
+format-returns known =
+    sym (at_index formats (8 * known.args.level + known.args.mask) _ 0 known.element-table.is)
+    ∙ format-is known.args.level known.args.mask known.requires.0 known.requires.1
+
+pub held-overflow_sub-result {𝓁} : held-overflow_sub-result-goal {𝓁}
+held-overflow_sub-result known =
+    let (one, two) = known.requires in
+    let level = known.args.level in
+    let version = known.args.version in
+    let product : known.blocks.result * known.checks.result ≡ blocks level version * checks level version =
+      λ t. known.blocks.ensures.is t * known.checks.ensures.is t in
+    omega (checks-fit level version one (omega two), known.room.ensures.is, product)
+
+pub short-overflow_sub-result {𝓁} : short-overflow_sub-result-goal {𝓁}
+short-overflow_sub-result known =
+    let (one, some_, two) = known.requires in
+    let level = known.args.level in
+    let version = known.args.version in
+    let share : known.room.result / known.blocks.result ≡ room version / blocks level version =
+      λ t. known.room.ensures.is t / known.blocks.ensures.is t in
+    omega (share-fits level version one (omega two) some_, known.checks.ensures.is, share)
+
+pub double-cast-result {𝓁} : double-cast-result-goal {𝓁}
+unfolding double
+double-cast-result known =
+    let is : bit_xor (known.wide.result * 2) (known.wide.result / 128 * 285) ≡ double known.args.a =
+      λ t. double (known.wide.is t) in
+    omega (double-inside known.args.a known.ranges.a, is)
+
+pub times-loop-n-init {𝓁} : times-loop-n-init-goal {𝓁}
+unfolding scaled
+times-loop-n-init known = (omega, refl)
+
+pub times-loop-n-preserved {𝓁} : times-loop-n-preserved-goal {𝓁}
+unfolding bit
+times-loop-n-preserved known =
+    let (inside, so_far) = known.loop-n.invariant in
+    let a = known.args.a in
+    let b = known.args.b in
+    let n = known.loop-n.n in
+    let more : known.if-a-eq1.more ≡ cond (eqb (bit a (7 - n)) 1) b 0 = grind_qf in
+    (omega (known.loop-n-test.is, known.n.is),
+      known.out.is ∙ (λ t. bit_xor ((known.double.ensures.value ∙ ap double so_far) t) (more t))
+      ∙ sym (scaled-next n a b) ∙ ap (λ n. scaled n a b) (sym known.n.is))
+
+pub stir-returns {𝓁} : stir-returns-goal {𝓁}
+stir-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    sym (append-nil known.loop-i.out)
+    ∙ ap (λ list. known.loop-i.out ++ list)
+        (sym (stir-over known.args.factor known.loop-i.i known.args.rest.now known.args.by.now
+          (omega (known.loop-i-test.is, known.len.ensures.value))))
+    ∙ so_far
+
+pub generator-loop-i-init {𝓁} : generator-loop-i-init-goal {𝓁}
+unfolding each
+generator-loop-i-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub generator-loop-i-preserved {𝓁} : generator-loop-i-preserved-goal {𝓁}
+generator-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let f : ℕ → ℕ = λ i. cond (eqb (i + 1) known.args.count) 1 0 in
+    let value : known.if-count-eq1.value ≡ f known.loop-i.i = grind_qf in
+    (omega (known.loop-i-test.is, known.i.is),
+      known.push.ensures.value ∙ (λ t. so_far t ++ [ value t ]) ∙ sym (each-next known.loop-i.i f)
+      ∙ ap (λ n. each n f) (sym known.i.is))
+
+pub generator-loop-n-init {𝓁} : generator-loop-n-init-goal {𝓁}
+unfolding generator doubles
+generator-loop-n-init known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let whole : known.loop-i.i ≡ known.args.count = omega (inside, known.loop-i-test.is) in
+    (omega, so_far ∙ ap (λ n. each n (λ i. cond (eqb (i + 1) known.args.count) 1 0)) whole, refl)
+
+pub generator-loop-n-preserved {𝓁} : generator-loop-n-preserved-goal {𝓁}
+generator-loop-n-preserved known =
+    let (inside, so_far, root) = known.loop-n.invariant in
+    let count = known.args.count in
+    let n = known.loop-n.n in
+    (omega (known.loop-n-test.is, known.n.is),
+      known.stir-out.ensures.value
+      ∙ (λ t. stir (root t) ((known.deref.ensures.value ∙ so_far) t) ((known.deref-2.ensures.value ∙ so_far) t))
+      ∙ sym (generator-next count n) ∙ ap (generator count) (sym known.n.is),
+      known.double-root.ensures.value ∙ ap double root ∙ sym (doubles-next n 1)
+      ∙ ap (λ n. doubles n 1) (sym known.n.is))
+
+pub stir-loop-i-preserved {𝓁} : stir-loop-i-preserved-goal {𝓁}
+stir-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let rest = known.args.rest.now in
+    let by = known.args.by.now in
+    let factor = known.args.factor in
+    let i = known.loop-i.i in
+    let less : i < length rest = omega (known.loop-i-test.is, known.len-2.ensures.value) in
+    let next : known.if-len-gt1.next ≡ get_or rest (i + 1) 0 =
+      elim known.if-len-gt1.branch [
+        | inl way ↦ way.next-is ∙ sym (at_index rest (i + 1) way.element-rest.value 0 way.element-rest.is)
+        | inr way ↦ way.next-is
+            ∙ sym (get_or-eq_default rest 0 (omega (way.if-len-gt1.is, known.len-3.ensures.value)))
+      ] in
+    let value : bit_xor known.if-len-gt1.next known.times.result ≡ bit_xor (get_or rest (i + 1) 0) (times factor (get_or by i 0)) =
+      λ t. bit_xor (next t) ((known.times.ensures.value
+        ∙ ap (times factor) (sym (at_index by i known.element-by.value 0 known.element-by.is))) t) in
+    let step : stir factor (drop i rest) (drop i by)
+        ≡ bit_xor (get_or rest (i + 1) 0) (times factor (get_or by i 0)) ∷ stir factor (drop (i + 1) rest) (drop (i + 1) by) =
+      stir-next factor i rest by known.requires less in
+    (omega (less, known.i.is),
+      (λ t. (known.push.ensures.value ∙ λ s. known.loop-i.out ++ [ value s ]) t
+        ++ stir factor (drop (known.i.is t) rest) (drop (known.i.is t) by))
+      ∙ append_assoc known.loop-i.out _ _
+      ∙ ap (λ list. known.loop-i.out ++ list) (sym step) ∙ so_far)
+
+pub sum-loop-i-init {𝓁} : sum-loop-i-init-goal {𝓁}
+unfolding each
+sum-loop-i-init known = (omega, known.with_capacity-rest.ensures.value)
+
+pub sum-loop-i-preserved {𝓁} : sum-loop-i-preserved-goal {𝓁}
+sum-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let f : ℕ → ℕ = λ _. 0 in
+    (omega (known.loop-i-test.is, known.i.is, known.len-2.ensures.value),
+      known.push.ensures.value ∙ (λ t. so_far t ++ [ 0 ]) ∙ sym (each-next known.loop-i.i f)
+      ∙ ap (λ n. each n f) (sym known.i.is))
+
+pub sum-loop-k-init {𝓁} : sum-loop-k-init-goal {𝓁}
+unfolding divided each
+sum-loop-k-init known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let whole : known.loop-i.i ≡ length known.args.by.now =
+      omega (inside, known.loop-i-test.is, known.len-2.ensures.value) in
+    let is : known.loop-i.rest ≡ each (length known.args.by.now) (λ _. 0) =
+      so_far ∙ ap (λ n. each n (λ _. 0)) whole in
+    (omega, ap length is ∙ length-each (length known.args.by.now) (λ _. 0), is)
+
+pub sum-loop-k-preserved {𝓁} : sum-loop-k-preserved-goal {𝓁}
+sum-loop-k-preserved known =
+    let (inside, same, so_far) = known.loop-k.invariant in
+    let by = known.args.by.now in
+    let rest = known.loop-k.rest in
+    let k = known.loop-k.k in
+    let f : ℕ → ℕ = λ i. get_or known.args.bytes.now (known.args.from + i) 0 in
+    let none_yet = each (length by) (λ _. 0) in
+    let first : known.if-len-gt0.first ≡ get_or rest 0 0 =
+      elim known.if-len-gt0.branch [
+        | inl way ↦ way.first-is
+            ∙ sym (at_index way.deref-first.result.now 0 way.element-value.value 0 way.element-value.is)
+            ∙ ap (λ list. get_or list 0 0) way.deref-first.ensures.value
+        | inr way ↦ way.first-is
+            ∙ sym (get_or-eq_default rest 0 (omega (way.if-len-gt0.is, known.len-3.ensures.value)))
+      ] in
+    let byte : known.element-bytes.value ≡ f k =
+      sym (at_index known.args.bytes.now (known.args.from + k) known.element-bytes.value 0 known.element-bytes.is) in
+    let is : known.stir-rest.result ≡ stir (bit_xor (f k) (get_or rest 0 0)) rest by =
+      known.stir-rest.ensures.value ∙ λ t. stir (bit_xor (byte t) (first t)) (known.deref.ensures.value t) by in
+    (omega (known.loop-k-test.is, known.k.is),
+      ap length is ∙ length-stir (bit_xor (f k) (get_or rest 0 0)) rest by (sym same) ∙ same,
+      is ∙ (λ t. stir (bit_xor (f k) (get_or (so_far t) 0 0)) (so_far t) by) ∙ sym (divided-next by none_yet k f)
+      ∙ ap (λ n. divided by none_yet (each n f)) (sym known.k.is))
+
+pub sums-loop-block-init {𝓁} : sums-loop-block-init-goal {𝓁}
+unfolding sums
+sums-loop-block-init known =
+    (omega, sym (start-first known.args.level known.args.version), known.new-out.ensures.value)
+
+pub sums-sum-requires {𝓁} : sums-sum-requires-goal {𝓁}
+sums-sum-requires known =
+    let (one, _, two, all_) = known.requires in
+    let (_, from, _) = known.loop-block.invariant in
+    let level = known.args.level in
+    let version = known.args.version in
+    let block = known.loop-block.block in
+    let less : block < blocks level version = omega (known.loop-block-test.is, known.blocks-turns.ensures.is) in
+    let long_ : known.if-block-few.long ≡ long level version block = grind_qf (long-is level version block) in
+    omega (slice-inside level version block one (omega two) less, from, long_, all_)
+
+pub sums-overflow_add-from {𝓁} : sums-overflow_add-from-goal {𝓁}
+sums-overflow_add-from known =
+    let (one, _, two, all_) = known.requires in
+    let (_, from, _) = known.loop-block.invariant in
+    let level = known.args.level in
+    let version = known.args.version in
+    let block = known.loop-block.block in
+    let less : block < blocks level version = omega (known.loop-block-test.is, known.blocks-turns.ensures.is) in
+    let long_ : known.if-block-few.long ≡ long level version block = grind_qf (long-is level version block) in
+    omega (slice-inside level version block one (omega two) less, from, long_, all_, known.ranges.bytes-length)
+
+pub sums-loop-block-preserved {𝓁} : sums-loop-block-preserved-goal {𝓁}
+sums-loop-block-preserved known =
+    let (one, _, two, all_) = known.requires in
+    let (inside, from, so_far) = known.loop-block.invariant in
+    let level = known.args.level in
+    let version = known.args.version in
+    let block = known.loop-block.block in
+    let bytes = known.args.bytes.now in
+    let long_ : known.if-block-few.long ≡ long level version block = grind_qf (long-is level version block) in
+    let by : known.deref.result.now ≡ specs.steps.generator (checks level version) (checks level version) =
+      known.deref.ensures.value ∙ known.generator-by.ensures.value
+      ∙ λ t. specs.steps.generator (known.checks-count.ensures.is t) (known.checks-count.ensures.is t) in
+    let one_sum : known.deref-2.result.now ≡ sum bytes level version block =
+      known.deref-2.ensures.value ∙ known.sum.ensures.value
+      ∙ sum-is bytes known.deref.result.now level version block known.loop-block.from known.if-block-few.long one
+          (omega two) by from long_ in
+    let (clones, are, is) = known.extend_from_slice.ensures.value in
+    (omega (known.loop-block-test.is, known.block.is),
+      known.from.is ∙ (λ t. from t + long_ t) ∙ sym (start-more level version block)
+      ∙ ap (start level version) (sym known.block.is),
+      is ∙ (λ t. so_far t ++ (all_equal (λ _ _ path. path) known.deref-2.result.now clones are ∙ one_sum) t)
+      ∙ sym (sums-next bytes level version block) ∙ ap (sums bytes level version) (sym known.block.is))
+
+pub data_bytes-cast-len {𝓁} : data_bytes-cast-len-goal {𝓁}
+data_bytes-cast-len known =
+    let (one, _, two, fits_) = known.requires in
+    let (_, (few, _)) = fitting known.args.level known.args.version (length known.args.text.now) one (omega two) fits_ in
+    omega (few, known.len-then-version-ge10.ensures.value)
+
+pub data_bytes-loop-i-init {𝓁} : data_bytes-loop-i-init-goal {𝓁}
+unfolding each
+data_bytes-loop-i-init known =
+    let (one, _, two, fits_) = known.requires in
+    let version = known.args.version in
+    let text = known.args.text.now in
+    let (_, (_, fewer)) = fitting known.args.level version (length text) one (omega two) fits_ in
+    let first : known.borrow-push.new ≡ [ 4 ] =
+      known.push.ensures.value ∙ ap (λ list. list ++ [ 4 ]) known.with_capacity-frame.ensures.value in
+    let (clones, are, is) = known.extend_from_slice.ensures.value in
+    let count = known.len-2.ensures.value in
+    (omega,
+      is ∙ (λ t. (known.push-2.ensures.value ∙ λ s. known.if-version-ge10.frame ++ [ count s % 256 ]) t
+          ++ all_equal (λ _ _ path. path) text clones are t)
+      ∙ frame_made version text known.if-version-ge10.frame fewer
+          (elim known.if-version-ge10.branch [
+            | inl way ↦ inl (way.if-version-ge10.is,
+                way.frame-is ∙ way.push-then-version-ge10.ensures.value
+                ∙ λ t. first t ++ [ way.len-then-version-ge10.ensures.value t / 256 ])
+            | inr way ↦ inr (way.if-version-ge10.is, way.frame-is ∙ first)
+          ]),
+      known.with_capacity-out.ensures.value)
+
+pub data_bytes-in_bounds-value {𝓁} : data_bytes-in_bounds-value-goal {𝓁}
+data_bytes-in_bounds-value known =
+    let (_, frame, _) = known.loop-i.invariant in
+    omega (ap length (known.deref-next.ensures.value ∙ frame), length-framed known.args.version known.args.text.now,
+      known.used.is, known.head.ensures.is, known.len-3.ensures.value, known.if-i-used-then-i-used.is)
+
+pub data_bytes-in_bounds-value-2 {𝓁} : data_bytes-in_bounds-value-2-goal {𝓁}
+data_bytes-in_bounds-value-2 known =
+    let (_, frame, _) = known.loop-i.invariant in
+    omega (ap length (known.deref.ensures.value ∙ frame), length-framed known.args.version known.args.text.now,
+      known.used.is, known.head.ensures.is, known.len-3.ensures.value, known.if-i-used.is)
+
+pub data_bytes-loop-i-preserved {𝓁} : data_bytes-loop-i-preserved-goal {𝓁}
+data_bytes-loop-i-preserved known =
+    let (inside, frame, so_far) = known.loop-i.invariant in
+    let version = known.args.version in
+    let text = known.args.text.now in
+    let i = known.loop-i.i in
+    let list = framed version text in
+    let f = filled version (length text) list in
+    let used : known.used.result ≡ head version + length text =
+      known.used.is ∙ λ t. known.head.ensures.is t + known.len-3.ensures.value t in
+    let value : known.if-i-used.byte ≡ f i = 
+      elim known.if-i-used.branch [
+        | inl way ↦ way.byte-is
+            ∙ filled-in version (length text) i way.element-value.value way.if-i-used-then-i-used.next way.byte.result list
+                (omega (way.if-i-used.is, used)) way.byte.is
+                (ap (λ list. get_or list i 0) (sym (way.deref.ensures.value ∙ frame))
+                  ∙ at_index way.deref.result.now i way.element-value.value 0 way.element-value.is)
+                (elim way.if-i-used-then-i-used.branch [
+                  | inl more ↦ ap (λ list. get_or list (i + 1) 0) (sym (more.deref-next.ensures.value ∙ frame))
+                      ∙ at_index more.deref-next.result.now (i + 1) more.element-value.value 0 more.element-value.is
+                      ∙ sym more.next-is
+                  | inr more ↦ get_or-eq_default list 0
+                        (omega (length-framed version text, more.if-i-used-then-i-used.is, used))
+                      ∙ sym more.next-is
+                ])
+        | inr way ↦ way.byte-is
+            ∙ filled-out version (length text) i known.used.result way.if-i-eq1.byte list used way.if-i-used.is
+                (elim way.if-i-eq1.branch [
+                  | inl more ↦ inl (more.if-i-eq1.is, more.byte-is)
+                  | inr more ↦ inr (more.if-i-eq1.is, more.byte-is)
+                ])
+      ] in
+    (omega (known.loop-i-test.is, known.i.is), frame,
+      known.push-3.ensures.value ∙ (λ t. so_far t ++ [ value t ]) ∙ sym (each-next i f)
+      ∙ ap (λ n. each n f) (sym known.i.is))
+
+pub data_bytes-returns {𝓁} : data_bytes-returns-goal {𝓁}
+unfolding data_bytes
+data_bytes-returns known =
+    let (inside, _, so_far) = known.loop-i.invariant in
+    let whole : known.loop-i.i ≡ held known.args.level known.args.version =
+      omega (inside, known.loop-i-test.is, known.held-total.ensures.is) in
+    so_far
+    ∙ ap (λ n. each n (filled known.args.version (length known.args.text.now)
+        (framed known.args.version known.args.text.now))) whole
+
+pub from_sums-returns-clause-inside {𝓁} : from_sums-returns-clause-inside-goal {𝓁}
+unfolding from_sums
+from_sums-returns-clause-inside known =
+    let (one, _, two, past, less) = known.requires in
+    let level = known.args.level in
+    let version = known.args.version in
+    let is : known.m.result % known.blocks-turns.result * known.checks.result + known.m.result / known.blocks-turns.result
+        ≡ from_sums level version known.args.k =
+      λ t. let m = (known.m.is ∙ λ s. known.args.k - known.held.ensures.is s) t in
+        m % known.blocks-turns.ensures.is t * known.checks.ensures.is t + m / known.blocks-turns.ensures.is t in
+    omega (from_sums-inside level version known.args.k one (omega two) past less, is)
+
+pub number-returns {𝓁} : number-returns-goal {𝓁}
+number-returns known = grind_qf numbers-are
+
+pub color-number-requires {𝓁} : color-number-requires-goal {𝓁}
+unfolding numbered
+color-number-requires known = grind_qf
+
+pub color-overflow_sub-result-then-x-lt6 {𝓁} : color-overflow_sub-result-then-x-lt6-goal {𝓁}
+unfolding numbered
+color-overflow_sub-result-then-x-lt6 known = grind_qf
+
+pub color-overflow_sub-result-else-x-lt6-2 {𝓁} : color-overflow_sub-result-else-x-lt6-2-goal {𝓁}
+unfolding numbered
+color-overflow_sub-result-else-x-lt6-2 known = grind_qf
+
+pub color-bit-requires {𝓁} : color-bit-requires-goal {𝓁}
+unfolding numbered
+color-bit-requires known = grind_qf
+
+pub color-overflow_sub-result-else-y-size {𝓁} : color-overflow_sub-result-else-y-size-goal {𝓁}
+unfolding fixed corner
+color-overflow_sub-result-else-y-size known = grind_qf
+
+pub color-bit-else-x-eq7-requires {𝓁} : color-bit-else-x-eq7-requires-goal {𝓁}
+unfolding fixed corner
+color-bit-else-x-eq7-requires known = grind_qf
+
+pub color-returns {𝓁} : color-returns-goal {𝓁}
+unfolding color dark large
+color-returns known = grind_qf
+
+pub from_data-overflow_add-result-else-k-least {𝓁} : from_data-overflow_add-result-else-k-least-goal {𝓁}
+from_data-overflow_add-result-else-k-least known =
+    let (one, _, two, less) = known.requires in
+    let few : known.args.k ≤ 346 = omega (held-few known.args.level known.args.version one (omega two), less) in
+    let all_ : known.shorts-few.result + (known.args.k - known.short-least.result * known.blocks-turns.result) ≤ 354 =
+      omega (few, known.shorts-few.ensures.small) in
+    grind (auto, all_)
+
+pub from_data-start-else-k-least-requires {𝓁} : from_data-start-else-k-least-requires-goal {𝓁}
+from_data-start-else-k-least-requires known =
+    let (one, some_, two, less) = known.requires in
+    (one, some_, two,
+      omega (held-few known.args.level known.args.version one (omega two), less, known.shorts-few.ensures.small))
+
+pub from_data-returns-clause-inside {𝓁} : from_data-returns-clause-inside-goal {𝓁}
+unfolding from_data
+from_data-returns-clause-inside known =
+    let (one, _, two, less) = known.requires in
+    let is : known.if-k-least.value ≡ from_data known.args.level known.args.version known.args.k = grind_qf in
+    omega (from_data-inside known.args.level known.args.version known.args.k one (omega two) less, is)
+
+pub words-loop-k-init {𝓁} : words-loop-k-init-goal {𝓁}
+unfolding each
+words-loop-k-init known = (omega, known.with_capacity-out.ensures.value)
+
+pub words-in_bounds-value {𝓁} : words-in_bounds-value-goal {𝓁}
+words-in_bounds-value known =
+    let (one, _, two, _) = known.requires in
+    omega (known.from_sums.ensures.inside, ap length known.deref-byte.ensures.value,
+      ap length known.sums-after.ensures.value,
+      length-sums known.args.bytes.now known.args.level known.args.version (blocks known.args.level known.args.version)
+        one (omega two))
+
+pub words-loop-k-preserved {𝓁} : words-loop-k-preserved-goal {𝓁}
+unfolding word
+words-loop-k-preserved known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let level = known.args.level in
+    let version = known.args.version in
+    let bytes = known.args.bytes.now in
+    let k = known.loop-k.k in
+    let after = known.sums-after.result in
+    let f = word bytes after level version in
+    let value : known.if-k-data.byte ≡ f k =
+      elim known.if-k-data.branch [
+        | inl way ↦
+          let here : ltb k (held level version) ≡ true = grind_qf (way.if-k-data.is, known.held-data.ensures.is) in
+          way.byte-is ∙ sym (at_index bytes way.from_data.result way.element-bytes.value 0 way.element-bytes.is)
+          ∙ ap (λ i. get_or bytes i 0) way.from_data.ensures.is
+          ∙ ap (λ b. cond b (get_or bytes (from_data level version k) 0) (get_or after (from_sums level version k) 0))
+              (sym here)
+        | inr way ↦
+          let past : ltb k (held level version) ≡ false = grind_qf (way.if-k-data.is, known.held-data.ensures.is) in
+          way.byte-is
+          ∙ sym (at_index way.deref-byte.result.now way.from_sums.result way.element-value.value 0 way.element-value.is)
+          ∙ (λ t. get_or (way.deref-byte.ensures.value t) (way.from_sums.ensures.is t) 0)
+          ∙ ap (λ b. cond b (get_or bytes (from_data level version k) 0) (get_or after (from_sums level version k) 0))
+              (sym past)
+      ] in
+    (omega (known.loop-k-test.is, known.k.is, known.room-2.ensures.is),
+      known.push.ensures.value ∙ (λ t. so_far t ++ [ value t ]) ∙ sym (each-next k f)
+      ∙ ap (λ n. each n f) (sym known.k.is))
+
+pub words-returns {𝓁} : words-returns-goal {𝓁}
+unfolding words
+words-returns known =
+    let (inside, so_far) = known.loop-k.invariant in
+    let level = known.args.level in
+    let version = known.args.version in
+    let whole : known.loop-k.k ≡ room version = omega (inside, known.loop-k-test.is, known.room-2.ensures.is) in
+    so_far ∙ λ t. each (whole t) (word known.args.bytes.now (known.sums-after.ensures.value t) level version)
+
+pub blank-loop-i-init {𝓁} : blank-loop-i-init-goal {𝓁}
+unfolding each
+blank-loop-i-init known = (omega, known.with_capacity-dots.ensures.value)
+
+pub blank-loop-i-preserved {𝓁} : blank-loop-i-preserved-goal {𝓁}
+unfolding blank_dot
+blank-loop-i-preserved known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let value : known.if-fixed.value ≡ blank_dot known.args.version known.args.level known.args.mask known.loop-i.i =
+      grind_qf in
+    (omega (known.loop-i-test.is, known.i.is),
+      known.push.ensures.value ∙ (λ t. so_far t ++ [ value t ])
+      ∙ sym (each-next known.loop-i.i (blank_dot known.args.version known.args.level known.args.mask))
+      ∙ ap (λ n. each n (blank_dot known.args.version known.args.level known.args.mask)) (sym known.i.is))
+
+pub blank-returns {𝓁} : blank-returns-goal {𝓁}
+unfolding blank
+blank-returns known =
+    let (inside, so_far) = known.loop-i.invariant in
+    let size = known.side-size.ensures.is in
+    let whole : known.loop-i.i ≡ known.side-size.result * known.side-size.result = omega (inside, known.loop-i-test.is) in
+    so_far
+    ∙ ap (λ n. each n (blank_dot known.args.version known.args.level known.args.mask))
+        (whole ∙ λ t. size t * size t)
+
+pub drawn-loop-i-init {𝓁} : drawn-loop-i-init-goal {𝓁}
+drawn-loop-i-init known =
+    subst (λ list. Going list known.args.words.now known.args.version known.args.level known.args.mask 0 0)
+      (sym known.blank-dots.ensures.value)
+      (going_none known.args.words.now known.args.version known.args.level known.args.mask)
+
+pub drawn-overflow_sub-right-3 {𝓁} : drawn-overflow_sub-right-3-goal {𝓁}
+drawn-overflow_sub-right-3 known =
+    let size = known.side-size.ensures.is in
+    let less : known.loop-i.i < steps known.args.version =
+      subst (λ n. known.loop-i.i < n * (n - 1)) size known.loop-i-test.is in
+    (column-fits known.args.version known.loop-i.i known.side-size.result size less).0
+
+pub drawn-overflow_sub-x {𝓁} : drawn-overflow_sub-x-goal {𝓁}
+drawn-overflow_sub-x known =
+    let size = known.side-size.ensures.is in
+    let less : known.loop-i.i < steps known.args.version =
+      subst (λ n. known.loop-i.i < n * (n - 1)) size known.loop-i-test.is in
+    omega ((column-fits known.args.version known.loop-i.i known.side-size.result size less).1, known.right.is)
+
+pub qr-returns-then-level-gt3-clause-size {𝓁} : qr-returns-then-level-gt3-clause-size-goal {𝓁}
+qr-returns-then-level-gt3-clause-size known =
+    smallest-none known.args.level (length known.args.text.now) known.if-level-gt3.is
+
+pub qr-loop-version-preserved {𝓁} : qr-loop-version-preserved-goal {𝓁}
+qr-loop-version-preserved known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let n = length known.args.text.now in
+    let version = known.loop-version.version in
+    let over : fits known.level.result version n ≡ false =
+      ap (fits known.level.result version) (sym known.len.ensures.value) ∙ sym known.fits.ensures.value
+      ∙ known.if-not-fits.is in
+    (omega known.version.is, omega (known.version.is, known.if-version-le10.is),
+      so_far ∙ first-next known.level.result version n known.if-version-le10.is over
+      ∙ ap (λ v. specs.first (11 - v) known.level.result v n) (sym known.version.is))
+
+pub qr-returns-then-version-gt10-clause-size {𝓁} : qr-returns-then-version-gt10-clause-size-goal {𝓁}
+qr-returns-then-version-gt10-clause-size known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let n = length known.args.text.now in
+    let level = known.level.is in
+    smallest-is known.args.level n (omega known.if-level-gt3.is) ∙ ap (λ l. specs.first 10 l 1 n) (sym level)
+    ∙ so_far ∙ first-none known.level.result known.loop-version.version n known.if-version-gt10.is
+
+pub qr-words-words-requires {𝓁} : qr-words-words-requires-goal {𝓁}
+qr-words-words-requires known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    (omega (known.level.is, known.if-level-gt3.is), some_, known.if-version-gt10.is,
+      ap length (known.deref.ensures.value ∙ known.data_bytes.ensures.value)
+      ∙ length-data known.level.result known.loop-version.version known.args.text.now)
+
+pub qr-drawn-best-requires {𝓁} : qr-drawn-best-requires-goal {𝓁}
+qr-drawn-best-requires known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    (some_, known.if-version-gt10.is, omega (known.level.is, known.if-level-gt3.is), omega,
+      ap length (known.deref-2.ensures.value ∙ known.words-words.ensures.value)
+      ∙ length-words known.level.result known.loop-version.version known.deref.result.now)
+
+pub qr-drawn-next-requires {𝓁} : qr-drawn-next-requires-goal {𝓁}
+qr-drawn-next-requires known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    (some_, known.if-version-gt10.is, omega (known.level.is, known.if-level-gt3.is), known.loop-mask-test.is,
+      ap length (known.deref-4.ensures.value ∙ known.words-words.ensures.value)
+      ∙ length-words known.level.result known.loop-version.version known.deref.result.now)
+
+-- The dot that a step of the drawing loop comes to.
+column_is : (size i right x : ℕ) → right ≡ size - 1 - 2 * (i / (2 * size)) - i % 2
+    → ((right < 7) × (x ≡ right - 1)) ⊎ ((7 ≤ right) × (x ≡ right)) → x ≡ across size i
+unfolding across
+column_is size i right x is way =
+    pick right way ∙ λ t. cond (ltb (is t) 7) (is t - 1) (is t)
+  where
+    pick : (right : ℕ) → ((right < 7) × (x ≡ right - 1)) ⊎ ((7 ≤ right) × (x ≡ right))
+        → x ≡ cond (ltb right 7) (right - 1) right
+    pick right way = grind_qf
+
+row_is : (size i row y : ℕ) → row ≡ i % (2 * size) / 2
+    → ((i / (2 * size) % 2 ≡ 0) × (y ≡ size - 1 - row)) ⊎ ((i / (2 * size) % 2 ≢ 0) × (y ≡ row)) → y ≡ down size i
+unfolding down
+row_is size i row y is way =
+    pick (i / (2 * size) % 2) way ∙ λ t. cond (eqb (i / (2 * size) % 2) 0) (size - 1 - is t) (is t)
+  where
+    pick : (turn : ℕ) → ((turn ≡ 0) × (y ≡ size - 1 - row)) ⊎ ((turn ≢ 0) × (y ≡ row))
+        → y ≡ cond (eqb turn 0) (size - 1 - row) row
+    pick turn way = grind_qf
+
+pub drawn-in_bounds-value {𝓁} : drawn-in_bounds-value-goal {𝓁}
+drawn-in_bounds-value known =
+    let args = known.args in
+    let i = known.loop-i.i in
+    let size = known.side-size.ensures.is in
+    let less : i < steps args.version = subst (λ n. i < n * (n - 1)) size known.loop-i-test.is in
+    let x = column_is known.side-size.result i known.right.result known.if-right-lt7.x known.right.is
+      (elim known.if-right-lt7.branch [
+        | inl way ↦ inl (way.if-right-lt7.is, way.x-is ∙ way.x.is)
+        | inr way ↦ inr (way.if-right-lt7.is, way.x-is)
+      ]) in
+    let y = row_is known.side-size.result i known.row.result known.if-i-eq0.y known.row.is
+      (elim known.if-i-eq0.branch [
+        | inl way ↦ inl (way.if-i-eq0.is, way.y-is ∙ way.y.is)
+        | inr way ↦ inr (way.if-i-eq0.is, way.y-is)
+      ]) in
+    let place : known.if-i-eq0.y * known.side-size.result + known.if-right-lt7.x ≡ spot args.version i =
+      λ t. (y ∙ ap (λ n. down n i) size) t * size t + (x ∙ ap (λ n. across n i) size) t in
+    let there : spot args.version i < length known.loop-i.dots =
+      spot-inside args.version args.level args.mask i known.loop-i.n known.loop-i.dots args.words.now less
+        known.loop-i.invariant in
+    omega (place, there, ap length known.deref_mut.ensures.before)
+
+pub drawn-loop-i-preserved {𝓁} : drawn-loop-i-preserved-goal {𝓁}
+unfolding dark bit_of
+drawn-loop-i-preserved known =
+    let args = known.args in
+    let words = args.words.now in
+    let version = args.version in
+    let i = known.loop-i.i in
+    let n = known.loop-i.n in
+    let size = known.side-size.ensures.is in
+    let less : i < steps version = subst (λ n. i < n * (n - 1)) size known.loop-i-test.is in
+    let x : known.if-right-lt7.x ≡ across (side version) i =
+      column_is known.side-size.result i known.right.result known.if-right-lt7.x known.right.is
+        (elim known.if-right-lt7.branch [
+          | inl way ↦ inl (way.if-right-lt7.is, way.x-is ∙ way.x.is)
+          | inr way ↦ inr (way.if-right-lt7.is, way.x-is)
+        ])
+      ∙ ap (λ n. across n i) size in
+    let y : known.if-i-eq0.y ≡ down (side version) i =
+      row_is known.side-size.result i known.row.result known.if-i-eq0.y known.row.is
+        (elim known.if-i-eq0.branch [
+          | inl way ↦ inl (way.if-i-eq0.is, way.y-is ∙ way.y.is)
+          | inr way ↦ inr (way.if-i-eq0.is, way.y-is)
+        ])
+      ∙ ap (λ n. down n i) size in
+    let place : known.if-i-eq0.y * known.side-size.result + known.if-right-lt7.x ≡ spot version i =
+      λ t. y t * size t + x t in
+    let is_fixed : fixed version (across (side version) i) (down (side version) i) ≡ known.fixed.result =
+      (λ t. fixed version (sym x t) (sym y t)) ∙ sym known.fixed.ensures.value in
+    let next = sym known.i.is in
+    elim known.if-not-fixed.branch [
+      | inl way ↦
+        let byte : way.if-n-len.byte ≡ get_or words (n / 8) 0 =
+          elim way.if-n-len.branch [
+            | inl more ↦ more.byte-is
+                ∙ sym (at_index words (n / 8) more.element-words.value 0 more.element-words.is)
+            | inr more ↦ more.byte-is
+                ∙ sym (get_or-eq_default words 0 (omega (more.if-n-len.is, way.len.ensures.value)))
+          ] in
+        let bit_is : way.bit.result ≡ bit_of words n =
+          way.bit.ensures.value ∙ ap (λ b. bit b (7 - n % 8)) byte in
+        let turned_is : way.turned.result ≡ turned args.mask (across (side version) i) (down (side version) i) =
+          way.turned.ensures.value ∙ λ t. turned args.mask (x t) (y t) in
+        let turn : way.if-turned.turn ≡ dark (turned args.mask (across (side version) i) (down (side version) i)) =
+          elim way.if-turned.branch [
+            | inl more ↦ more.turn-is ∙ ap dark (sym more.if-turned.is ∙ turned_is)
+            | inr more ↦ more.turn-is ∙ ap dark (sym more.if-turned.is ∙ turned_is)
+          ] in
+        let made : known.if-not-fixed.dots ≡ set known.loop-i.dots (spot version i)
+            (bit_xor (bit_of words n) (dark (turned args.mask (across (side version) i) (down (side version) i)))) =
+          way.dots-is ∙ sym way.deref_mut.ensures.after ∙ way.end-value
+          ∙ λ t. set (way.deref_mut.ensures.before t) (place t) (bit_xor (bit_is t) (turn t)) in
+        subst (λ k. Going known.if-not-fixed.dots words version args.level args.mask k known.if-not-fixed.n) next
+          (subst (λ m. Going known.if-not-fixed.dots words version args.level args.mask (i + 1) m)
+            (sym (way.n-is ∙ way.n.is))
+            (going_free known.loop-i.dots known.if-not-fixed.dots words version args.level args.mask i n less
+              (is_fixed ∙ way.if-not-fixed.is) made known.loop-i.invariant))
+      | inr way ↦
+        subst (λ k. Going known.if-not-fixed.dots words version args.level args.mask k known.if-not-fixed.n) next
+          (subst (λ m. Going known.if-not-fixed.dots words version args.level args.mask (i + 1) m) (sym way.n-is)
+            (subst (λ dots. Going dots words version args.level args.mask (i + 1) n) (sym way.dots-is)
+              (going_fixed known.loop-i.dots words version args.level args.mask i n less
+                (is_fixed ∙ way.if-not-fixed.is) known.loop-i.invariant)))
+    ]
+
+pub drawn-returns {𝓁} : drawn-returns-goal {𝓁}
+drawn-returns known =
+    let args = known.args in
+    let (some_, most, _, _, many) = known.requires in
+    going_whole known.loop-i.dots args.words.now args.version args.level args.mask known.loop-i.i known.loop-i.n
+      (omega most) many (small_items args.words.now known.ranges.words-items)
+      (subst (λ n. n * (n - 1) ≤ known.loop-i.i) known.side-size.ensures.is known.loop-i-test.is)
+      known.loop-i.invariant
+
+-- The contract.
+
+some_is : {A : Type 0} (a b : A) → Path (Option A) (Some a) (Some b) → a ≡ b
+some_is a b is = grind is
+
+pub qr-returns-clause-size {𝓁} : qr-returns-clause-size-goal {𝓁}
+qr-returns-clause-size known =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let (_, (mask, two, finished)) = known.loop-mask.invariant in
+    let level = known.level.result in
+    let version = known.loop-version.version in
+    let text = known.args.text.now in
+    let enough : fits level version (length text) ≡ true =
+      elim known.not-then-version-le10.branch [
+        | inl way ↦ absurd (omega (way.if-version-le10.is, known.if-version-gt10.is))
+        | inr way ↦ ap (fits level version) (sym way.len.ensures.value) ∙ sym way.fits.ensures.value ∙ way.if-not-fits.is
+      ] in
+    let is : Answer known.loop-mask.best text known.args.level =
+      subst (Answer known.loop-mask.best text) known.level.is
+        (answer known.loop-mask.best text known.words-words.result level version mask known.if-version-gt10.is some_
+          (omega (known.level.is, known.if-level-gt3.is)) two so_far enough
+          (known.words-words.ensures.value
+            ∙ ap (words level version) (known.deref.ensures.value ∙ known.data_bytes.ensures.value))
+          finished) in
+    answer_size known.loop-mask.best text known.args.level is
+
+pub qr-returns-clause-reads {𝓁} : qr-returns-clause-reads-goal {𝓁}
+qr-returns-clause-reads known picture same =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let (_, (mask, two, finished)) = known.loop-mask.invariant in
+    let level = known.level.result in
+    let version = known.loop-version.version in
+    let text = known.args.text.now in
+    let enough : fits level version (length text) ≡ true =
+      elim known.not-then-version-le10.branch [
+        | inl way ↦ absurd (omega (way.if-version-le10.is, known.if-version-gt10.is))
+        | inr way ↦ ap (fits level version) (sym way.len.ensures.value) ∙ sym way.fits.ensures.value ∙ way.if-not-fits.is
+      ] in
+    let is : Answer known.loop-mask.best text known.args.level =
+      subst (Answer known.loop-mask.best text) known.level.is
+        (answer known.loop-mask.best text known.words-words.result level version mask known.if-version-gt10.is some_
+          (omega (known.level.is, known.if-level-gt3.is)) two so_far enough
+          (known.words-words.ensures.value
+            ∙ ap (words level version) (known.deref.ensures.value ∙ known.data_bytes.ensures.value))
+          finished) in
+    ap specs.read (sym (some_is known.loop-mask.best picture same))
+    ∙ answer_reads known.loop-mask.best text known.args.level (small_items text known.ranges.text-items) is
+
+pub qr-returns-clause-colors {𝓁} : qr-returns-clause-colors-goal {𝓁}
+qr-returns-clause-colors known picture same =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let (_, (mask, two, finished)) = known.loop-mask.invariant in
+    let level = known.level.result in
+    let version = known.loop-version.version in
+    let text = known.args.text.now in
+    let enough : fits level version (length text) ≡ true =
+      elim known.not-then-version-le10.branch [
+        | inl way ↦ absurd (omega (way.if-version-le10.is, known.if-version-gt10.is))
+        | inr way ↦ ap (fits level version) (sym way.len.ensures.value) ∙ sym way.fits.ensures.value ∙ way.if-not-fits.is
+      ] in
+    let is : Answer known.loop-mask.best text known.args.level =
+      subst (Answer known.loop-mask.best text) known.level.is
+        (answer known.loop-mask.best text known.words-words.result level version mask known.if-version-gt10.is some_
+          (omega (known.level.is, known.if-level-gt3.is)) two so_far enough
+          (known.words-words.ensures.value
+            ∙ ap (words level version) (known.deref.ensures.value ∙ known.data_bytes.ensures.value))
+          finished) in
+    answer_colors picture text known.args.level
+      (subst (λ dots. Answer dots text known.args.level) (some_is known.loop-mask.best picture same) is)
+
+pub qr-returns-clause-checks {𝓁} : qr-returns-clause-checks-goal {𝓁}
+qr-returns-clause-checks known picture same =
+    let (some_, most, so_far) = known.loop-version.invariant in
+    let (_, (mask, two, finished)) = known.loop-mask.invariant in
+    let level = known.level.result in
+    let version = known.loop-version.version in
+    let text = known.args.text.now in
+    let enough : fits level version (length text) ≡ true =
+      elim known.not-then-version-le10.branch [
+        | inl way ↦ absurd (omega (way.if-version-le10.is, known.if-version-gt10.is))
+        | inr way ↦ ap (fits level version) (sym way.len.ensures.value) ∙ sym way.fits.ensures.value ∙ way.if-not-fits.is
+      ] in
+    let is : Answer known.loop-mask.best text known.args.level =
+      subst (Answer known.loop-mask.best text) known.level.is
+        (answer known.loop-mask.best text known.words-words.result level version mask known.if-version-gt10.is some_
+          (omega (known.level.is, known.if-level-gt3.is)) two so_far enough
+          (known.words-words.ensures.value
+            ∙ ap (words level version) (known.deref.ensures.value ∙ known.data_bytes.ensures.value))
+          finished) in
+    answer_sound picture text known.args.level (small_items text known.ranges.text-items)
+      (subst (λ dots. Answer dots text known.args.level) (some_is known.loop-mask.best picture same) is)

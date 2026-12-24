@@ -208,11 +208,9 @@ pub fn undefined_specs(dir: &Path) -> Result<Vec<Finding>> {
             if let Some(stem) = f.file_stem() {
                 modules.insert(stem.to_string_lossy().to_string());
             }
-            for line in std::fs::read_to_string(&f)?.lines() {
-                if let Some(name) = defined_name(line) {
-                    defined.insert(name);
-                }
-            }
+            let text = std::fs::read_to_string(&f)?;
+            defined.extend(text.lines().filter_map(defined_name));
+            defined.extend(passed_on(&text));
         }
     }
     for d in std::fs::read_dir(dir.join("specs"))
@@ -306,6 +304,34 @@ fn defined_name(line: &str) -> Option<String> {
         return None;
     }
     Some(name)
+}
+
+/// The names that a file of AnTT passes on from other modules: `a` and `c` in `pub from M use a, b as c`,
+/// whose list can go on over the next lines.
+fn passed_on(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let statement = line.strip_prefix("unfoldable ").unwrap_or(line);
+        let Some(statement) = statement.strip_prefix("pub from ") else {
+            continue;
+        };
+        let mut statement = statement.to_string();
+        while let Some(more) = lines.next_if(|l| l.starts_with([' ', '\t'])) {
+            statement.push(' ');
+            statement.push_str(more.trim());
+        }
+        let Some((_, names)) = statement.split_once(" use ") else {
+            continue;
+        };
+        for name in names.split(',') {
+            let name = name.rsplit_once(" as ").map_or(name, |(_, alias)| alias);
+            if !name.trim().is_empty() {
+                out.push(name.trim().to_string());
+            }
+        }
+    }
+    out
 }
 
 fn rel(p: &Path, base: &Path) -> String {
@@ -1030,6 +1056,19 @@ mod tests {
         assert_eq!(
             defined_name("from Prim.Native.Nat use suc, zero").as_deref(),
             None
+        );
+    }
+
+    #[test]
+    fn names_that_a_spec_passes_on_count_as_defined() {
+        assert_eq!(
+            passed_on(
+                "pub from native.List use get_or\n\
+                 unfoldable pub from Rattle.port.specs.Standard use\n    read, side as wide,\n    room\n\
+                 from Prim.Native.Nat use suc\n\
+                 pub mod Lists\n"
+            ),
+            ["get_or", "read", "wide", "room"]
         );
     }
 

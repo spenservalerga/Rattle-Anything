@@ -8,6 +8,7 @@ output shown is what the command printed. Long lines are cut, which `...` marks,
 added, and the waits are shortened.
 """
 
+import io
 import lzma
 import os
 import shutil
@@ -372,6 +373,41 @@ def bugs(tool, work):
     still(tool, "bugs", "bugs rattle/average-rt", lines[: lines.index("## What should the port do there?")])
 
 
+def qr_picture(tool, program, scale):
+    """The code of this project's address, which has level M and mask 7."""
+    p = subprocess.run(
+        [tool, "run", "--release", program, "https://github.com/spenservalerga/Rattle-Anything/", "M", "--pgm", str(scale)],
+        check=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    return Image.open(io.BytesIO(p.stdout)).convert("RGB")
+
+
+def qr(tool, work):
+    folder = work / "typo"
+    folder.mkdir()
+    shutil.copy(EXAMPLES / "qr/main.rs", folder)
+    port = (EXAMPLES / "ports/qr-rt/src/lib.rt").read_text()
+    assert port.count("0x4AA0") == 1
+    (folder / "qr.rt").write_text(port.replace("0x4AA0", "0x4A0A"))
+    right, wrong = (qr_picture(tool, p, 9) for p in (EXAMPLES / "qr/main.rs", folder / "main.rs"))
+    w, h = right.size
+    gap, top = 16, 64
+    f = Image.new("RGB", (w * 2 + gap * 3, h + top + gap), BACK)
+    d = ImageDraw.Draw(f)
+    for x, picture, colour, title, line in (
+        (gap, right, GREEN, "The proved port", "Every text reads back as it was."),
+        (gap * 2 + w, wrong, RED, "0x4AA0 became 0x4A0A", "Can't be read. Refused."),
+    ):
+        d.text((x, 9), title, colour, font(18, bold=True))
+        d.text((x, 35), line, INK, font(15))
+        f.paste(picture, (x, top))
+    path = HERE / "qr.png"
+    f.quantize(32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
+    print(f"{path.name}: {path.stat().st_size // 1024} KB")
+
+
 def snake(tool, work):
     """Takes about three minutes on four cores."""
     run(tool, "run", "--release", EXAMPLES / "snake/main.rs", work / "snake.png", 1280, 200)
@@ -389,6 +425,7 @@ PICTURES = {
     "museum": museum,
     "utf8": utf8,
     "bugs": bugs,
+    "qr": qr,
     "snake": snake,
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A QR code maker, proved.** `examples/ports/qr-rt` makes QR codes from any text up to 271 bytes, and Rattle
+  checked that whoever reads one gets the text back, that it is the smallest that fits, that what a camera looks
+  for is in its place, and that the check bytes add up. `examples/qr` draws one in the terminal.
+
+### Fixed
+
+- The lint said that a name isn't defined in `specs/` when a spec passes it on from another module with
+  `pub from M use name`.
+
 ## 0.8.0 (2026-12-24)
 
 ### Added
