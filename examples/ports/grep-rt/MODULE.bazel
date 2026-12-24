@@ -4,5 +4,5 @@ module(name = "rattle_port_grep")
 bazel_dep(name = "rattle")
 local_path_override(
     module_name = "rattle",
-    path = "/root/.local/share/rattle-anything/toolchain/3237c1496bb7/rattle",
+    path = "/path/to/rattle/rattle",  # Set RATTLE_HOME and run `rattle-anything bridge --refresh`.
 )
