@@ -1,0 +1,201 @@
+-- The reader answers exactly when a picture is close to a code, and then with the text in that code.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use
+    Plain, across, bits, blocks, byte, checks, clean, dark, dot, down, each, fixed, found, joined, long, part,
+    place, room, side, stream, turned, value, whole_long
+from Rattle.port.specs.Damage use at
+from Rattle.port.specs.Repair use gathered, healed, sound
+from Rattle.port.crate.proofs.Count use is_or_not
+from Rattle.port.crate.proofs.Field use Bytes
+from Rattle.port.crate.proofs.Heal use at-small, small-bytes
+from Rattle.port.crate.proofs.Lists use get_or-each, length-each
+from Rattle.port.crate.proofs.Total use Small
+from native.Bits use bit_xor-lt-two-pow
+from native.Bool use all_below, eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff, of_all_below
+from native.List use get_or, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Pictures of 1s and 0s have bytes in them.
+
+item : (xs : List ℕ) (v i : ℕ) → ((i : ℕ) → at xs i < 2) → v < 2 → at (xs ++ [ v ]) i < 2
+item [] v zero small less = less
+item [] v (suc i) small less = omega
+item (x ∷ xs) v zero small less = small 0
+item (x ∷ xs) v (suc i) small less = item xs v i (λ i. small (suc i)) less
+
+either : (P : List ℕ → Type 0) (b : Bool) (one other : List ℕ) → P one → P other → P (cond b one other)
+either P true one other yes_ no_ = yes_
+either P false one other yes_ no_ = no_
+
+dark-small : (b : Bool) → dark b < 2
+unfolding dark
+dark-small true = omega
+dark-small false = omega
+
+pub bits-small : (picture : List ℕ) (version mask steps : ℕ) → Plain picture
+    → (i : ℕ) → at (bits picture version mask steps) i < 2
+unfolding bits dot
+bits-small picture version mask zero plain i = omega
+bits-small picture version mask (suc n) plain i =
+    let size = side version in
+    let x = across size n in
+    let y = down size n in
+    let before = bits-small picture version mask n plain in
+    let v = bit_xor (get_or picture (y * size + x) 0) (dark (turned mask x y)) in
+    either (λ list. at list i < 2) (fixed version x y) (bits picture version mask n) (bits picture version mask n ++ [ v ])
+      (before i)
+      (item (bits picture version mask n) v i before
+        (bit_xor-lt-two-pow 1 (get_or picture (y * size + x) 0) (dark (turned mask x y)) (plain (y * size + x))
+          (dark-small (turned mask x y))))
+
+pub byte-small : (all : List ℕ) (k : ℕ) → ((i : ℕ) → at all i < 2) → byte all k < 256
+unfolding byte
+byte-small all k small =
+    omega (small (8 * k + 0), small (8 * k + 1), small (8 * k + 2), small (8 * k + 3), small (8 * k + 4),
+      small (8 * k + 5), small (8 * k + 6), small (8 * k + 7))
+
+pub each-small : (n : ℕ) (f : ℕ → ℕ) → Small f → Small (at (each n f))
+each-small n f small =
+    at-small (each n f) (small-bytes (each n f) (λ i less.
+      subst (λ a. a < 256) (sym (get_or-each n f i (omega (less, length-each n f)))) (small i)))
+
+pub stream-small : (picture : List ℕ) (version mask : ℕ) → Plain picture → Small (at (stream picture version mask))
+unfolding stream
+stream-small picture version mask plain =
+    let all_ = bits picture version mask (side version * (side version - 1)) in
+    each-small (room version) (byte all_)
+      (λ k. byte-small all_ k (bits-small picture version mask (side version * (side version - 1)) plain))
+
+pub clean-plain : (picture : List ℕ) → Plain (clean picture)
+unfolding clean
+clean-plain picture i = elim (is_or_not (ltb i (length picture))) [
+  | inl yes_ ↦
+    subst (λ a. a < 2) (sym (get_or-each (length picture) (λ i. cond (eqb (at picture i) 0) 0 1) i (grind (yes_))))
+      (go (eqb (at picture i) 0))
+  | inr no_ ↦
+    beyond (each (length picture) (λ i. cond (eqb (at picture i) 0) 0 1)) i
+      (grind (no_, length-each (length picture) (λ i. cond (eqb (at picture i) 0) 0 1)))
+]
+  where
+    go : (b : Bool) → cond b 0 1 < 2
+    go true = omega
+    go false = omega
+    beyond : (xs : List ℕ) (i : ℕ) → length xs ≤ i → at xs i < 2
+    beyond [] i past = omega
+    beyond (x ∷ xs) zero past = absurd omega
+    beyond (x ∷ xs) (suc i) past = beyond xs i (omega past)
+
+pub length-found : (picture : List ℕ) (version level mask b : ℕ)
+    → length (found picture version level mask b) ≡ whole_long level version b
+unfolding found part
+length-found picture version level mask b =
+    length-each (whole_long level version b) (λ i. get_or (stream picture version mask) (place level version b i) 0)
+
+pub found-bytes : (picture : List ℕ) (version level mask b : ℕ) → Plain picture → Bytes (found picture version level mask b)
+unfolding found part
+found-bytes picture version level mask b plain =
+    small-bytes (found picture version level mask b) (λ i _.
+      each-small (whole_long level version b) (λ i. get_or (stream picture version mask) (place level version b i) 0)
+        (λ i. stream-small picture version mask plain (place level version b i)) i)
+
+-- No block is too long for the powers of 2 to tell its places apart.
+short_all : all_below 4 (λ level. all_below 11 (λ version. all_below (blocks level version) (λ b. ltb (whole_long level version b) 256))) ≡ true
+unfolding blocks whole_long long Rattle.port.specs.short Rattle.port.specs.shorts checks room
+short_all = refl
+
+pub whole-short : (level version b : ℕ) → level < 4 → version < 11 → b < blocks level version → whole_long level version b < 256
+whole-short level version b one two less =
+    (ltb-eq-true_iff _ _).0
+      (of_all_below (blocks level version) (λ b. ltb (whole_long level version b) 256)
+        (of_all_below 11 (λ version. all_below (blocks level version) (λ b. ltb (whole_long level version b) 256))
+          (of_all_below 4 (λ level. all_below 11 (λ version. all_below (blocks level version) (λ b. ltb (whole_long level version b) 256)))
+            short_all level one)
+          version two)
+        b less)
+
+-- Checking.
+
+pub sound-is : (n : ℕ) (block : List ℕ) → ((k : ℕ) → k < n → value k 0 block ≡ 0) → sound n block ≡ true
+unfolding sound
+sound-is zero block all_ = refl
+sound-is (suc n) block all_ = grind (sound-is n block (λ k less. all_ k (omega less)), all_ n omega)
+
+pub sound-all : (n : ℕ) (block : List ℕ) → sound n block ≡ true → (k : ℕ) → k < n → value k 0 block ≡ 0
+unfolding sound
+sound-all zero block is k less = absurd omega
+sound-all (suc n) block is k less = elim (last_or k n less) [
+  | inl before ↦ sound-all n block (both (sound n block) (eqb (value n 0 block) 0) is).0 k before
+  | inr same ↦ ap (λ k. value k 0 block) same ∙ (eqb-eq-true_iff _ _).0 (both (sound n block) (eqb (value n 0 block) 0) is).1
+]
+  where
+    last_or : (x q : ℕ) → x < suc q → (x < q) ⊎ (x ≡ q)
+    last_or x q less = grind
+    both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+    both true b is = (refl, is)
+    both false b is = absurd (grind is)
+
+-- What the port gathers.
+
+next_of : (level version : ℕ) (block : List ℕ) (b : ℕ) (so_far : Option (List ℕ)) → Option (List ℕ)
+next_of level version block b so_far = elim so_far [
+  | some before ↦ cond (sound (checks level version) block) (some (before ++ each (long level version b) (at block))) none
+  | none ↦ none
+]
+
+pub gathered-next : (picture : List ℕ) (version level mask b : ℕ) (before : List ℕ)
+    → gathered picture version level mask b ≡ some before
+    → gathered picture version level mask (suc b)
+      ≡ cond (sound (checks level version) (healed picture version level mask b))
+          (some (before ++ each (long level version b) (at (healed picture version level mask b)))) none
+unfolding gathered next_of
+gathered-next picture version level mask b before is =
+    ap (next_of level version (healed picture version level mask b) b) is
+
+pub gathered-all : (picture : List ℕ) (version level mask n : ℕ) (block : ℕ → List ℕ)
+    → ((b : ℕ) → b < n → healed picture version level mask b ≡ block b)
+    → ((b : ℕ) → b < n → sound (checks level version) (block b) ≡ true)
+    → gathered picture version level mask n ≡ some (joined block level version n)
+unfolding joined gathered
+gathered-all picture version level mask zero block same good = refl
+gathered-all picture version level mask (suc b) block same good =
+    let before = gathered-all picture version level mask b block (λ i less. same i (omega less)) (λ i less. good i (omega less)) in
+    gathered-next picture version level mask b (joined block level version b) before
+    ∙ ap (λ k. cond (sound (checks level version) k)
+          (some (joined block level version b ++ each (long level version b) (at k))) none) (same b omega)
+    ∙ ap (λ is. cond is (some (joined block level version b ++ each (long level version b) (at (block b)))) none) (good b omega)
+
+pub gathered-some : (picture : List ℕ) (version level mask n : ℕ) (bytes : List ℕ)
+    → gathered picture version level mask n ≡ some bytes
+    → (bytes ≡ joined (healed picture version level mask) level version n)
+      × ((b : ℕ) → b < n → sound (checks level version) (healed picture version level mask b) ≡ true)
+unfolding gathered joined next_of
+gathered-some picture version level mask zero bytes is = (grind (is), λ b less. absurd omega)
+gathered-some picture version level mask (suc b) bytes is =
+    go (gathered picture version level mask b) refl (λ before was. gathered-some picture version level mask b before was)
+  where
+    H : ℕ → List ℕ
+    H = healed picture version level mask
+    pull : (yes_ : Bool) (a c : List ℕ) → cond yes_ (some a) none ≡ some c → (yes_ ≡ true) × (c ≡ a)
+    pull true a c is = (refl, grind (is))
+    pull false a c is = absurd (grind (is))
+    last_or : (x q : ℕ) → x < suc q → (x < q) ⊎ (x ≡ q)
+    last_or x q less = grind
+    go : (so_far : Option (List ℕ)) → gathered picture version level mask b ≡ so_far
+        → ((before : List ℕ) → gathered picture version level mask b ≡ some before
+          → (before ≡ joined H level version b) × ((i : ℕ) → i < b → sound (checks level version) (H i) ≡ true))
+        → (bytes ≡ joined H level version b ++ each (long level version b) (at (H b)))
+          × ((i : ℕ) → i < suc b → sound (checks level version) (H i) ≡ true)
+    go none was earlier_ = absurd (grind (sym is ∙ ap (next_of level version (H b) b) was))
+    go (some before) was earlier_ =
+        let (before_is, all_) = earlier_ before was in
+        let (good, made) = pull (sound (checks level version) (H b)) (before ++ each (long level version b) (at (H b))) bytes
+          (sym (gathered-next picture version level mask b before was) ∙ is) in
+        (made ∙ ap (λ list. list ++ each (long level version b) (at (H b))) before_is,
+          λ i less. elim (last_or i b less) [
+            | inl earlier ↦ all_ i earlier
+            | inr same ↦ ap (λ i. sound (checks level version) (H i)) same ∙ good
+          ])

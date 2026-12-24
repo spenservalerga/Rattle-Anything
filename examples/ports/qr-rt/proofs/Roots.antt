@@ -1,0 +1,153 @@
+-- A polynomial of degree `d` is 0 in at most `d` places.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.port.specs use doubles
+from Rattle.port.specs.Damage use count
+from Rattle.port.specs.Repair use poly, up
+from Rattle.port.crate.proofs.Count use count-find, count-more, count-zero
+from Rattle.port.crate.proofs.Field use crossed, doubles-small, doubles-xor, doubles-zero, doubles_swap, xor-small
+from Rattle.port.crate.proofs.Power use mix, mix-nothing
+from Rattle.port.crate.proofs.Total use Small
+from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_comm, bit_xor_self, zero-bit_xor
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub poly-small : (n e : ℕ) (v : ℕ → ℕ) → Small v → poly n v e < 256
+unfolding poly
+poly-small zero e v small = omega
+poly-small (suc n) e v small =
+    xor-small (v 0) (doubles e (poly n (λ k. v (suc k)) e)) (small 0)
+      (doubles-small e (poly n (λ k. v (suc k)) e) (poly-small n e (λ k. v (suc k)) (λ k. small (suc k))))
+
+pub poly-zero : (n e : ℕ) (v : ℕ → ℕ) → ((k : ℕ) → k < n → v k ≡ 0) → poly n v e ≡ 0
+unfolding poly
+poly-zero zero e v none_ = refl
+poly-zero (suc n) e v none_ =
+    (λ t. bit_xor (none_ 0 omega t) (doubles e (poly-zero n e (λ k. v (suc k)) (λ k less. none_ (suc k) (omega less)) t)))
+    ∙ ap (bit_xor 0) (doubles-zero e)
+
+-- What is left of a polynomial without its zero at `2 ^ p`.
+unfoldable pub quotient : (n : ℕ) (v : ℕ → ℕ) (p k : ℕ) → ℕ
+quotient zero v p k = 0
+quotient (suc n) v p zero = poly n (λ k. v (suc k)) p
+quotient (suc n) v p (suc k) = quotient n (λ k. v (suc k)) p k
+
+pub quotient-small : (n p : ℕ) (v : ℕ → ℕ) → Small v → Small (quotient n v p)
+unfolding quotient
+quotient-small zero p v small k = omega
+quotient-small (suc n) p v small zero = poly-small n p (λ k. v (suc k)) (λ k. small (suc k))
+quotient-small (suc n) p v small (suc k) = quotient-small n p (λ k. v (suc k)) (λ k. small (suc k)) k
+
+-- x * A(x) + y * A(y) = x * (A(x) + A(y)) + (x + y) * A(y)
+regroup : (e p a b : ℕ) → a < 256 → b < 256
+    → bit_xor (doubles e a) (doubles p b) ≡ bit_xor (doubles e (bit_xor a b)) (mix e p b)
+regroup e p a b one other =
+    let X = doubles e a in
+    let Y = doubles e b in
+    let Z = doubles p b in
+    sym
+      (ap (λ n. bit_xor n (bit_xor Y Z)) (doubles-xor e a b one other)
+        ∙ bit_xor_assoc X Y (bit_xor Y Z)
+        ∙ ap (bit_xor X) (sym (bit_xor_assoc Y Y Z) ∙ ap (λ n. bit_xor n Z) (bit_xor_self Y) ∙ zero-bit_xor Z))
+
+cancel : (c a b : ℕ) → bit_xor (bit_xor c a) (bit_xor c b) ≡ bit_xor a b
+cancel c a b = crossed c a c b ∙ ap (λ n. bit_xor n (bit_xor a b)) (bit_xor_self c) ∙ zero-bit_xor (bit_xor a b)
+
+mixed : (e p b q : ℕ) → b < 256 → q < 256
+    → bit_xor (doubles e (mix e p q)) (mix e p b) ≡ mix e p (bit_xor b (doubles e q))
+mixed e p b q one other =
+    let Q = doubles e q in
+    let Q-small : Q < 256 = doubles-small e q other in
+    (λ t. bit_xor
+        ((doubles-xor e (doubles e q) (doubles p q) Q-small (doubles-small p q other)
+          ∙ ap (bit_xor (doubles e Q)) (doubles_swap e p q)) t)
+        (mix e p b))
+    ∙ bit_xor_comm (mix e p Q) (mix e p b)
+    ∙ crossed (doubles e b) (doubles p b) (doubles e Q) (doubles p Q)
+    ∙ λ t. bit_xor (sym (doubles-xor e b Q one Q-small) t) (sym (doubles-xor p b Q one Q-small) t)
+
+pub poly-split : (n e p : ℕ) (v : ℕ → ℕ) → Small v
+    → bit_xor (poly n v e) (poly n v p) ≡ mix e p (poly n (quotient n v p) e)
+unfolding poly quotient
+poly-split zero e p v small = λ t. bit_xor (sym (doubles-zero e) t) (sym (doubles-zero p) t)
+poly-split (suc n) e p v small =
+    let w : ℕ → ℕ = λ k. v (suc k) in
+    let w-small : Small w = λ k. small (suc k) in
+    let A = poly n w e in
+    let B = poly n w p in
+    let Q = poly n (quotient n w p) e in
+    let A-small = poly-small n e w w-small in
+    let B-small = poly-small n p w w-small in
+    let Q-small = poly-small n e (quotient n w p) (quotient-small n p w w-small) in
+    cancel (v 0) (doubles e A) (doubles p B)
+    ∙ regroup e p A B A-small B-small
+    ∙ ap (λ a. bit_xor (doubles e a) (mix e p B)) (poly-split n e p w w-small)
+    ∙ mixed e p B Q B-small Q-small
+
+-- The highest coefficient that isn't 0 is number `d`, of `n`.
+abbrev pub Lead : (n d : ℕ) (v : ℕ → ℕ) → Type 0
+Lead n d v = (d < n) × (v d ≢ 0) × ((k : ℕ) → d < k → v k ≡ 0)
+
+quotient-none : (n p : ℕ) (v : ℕ → ℕ) → ((k : ℕ) → v (suc k) ≡ 0) → (k : ℕ) → quotient n v p k ≡ 0
+unfolding quotient
+quotient-none zero p v none_ k = refl
+quotient-none (suc n) p v none_ zero = poly-zero n p (λ k. v (suc k)) (λ k _. none_ k)
+quotient-none (suc n) p v none_ (suc k) = quotient-none n p (λ k. v (suc k)) (λ k. none_ (suc k)) k
+
+first_only : (n p : ℕ) (v : ℕ → ℕ) → 0 < n → ((k : ℕ) → 0 < k → v k ≡ 0) → poly n v p ≡ v 0
+unfolding poly
+first_only zero p v some_ none_ = absurd omega
+first_only (suc n) p v some_ none_ =
+    ap (λ a. bit_xor (v 0) (doubles p a)) (poly-zero n p (λ k. v (suc k)) (λ k _. none_ (suc k) omega))
+    ∙ ap (bit_xor (v 0)) (doubles-zero p) ∙ bit_xor-zero (v 0)
+
+pub quotient-lead : (n d p : ℕ) (v : ℕ → ℕ) → Lead n (suc d) v → Lead n d (quotient n v p)
+unfolding quotient
+quotient-lead zero d p v (less, some_, none_) = absurd omega
+quotient-lead (suc n) zero p v (less, some_, none_) =
+    (omega less, (λ is. some_ (sym (first_only n p (λ k. v (suc k)) (omega less) (λ k more. none_ (suc k) (omega more))) ∙ is)),
+      above)
+  where
+    above : (k : ℕ) → 0 < k → quotient (suc n) v p k ≡ 0
+    above zero more = absurd omega
+    above (suc k) more = quotient-none n p (λ k. v (suc k)) (λ k. none_ (suc (suc k)) omega) k
+quotient-lead (suc n) (suc d) p v (less, some_, none_) =
+    let (less', some', none') = quotient-lead n d p (λ k. v (suc k))
+      (omega less, some_, λ k more. none_ (suc k) (omega more)) in
+    (omega less', some', λ k more. up_one k more none')
+  where
+    up_one : (k : ℕ) → suc d < k → ((k : ℕ) → d < k → quotient n (λ k. v (suc k)) p k ≡ 0)
+        → quotient (suc n) v p k ≡ 0
+    up_one zero more none' = absurd omega
+    up_one (suc k) more none' = none' k (omega more)
+
+pub inside_up : (long i : ℕ) → i < long → long < 256 → up long i < 255
+unfolding up
+inside_up long i less short_ = omega (less, short_)
+
+pub differ : (long i p : ℕ) → i < long → p < long → i ≢ p → up long i ≢ up long p
+unfolding up
+differ long i p one other not_ same = not_ (omega (one, other, same))
+
+pub roots : (n d long : ℕ) (v : ℕ → ℕ) → long < 256 → Small v → Lead n d v
+    → count long (λ i. eqb (poly n v (up long i)) 0) ≤ d
+roots n zero long v short_ small (less, some_, none_) =
+    omega (count-zero long (λ i. eqb (poly n v (up long i)) 0)
+      (λ i _. grind (first_only n (up long i) v less none_, some_)))
+roots n (suc d) long v short_ small lead =
+    elim (count-find long (λ i. eqb (poly n v (up long i)) 0)) [
+      | inr none_ ↦ omega (count-zero long (λ i. eqb (poly n v (up long i)) 0) none_)
+      | inl (p, inside, is) ↦
+        let q = quotient n v (up long p) in
+        let q-small : Small q = quotient-small n (up long p) v small in
+        let here : poly n v (up long p) ≡ 0 = (eqb-eq-true_iff _ _).0 is in
+        let fewer = roots n d long q short_ q-small (quotient-lead n d (up long p) v lead) in
+        omega (fewer, count-more long p (λ i. eqb (poly n v (up long i)) 0) (λ i. eqb (poly n q (up long i)) 0)
+          (λ i less not_ zero_.
+            (eqb-eq-true_iff _ _).1
+              (mix-nothing (up long i) (up long p) (poly n q (up long i)) (inside_up long i less short_)
+                (inside_up long p inside short_) (differ long i p less inside not_)
+                (poly-small n (up long i) q q-small)
+                (sym (poly-split n (up long i) (up long p) v small)
+                  ∙ λ t. bit_xor ((eqb-eq-true_iff _ _).0 zero_ t) (here t)))))
+    ]

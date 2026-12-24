@@ -168,6 +168,11 @@ back block for block, and that an untouched one never takes more than 78 bytes, 
 [A QR code maker](examples/ports/qr-rt/src/lib.rt). Rattle proved that whoever reads the code gets the text back,
 for every text. `rattle-anything run --release examples/qr/main.rs "any text"` draws one in the terminal.
 
+[![A QR code, and the same one with a hole that takes 382 of its 1,681 dots. Both open this project](examples/media/torn.png)](examples/README.md#a-torn-code-still-reads)
+
+Its reader is proved as well: tear a code, or cover it in dirt, and the text still comes back as long as half as many
+bytes are wrong as there are check bytes, wherever the damage is. It never makes up a text either.
+
 [![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](examples/media/museum.gif)](examples/README.md#a-museum-of-famous-bugs)
 
 [Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
@@ -504,10 +509,11 @@ Version 0.8. What has been run:
   - `find`, `heartbeat`, `date` and `verify`, shipped as `examples/ports/museum-rt`, whose famous bugs are each
     refused. `mutate --runner rattle --proofs` plants 53 mutants. The cases catch them all, and the proofs refuse
     all but one: a binary search that splits its list at a third, which finds what it should all the same.
-  - `qr`, which makes QR codes, shipped as `examples/ports/qr-rt`: whoever reads one gets the text back, for every
-    text and level. Its proof is some 2,900 lines. `mutate --runner rattle --proofs --max 100` plants 100 of its
-    652 mutants, and the proofs refuse 86. Ten of the others are in the choice of a mask, which the contract
-    leaves open, and four are the same function.
+  - `qr`, which makes QR codes, and `mend`, which reads them although they are damaged, shipped as
+    `examples/ports/qr-rt`: whoever reads a code gets the text back, for every text and level, and `mend` does as long
+    as no more than a set part of each block is wrong. The proof is some 6,800 lines. For `qr`,
+    `mutate --runner rattle --proofs --max 100` plants 100 of 652 mutants, and the proofs refuse 86. Ten of the
+    others are in the choice of a mask, which the contract leaves open, and four are the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

@@ -1,0 +1,154 @@
+-- What the port's private functions compute on the way to a mended block.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.port.specs.Damage use at, clean, found, say_spot, wrong
+from Rattle.port.specs.Field use doubles, value
+from Rattle.port.specs.Lists use bit, each
+from Rattle.port.specs.Standard use blocks, checks, format, long, side, text_of, version_of
+from Rattle.port.specs.Steps use times
+from native.Bool use eqb, ltb
+from native.List use get_or, length
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List, [], ◌++◌
+from std.Option use Option, none, some
+
+-- The sum of the first `n` terms, in the field where adding is `bit_xor`.
+unfoldable pub total : (n : ℕ) (term : ℕ → ℕ) → ℕ
+total zero term = 0
+total (suc n) term = bit_xor (total n term) (term n)
+
+-- A polynomial's value at `2 ^ power`, from its first `n` coefficients, the lowest first.
+unfoldable pub poly : (n : ℕ) (at : ℕ → ℕ) (power : ℕ) → ℕ
+poly zero at power = 0
+poly (suc n) at power = bit_xor (at 0) (doubles power (poly n (λ k. at (suc k)) power))
+
+-- The first of the next `left` numbers from `from` on that something is true of, or else the one after them.
+unfoldable pub pick : (left from : ℕ) (is : ℕ → Bool) → ℕ
+pick zero from is = from
+pick (suc left) from is = cond (is from) from (pick left (from + 1) is)
+
+-- A row of the table times the check sums from number `j` on.
+unfoldable pub defect : (wide : ℕ) (sums : ℕ → ℕ) (j : ℕ) (row : ℕ → ℕ) → ℕ
+defect wide sums j row = total wide (λ k. times (row k) (sums (k + j)))
+
+-- The first row that is not 0 then, the one that the next step uses up.
+unfoldable pub pivot : (wide : ℕ) (sums : ℕ → ℕ) (j : ℕ) (rows : ℕ → ℕ → ℕ) → ℕ
+pivot wide sums j rows = pick wide 0 (λ m. not (eqb (defect wide sums j (rows m)) 0))
+
+-- One step: that row becomes 0, and the ones below it take as much of it as makes them 0 then.
+unfoldable pub sift : (wide : ℕ) (sums : ℕ → ℕ) (j : ℕ) (rows : ℕ → ℕ → ℕ) (m k : ℕ) → ℕ
+sift wide sums j rows m k =
+    let p = pivot wide sums j rows in
+    cond (ltb m p) (rows m k)
+      (cond (eqb m p) 0
+        (bit_xor (times (defect wide sums j (rows p)) (rows m k)) (times (defect wide sums j (rows m)) (rows p k))))
+
+-- The table after some steps. It starts with 1 on the diagonal and 0 elsewhere.
+unfoldable pub table : (steps wide : ℕ) (sums : ℕ → ℕ) → ℕ → ℕ → ℕ
+table zero wide sums = λ m k. cond (eqb m k) 1 0
+table (suc j) wide sums = sift wide sums j (table j wide sums)
+
+-- The first row that is left at the end.
+unfoldable pub left_over : (wide : ℕ) (rows : ℕ → ℕ → ℕ) → ℕ
+left_over wide rows = pick wide 0 (λ m. not (eqb (rows m m) 0))
+
+-- The check sums of a block without what is wrong at one place, whose power is `p`. They are one fewer.
+unfoldable pub lower : (p : ℕ) (sums : List ℕ) → List ℕ
+lower p sums = each (length sums - 1) (λ k. bit_xor (get_or sums (k + 1) 0) (doubles p (get_or sums k 0)))
+
+-- The power that goes with byte `i` of a block. The first byte is the highest coefficient.
+unfoldable pub up : (long i : ℕ) → ℕ
+up long i = long - 1 - i
+
+-- Whether byte `q` is one of those that may be wrong, and not byte `i`.
+abbrev pub another : (may : ℕ → Bool) (i q : ℕ) → Bool
+another may i q = may q && not (eqb q i)
+
+-- The check sums without what is wrong at the first `q` places, but for place `i`.
+unfoldable pub alone : (long i : ℕ) (may : ℕ → Bool) (sums : List ℕ) (q : ℕ) → List ℕ
+alone long i may sums zero = sums
+alone long i may sums (suc q) =
+    cond (another may i q) (lower (up long q) (alone long i may sums q)) (alone long i may sums q)
+
+-- What that multiplies the rest by at place `i`.
+unfoldable pub scale : (long i : ℕ) (may : ℕ → Bool) (q : ℕ) → ℕ
+scale long i may zero = 1
+scale long i may (suc q) =
+    let so_far = scale long i may q in
+    cond (another may i q) (bit_xor (doubles (up long i) so_far) (doubles (up long q) so_far)) so_far
+
+-- What times `by` is `a`, trying one after the other.
+unfoldable pub over : (a by : ℕ) → ℕ
+over a by = pick 255 0 (λ n. eqb (times n by) a)
+
+-- What is wrong with byte `i`, if it is one of those that may be.
+unfoldable pub fault : (long : ℕ) (may : ℕ → Bool) (sums : List ℕ) (i : ℕ) → ℕ
+fault long may sums i = over (get_or (alone long i may sums long) 0 0) (scale long i may long)
+
+-- The check sums of a block.
+unfoldable pub sums_of : (count : ℕ) (block : List ℕ) → List ℕ
+sums_of count block = each count (λ k. value k 0 block)
+
+-- The coefficients of the row that is left, the lowest first.
+unfoldable pub locator : (few : ℕ) (sums : List ℕ) → List ℕ
+locator few sums =
+    let rows = table few (few + 1) (λ k. get_or sums k 0) in each (few + 1) (rows (left_over (few + 1) rows))
+
+-- Which bytes may be wrong: where the polynomial that the table finds is 0.
+unfoldable pub suspect : (count long : ℕ) (sums : List ℕ) (i : ℕ) → Bool
+suspect count long sums i =
+    let wide = count / 2 + 1 in
+    let rows = table (count / 2) wide (λ k. get_or sums k 0) in
+    eqb (poly wide (rows (left_over wide rows)) (up long i)) 0
+
+-- Byte `i` of a block without what is wrong with it.
+abbrev pub mended_byte : (count : ℕ) (block : List ℕ) (i : ℕ) → ℕ
+mended_byte count block i =
+    let long = length block in
+    let sums = sums_of count block in
+    let may = suspect count long sums in cond (may i) (bit_xor (get_or block i 0) (fault long may sums i)) (get_or block i 0)
+
+unfoldable pub mended : (count : ℕ) (block : List ℕ) → List ℕ
+mended count block = each (length block) (mended_byte count block)
+
+-- Whether the values of a block at the first `count` powers are all 0.
+unfoldable pub sound : (count : ℕ) (block : List ℕ) → Bool
+sound zero block = true
+sound (suc count) block = sound count block && eqb (value count 0 block) 0
+
+-- The block after mending, for each block of a picture.
+unfoldable pub healed : (picture : List ℕ) (version level mask b : ℕ) → List ℕ
+healed picture version level mask b = mended (checks level version) (found picture version level mask b)
+
+-- The data of the first `count` blocks after mending, if all of those are sound then.
+unfoldable pub gathered : (picture : List ℕ) (version level mask count : ℕ) → Option (List ℕ)
+gathered picture version level mask zero = some []
+gathered picture version level mask (suc b) =
+    let block = healed picture version level mask b in
+    elim (gathered picture version level mask b) [
+      | some before ↦
+        cond (sound (checks level version) block) (some (before ++ each (long level version b) (at block))) none
+      | none ↦ none
+    ]
+
+-- How many of the 30 dots are wrong, if they are to say this level and this mask.
+unfoldable pub misses : (picture : List ℕ) (version form : ℕ) → ℕ
+misses picture version form =
+    wrong 30 (λ i. at picture (say_spot (side version) i)) (λ i. bit (format (form / 8) (form % 8)) (i % 15))
+
+-- The level and the mask that those dots say, as one number, or 32.
+unfoldable pub form_of : (picture : List ℕ) (version : ℕ) → ℕ
+form_of picture version = pick 32 0 (λ form. ltb (misses picture version form) 7)
+
+-- What the port answers for a picture of 1s and 0s.
+unfoldable pub text_in : (picture : List ℕ) (version form : ℕ) → Option (List ℕ)
+text_in picture version form =
+    elim (gathered picture version (form / 8) (form % 8) (blocks (form / 8) version)) [
+      | some bytes ↦ text_of version bytes
+      | none ↦ none
+    ]
+
+unfoldable pub answer : (picture : List ℕ) → Option (List ℕ)
+answer picture =
+    let version = version_of 10 (length picture) in
+    let form = form_of (clean picture) version in
+    cond (eqb version 0) none (cond (eqb form 32) none (text_in (clean picture) version form))

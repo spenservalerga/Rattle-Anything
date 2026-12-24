@@ -1,6 +1,8 @@
 -- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+pub mod Damage
 pub mod Field
 pub mod Lists
+pub mod Repair
 pub mod Standard
 pub mod Steps
 
@@ -11,4 +13,7 @@ unfoldable pub from Rattle.port.specs.Standard use
     down, each, first, fits, fixed, format, half, head, held, large, level_of, long, mask_of, number,
     numbered, off, part, place, read, remainder, room, said, short, shorts, side, small, smallest, stream,
     text_of, turned, value, version_of
+unfoldable pub from Rattle.port.specs.Damage use
+    Close, Good, Slight, at, clean, count, found, joined, say_spot, whole_long, wrong
+pub use Rattle.port.specs.Repair as repair
 pub use Rattle.port.specs.Steps as steps

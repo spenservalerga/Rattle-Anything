@@ -1,4 +1,5 @@
-"""QR codes: `qr` makes one from any bytes. ISO/IEC 18004, byte mode, up to 57 dots wide."""
+"""QR codes: `qr` makes one from any bytes, and `mend` reads one, damaged or not. ISO/IEC 18004, byte mode, up
+to 57 dots wide."""
 
 from typing import Optional
 
@@ -206,3 +207,109 @@ def qr(text: bytes, level: int) -> Optional[bytes]:
             pictures = [drawn(version, level, mask, words) for mask in range(8)]
             return bytes(min(pictures, key=lambda dots: penalty(dots, 17 + 4 * version)))
     return None
+
+
+# Reading a damaged one. The check bytes are worked with as in every textbook: Berlekamp and Massey's method finds
+# a polynomial with a zero for each wrong byte, and Forney's formula how wrong it is.
+
+POWERS = [1]
+for _ in range(254):
+    POWERS.append(double(POWERS[-1]))
+LOGS = {power: i for i, power in enumerate(POWERS)}
+
+
+def product(a: int, b: int) -> int:
+    return POWERS[(LOGS[a] + LOGS[b]) % 255] if a and b else 0
+
+
+def inverse(a: int) -> int:
+    return POWERS[-LOGS[a] % 255]
+
+
+def value(coefficients: list[int], x: int) -> int:
+    """A polynomial's value, the lowest coefficient first."""
+    out = 0
+    for c in reversed(coefficients):
+        out = product(out, x) ^ c
+    return out
+
+
+def corrected(block: list[int], count: int) -> Optional[list[int]]:
+    """A block without its errors, up to half as many as it has check bytes."""
+    sums = [value(block[::-1], POWERS[k]) for k in range(count)]
+    locator, before, size, shift, last = [1], [1], 0, 1, 1
+    for n in range(count):
+        gap = 0
+        for i in range(min(len(locator), n + 1)):
+            gap ^= product(locator[i], sums[n - i])
+        if gap == 0:
+            shift += 1
+            continue
+        factor = product(gap, inverse(last))
+        by = [0] * shift + [product(factor, c) for c in before]
+        old = locator
+        width = max(len(locator), len(by))
+        locator = [(old[i] if i < len(old) else 0) ^ (by[i] if i < len(by) else 0) for i in range(width)]
+        if 2 * size <= n:
+            before, size, shift, last = old, n + 1 - size, 1, gap
+        else:
+            shift += 1
+    if size > count // 2:
+        return None
+    top = [0] * count
+    for i, a in enumerate(locator):
+        for k in range(count - i):
+            top[i + k] ^= product(a, sums[k])
+    slope = [c if i % 2 == 0 else 0 for i, c in enumerate(locator[1:])]
+    out = list(block)
+    for i in range(len(block)):
+        x = POWERS[len(block) - 1 - i]
+        if value(locator, inverse(x)) == 0:
+            by = value(slope, inverse(x))
+            if by == 0:
+                return None
+            out[i] ^= product(x, product(value(top[:size], inverse(x)), inverse(by)))
+    return out if all(value(out[::-1], POWERS[k]) == 0 for k in range(count)) else None
+
+
+def mend(picture: bytes) -> Optional[bytes]:
+    """The text in a QR code, row after row, 1 for each dark dot, although some of it is damaged: up to 6 of the 30
+    dots that say the level and the mask, and in each block half as many bytes as it has check bytes. The other dots
+    that are the same whatever the text don't matter at all. None if there is no such code."""
+    size = next((s for s in range(21, 58, 4) if s * s == len(picture)), 0)
+    if size == 0:
+        return None
+    version = (size - 17) // 4
+    dots = [1 if dot else 0 for dot in picture]
+    for level in range(4):
+        for mask in range(8):
+            form = remainder((level ^ 1) << 3 | mask, 0x537, 10) ^ 0x5412
+            places = [(i, x, y) for i in range(15) for x, y in format_place(size, i)]
+            if sum(dots[y * size + x] != form >> i & 1 for i, x, y in places) <= 6:
+                return text_in(dots, version, level, mask)
+    return None
+
+
+def text_in(dots: list[int], version: int, level: int, mask: int) -> Optional[bytes]:
+    size = 17 + 4 * version
+    free = [(x, y) for x, y in walk(size) if fixed(version, x, y) is None]
+    bits = [dots[y * size + x] ^ masked(mask, x, y) for x, y in free]
+    words = [int("".join(map(str, bits[8 * k : 8 * k + 8])), 2) for k in range(ROOM[version - 1])]
+    lengths, count = split(version, level), CHECKS[level][version - 1]
+    blocks: list[list[int]] = [[] for _ in lengths]
+    turns = [b for i in range(max(lengths)) for b in range(len(lengths)) if i < lengths[b]]
+    turns += [b for _ in range(count) for b in range(len(lengths))]
+    for b, word in zip(turns, words):
+        blocks[b].append(word)
+    data: list[int] = []
+    for length, block in zip(lengths, blocks):
+        right = corrected(block, count)
+        if right is None:
+            return None
+        data += right[:length]
+    halves = [half for byte in data for half in (byte >> 4, byte & 15)]
+    first = 3 if version < 10 else 5
+    long = int("".join(f"{h:x}" for h in halves[1:first]), 16)
+    if halves[0] != 4 or first + 2 * long >= len(halves):
+        return None
+    return bytes(halves[first + 2 * i] << 4 | halves[first + 2 * i + 1] for i in range(long))

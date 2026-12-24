@@ -11,6 +11,7 @@ added, and the waits are shortened.
 import io
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -373,15 +374,30 @@ def bugs(tool, work):
     still(tool, "bugs", "bugs rattle/average-rt", lines[: lines.index("## What should the port do there?")])
 
 
-def qr_picture(tool, program, scale):
-    """The code of this project's address, which has level M and mask 7."""
+def qr_picture(tool, program, scale, *options):
+    """The code of this project's address, and what the program says. At level M it gets mask 7."""
+    address = "https://github.com/spenservalerga/Rattle-Anything/"
     p = subprocess.run(
-        [tool, "run", "--release", program, "https://github.com/spenservalerga/Rattle-Anything/", "M", "--pgm", str(scale)],
+        [tool, "run", "--release", program, address, *(options or ["M"]), "--pgm", str(scale)],
         check=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        capture_output=True,
     )
-    return Image.open(io.BytesIO(p.stdout)).convert("RGB")
+    return Image.open(io.BytesIO(p.stdout)).convert("RGB"), p.stderr.decode()
+
+
+def two_codes(path, *codes):
+    """Two codes side by side, each with a color, a title and a line."""
+    w, h = codes[0][0].size
+    gap, top = 16, 64
+    f = Image.new("RGB", (w * 2 + gap * 3, h + top + gap), BACK)
+    d = ImageDraw.Draw(f)
+    for i, (picture, colour, title, line) in enumerate(codes):
+        x = gap + i * (w + gap)
+        d.text((x, 9), title, colour, font(18, bold=True))
+        d.text((x, 35), line, INK, font(15))
+        f.paste(picture, (x, top))
+    f.quantize(32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
+    print(f"{path.name}: {path.stat().st_size // 1024} KB")
 
 
 def qr(tool, work):
@@ -391,21 +407,23 @@ def qr(tool, work):
     port = (EXAMPLES / "ports/qr-rt/src/lib.rt").read_text()
     assert port.count("0x4AA0") == 1
     (folder / "qr.rt").write_text(port.replace("0x4AA0", "0x4A0A"))
-    right, wrong = (qr_picture(tool, p, 9) for p in (EXAMPLES / "qr/main.rs", folder / "main.rs"))
-    w, h = right.size
-    gap, top = 16, 64
-    f = Image.new("RGB", (w * 2 + gap * 3, h + top + gap), BACK)
-    d = ImageDraw.Draw(f)
-    for x, picture, colour, title, line in (
-        (gap, right, GREEN, "The proved port", "Every text reads back as it was."),
-        (gap * 2 + w, wrong, RED, "0x4AA0 became 0x4A0A", "Can't be read. Refused."),
-    ):
-        d.text((x, 9), title, colour, font(18, bold=True))
-        d.text((x, 35), line, INK, font(15))
-        f.paste(picture, (x, top))
-    path = HERE / "qr.png"
-    f.quantize(32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
-    print(f"{path.name}: {path.stat().st_size // 1024} KB")
+    (right, _), (wrong, _) = (qr_picture(tool, p, 9) for p in (EXAMPLES / "qr/main.rs", folder / "main.rs"))
+    two_codes(
+        HERE / "qr.png",
+        (right, GREEN, "The proved port", "Every text reads back as it was."),
+        (wrong, RED, "0x4AA0 became 0x4A0A", "Can't be read. Refused."),
+    )
+
+
+def torn(tool, work):
+    whole, _ = qr_picture(tool, EXAMPLES / "qr/main.rs", 8, "H")
+    hole, said = qr_picture(tool, EXAMPLES / "qr/main.rs", 8, "H", "--hole")
+    gone, dots = map(int, re.search(r"(\d+) of (\d+) dots are gone", said).groups())
+    two_codes(
+        HERE / "torn.png",
+        (whole, GREEN, "The proved port made it", "Every text reads back as it was."),
+        (hole, GREEN, f"{gone} of its {dots:,} dots are gone", "It still reads. That is proved too."),
+    )
 
 
 def snake(tool, work):
@@ -426,6 +444,7 @@ PICTURES = {
     "utf8": utf8,
     "bugs": bugs,
     "qr": qr,
+    "torn": torn,
     "snake": snake,
 }
 

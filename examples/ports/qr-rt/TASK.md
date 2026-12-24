@@ -1,9 +1,14 @@
-# Port `qr` to Rattle at L3 correct
+# Port `qr`, `mend` to Rattle at L3 correct
 
-- Original: `../../originals/qr.py` (python), function `qr`
-- Signature: `fn qr(text: &[u8], level: u8) -> Option<Vec<u8>>`
-- Claim when done: always returns, and its result meets the spec
-- Write the port in `src/lib.rt`. Don't edit `harness/` or the BUILD files.
+- Claim when done: always returns, and its result meets the spec, for every unit
+- Write the port in `src/lib.rt`, one `pub fn` for each unit. Don't edit `harness/` or the BUILD files.
+
+## Units
+
+- `qr`: `fn qr(text: &[u8], level: u8) -> Option<Vec<u8>>`, from `../../originals/qr.py` (python)
+- `mend`: `fn mend(picture: &[u8]) -> Option<Vec<u8>>`, from `../../originals/qr.py` (python)
+
+Each command below works on every unit; add `--unit NAME` for one.
 
 ## The loop
 

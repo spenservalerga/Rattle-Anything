@@ -1,0 +1,165 @@
+-- The theorem: a block with few enough wrong bytes is mended.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use doubles, each, value
+from Rattle.port.specs.Damage use at, count, wrong
+from Rattle.port.specs.Repair use fault, left_over, mended, sums_of, suspect, table, total, up
+from Rattle.port.crate.proofs.Count use count-same, is_or_not
+from Rattle.port.crate.proofs.Fault use fault-is
+from Rattle.port.crate.proofs.Field use Bytes, doubles-xor, value-small, value_first, xor-small
+from Rattle.port.crate.proofs.Lists use each-is, get_or-each, length-each
+from Rattle.port.crate.proofs.Locate use located
+from Rattle.port.crate.proofs.Power use xor-nothing
+from Rattle.port.crate.proofs.Roots use roots
+from Rattle.port.crate.proofs.Table use Rows, left-inside, left-leads, rows-table
+from Rattle.port.crate.proofs.Total use Small, total-first, total-same, total-xor
+from Rattle.port.crate.proofs.Vanish use moment, some_at
+from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_comm, bit_xor_self, zero-bit_xor
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use length
+from std.Bool use cond, not, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub at-small : (list : List ℕ) → Bytes list → Small (at list)
+at-small [] all_ i = omega
+at-small (x ∷ list) all_ zero = all_.0
+at-small (x ∷ list) all_ (suc i) = at-small list all_.1 i
+
+pub small-bytes : (list : List ℕ) → ((i : ℕ) → i < length list → at list i < 256) → Bytes list
+small-bytes [] small = refl
+small-bytes (x ∷ list) small = (small 0 omega, small-bytes list (λ i less. small (suc i) (omega less)))
+
+pub up-first : (n : ℕ) → up (suc n) 0 ≡ n
+unfolding up
+up-first n = omega
+
+pub up-next : (n i : ℕ) → up (suc n) (suc i) ≡ up n i
+unfolding up
+up-next n i = omega
+
+pub value-moment : (k : ℕ) (list : List ℕ) → Bytes list → value k 0 list ≡ moment (length list) (at list) k
+unfolding value moment total
+value-moment k [] all_ = refl
+value-moment k (x ∷ list) all_ =
+    let n = length list in
+    value_first k x list all_.0 all_.1
+    ∙ bit_xor_comm (value k 0 list) (doubles (k * n) x)
+    ∙ (λ t. bit_xor (doubles (first_ n t) x)
+        ((value-moment k list all_.1
+          ∙ total-same n (λ i. doubles (up n i * k) (at list i)) (λ i. doubles (up (suc n) (suc i) * k) (at list i))
+              (λ i _. ap (λ u. doubles (u * k) (at list i)) (sym (up-next n i)))) t))
+    ∙ sym (total-first n (λ i. doubles (up (suc n) i * k) (at (x ∷ list) i)))
+  where
+    first_ : (n : ℕ) → k * n ≡ up (suc n) 0 * k
+    first_ n = grind (up-first n)
+
+-- What is wrong with a block: the difference to the whole one.
+abbrev pub gap : (block whole : List ℕ) (i : ℕ) → ℕ
+gap block whole i = bit_xor (at block i) (at whole i)
+
+pub gap-same : (a b : ℕ) → not (eqb (bit_xor a b) 0) ≡ not (eqb a b)
+gap-same a b = elim (is_or_not (eqb a b)) [
+  | inl yes_ ↦
+    let zero_ : bit_xor a b ≡ 0 = ap (λ n. bit_xor n b) ((eqb-eq-true_iff _ _).0 yes_) ∙ bit_xor_self b in
+    grind (yes_, zero_)
+  | inr no_ ↦ elim (is_or_not (eqb (bit_xor a b) 0)) [
+    | inl zero_ ↦ absurd (grind (no_, xor-nothing a b ((eqb-eq-true_iff _ _).0 zero_)))
+    | inr some_ ↦ grind (no_, some_)
+  ]
+]
+
+pub moment-gap : (long k : ℕ) (one other : ℕ → ℕ) → Small one → Small other
+    → moment long (λ i. bit_xor (one i) (other i)) k ≡ bit_xor (moment long one k) (moment long other k)
+unfolding moment
+moment-gap long k one other one-small other-small =
+    total-same long (λ i. doubles (up long i * k) (bit_xor (one i) (other i)))
+      (λ i. bit_xor (doubles (up long i * k) (one i)) (doubles (up long i * k) (other i)))
+      (λ i _. doubles-xor (up long i * k) (one i) (other i) (one-small i) (other-small i))
+    ∙ total-xor long (λ i. doubles (up long i * k) (one i)) (λ i. doubles (up long i * k) (other i))
+
+pub sums-small : (checks : ℕ) (block : List ℕ) → Bytes block → Small (at (sums_of checks block))
+unfolding sums_of
+sums-small checks block all_ =
+    at-small (each checks (λ k. value k 0 block))
+      (small-bytes (each checks (λ k. value k 0 block)) (λ i less.
+        subst (λ n. n < 256) (sym (get_or-each checks (λ k. value k 0 block) i (omega (less, length-each checks (λ k. value k 0 block)))))
+          (value-small i 0 block omega all_)))
+
+pub sums-at : (checks : ℕ) (block : List ℕ) (k : ℕ) → k < checks → at (sums_of checks block) k ≡ value k 0 block
+unfolding sums_of
+sums-at checks block k less = get_or-each checks (λ k. value k 0 block) k less
+
+pub length-sums : (checks : ℕ) (block : List ℕ) → length (sums_of checks block) ≡ checks
+unfolding sums_of
+length-sums checks block = length-each checks (λ k. value k 0 block)
+
+-- Never more suspects than the check bytes can mend.
+pub few-suspects : (checks long : ℕ) (sums : List ℕ) → long < 256 → Small (at sums)
+    → count long (suspect checks long sums) ≤ checks / 2
+unfolding suspect
+few-suspects checks long sums short_ small =
+    let few = checks / 2 in
+    let rows = table few (few + 1) (at sums) in
+    let all_ : Rows (few + 1) few (at sums) rows = rows-table few (few + 1) (at sums) small in
+    let m = left_over (few + 1) rows in
+    let inside : m < few + 1 = left-inside few (few + 1) (at sums) rows omega all_ in
+    omega (inside, roots (few + 1) m long (rows m) short_ (all_.0 m) (left-leads few (few + 1) (at sums) rows omega all_))
+
+pub all-suspects : (checks long : ℕ) (sums : List ℕ) (wrongs : ℕ → ℕ) → long < 256 → Small (at sums) → Small wrongs
+    → count long (some_at wrongs) ≤ checks / 2 → ((k : ℕ) → k < checks → at sums k ≡ moment long wrongs k)
+    → (i : ℕ) → i < long → wrongs i ≢ 0 → suspect checks long sums i ≡ true
+unfolding suspect
+all-suspects checks long sums wrongs short_ small wrongs-small most are i less some_ =
+    let few = checks / 2 in
+    let rows = table few (few + 1) (at sums) in
+    let all_ : Rows (few + 1) few (at sums) rows = rows-table few (few + 1) (at sums) small in
+    let m = left_over (few + 1) rows in
+    let inside : m < few + 1 = left-inside few (few + 1) (at sums) rows omega all_ in
+    (eqb-eq-true_iff _ _).1
+      (located long few (rows m) wrongs (at sums) short_ (all_.0 m) wrongs-small most
+        (λ k less_. are k (omega (less_))) (λ j less_. all_.2 m j inside less_) i less some_)
+
+pub heal : (checks : ℕ) (block whole : List ℕ) → length block < 256 → length whole ≡ length block → Bytes block
+    → Bytes whole → wrong (length block) (at block) (at whole) ≤ checks / 2
+    → ((k : ℕ) → k < checks → value k 0 whole ≡ 0) → mended checks block ≡ whole
+unfolding mended wrong
+heal checks block whole short_ same block-small whole-small most sound =
+    let long = length block in
+    let sums = sums_of checks block in
+    let may = suspect checks long sums in
+    let E : ℕ → ℕ = gap block whole in
+    let one : Small (at block) = at-small block block-small in
+    let other : Small (at whole) = at-small whole whole-small in
+    let E-small : Small E = λ i. xor-small (at block i) (at whole i) (one i) (other i) in
+    let small : Small (at sums) = sums-small checks block block-small in
+    let fewer : count long (some_at E) ≤ checks / 2 =
+      omega (most, count-same long (some_at E) (λ i. not (eqb (at block i) (at whole i)))
+        (λ i _. gap-same (at block i) (at whole i))) in
+    let are : (k : ℕ) → k < checks → at sums k ≡ moment long E k =
+      λ k less.
+        sums-at checks block k less ∙ value-moment k block block-small
+        ∙ sym (moment-gap long k (at block) (at whole) one other
+          ∙ ap (bit_xor (moment long (at block) k))
+              (ap (λ n. moment n (at whole) k) (sym same) ∙ sym (value-moment k whole whole-small) ∙ sound k less)
+          ∙ bit_xor-zero (moment long (at block) k)) in
+    let all_ = all-suspects checks long sums E short_ small E-small fewer are in
+    sym (each-is whole long (λ i. cond (may i) (bit_xor (at block i) (fault long may sums i)) (at block i)) same
+      (λ i less. elim (is_or_not (may i)) [
+        | inl yes_ ↦
+          let is : fault long may sums i ≡ E i =
+            fault-is long i (checks / 2) may sums E short_ (omega (less, same)) E-small all_ yes_
+              (few-suspects checks long sums short_ small) (omega (length-sums checks block))
+              (λ k less_. are k (omega (less_, length-sums checks block))) in
+          sym (ap (λ b. cond b (bit_xor (at block i) (fault long may sums i)) (at block i)) yes_
+            ∙ ap (bit_xor (at block i)) is ∙ sym (bit_xor_assoc (at block i) (at block i) (at whole i))
+            ∙ ap (λ n. bit_xor n (at whole i)) (bit_xor_self (at block i)) ∙ zero-bit_xor (at whole i))
+        | inr no_ ↦
+          sym (ap (λ b. cond b (bit_xor (at block i) (fault long may sums i)) (at block i)) no_
+            ∙ elim (is_or_not (eqb (at block i) (at whole i))) [
+              | inl same_ ↦ (eqb-eq-true_iff _ _).0 same_
+              | inr differ_ ↦
+                absurd (grind (no_, all_ i (omega (less, same))
+                  (λ zero_. grind (differ_, xor-nothing (at block i) (at whole i) zero_))))
+            ])
+      ]))

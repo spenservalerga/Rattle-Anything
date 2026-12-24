@@ -1,0 +1,162 @@
+-- The field of 256 numbers: every number but 0 is a power of 2, so its products behave.
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.port.specs use double, doubles
+from Rattle.port.specs.Steps use times
+from Rattle.port.crate.proofs.Field use
+    doubles-add, doubles-small, doubles-xor, doubles-zero, doubles_swap, scaled-small, scaled-xor,
+    times-doubles, times-one, times-zero, xor-small
+from native.Bits use bit_xor-zero, bit_xor_assoc, bit_xor_self, zero-bit_xor
+from native.Bool use all_below, eqb, eqb-eq-true_iff, ltb, of_all_below
+from std.Bool use Bool, cond, true, false, not, ◌&&◌, ◌||◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Which power of 2 a number is, by trying them in turn.
+unfoldable pub log_from : (left so_far power a : ℕ) → ℕ
+log_from zero so_far power a = so_far
+log_from (suc left) so_far power a = cond (eqb power a) so_far (log_from left (so_far + 1) (double power) a)
+
+unfoldable pub log : (a : ℕ) → ℕ
+log a = log_from 255 0 1 a
+
+log_all : all_below 255 (λ a. eqb (doubles (log (a + 1)) 1) (a + 1) && ltb (log (a + 1)) 255) ≡ true
+unfolding log log_from doubles double
+log_all = refl
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true b is = (refl, is)
+both false b is = absurd (grind is)
+
+pub log-is : (a : ℕ) → a < 256 → a ≢ 0 → doubles (log a) 1 ≡ a
+log-is a small some_ =
+    let same : (a - 1) + 1 ≡ a = omega (some_) in
+    let is = (both _ _ (of_all_below 255 (λ a. eqb (doubles (log (a + 1)) 1) (a + 1) && ltb (log (a + 1)) 255)
+      log_all (a - 1) (omega (small, some_)))).0 in
+    subst (λ n. doubles (log n) 1 ≡ n) same ((eqb-eq-true_iff _ _).0 is)
+
+nothing_all : all_below 256 (λ a. not (eqb (double a) 0) || eqb a 0) ≡ true
+unfolding double
+nothing_all = refl
+
+pub double-nothing : (a : ℕ) → a < 256 → double a ≡ 0 → a ≡ 0
+double-nothing a small is = go (of_all_below 256 (λ a. not (eqb (double a) 0) || eqb a 0) nothing_all a small)
+  where
+    go : (not (eqb (double a) 0) || eqb a 0) ≡ true → a ≡ 0
+    go all_ = grind (is, all_)
+
+pub doubles-nothing : (n a : ℕ) → a < 256 → doubles n a ≡ 0 → a ≡ 0
+unfolding doubles
+doubles-nothing zero a small is = is
+doubles-nothing (suc n) a small is =
+    doubles-nothing n a small (double-nothing (doubles n a) (doubles-small n a small) is)
+
+pub xor-nothing : (a b : ℕ) → bit_xor a b ≡ 0 → a ≡ b
+xor-nothing a b is =
+    sym (bit_xor-zero a) ∙ ap (bit_xor a) (sym (bit_xor_self b)) ∙ sym (bit_xor_assoc a b b)
+    ∙ ap (λ n. bit_xor n b) is ∙ zero-bit_xor b
+
+-- 2 has 255 different powers.
+order_all : all_below 254 (λ n. not (eqb (doubles (n + 1) 1) 1)) ≡ true
+unfolding doubles double
+order_all = refl
+
+pub times-power : (a n : ℕ) → a < 256 → times a (doubles n 1) ≡ doubles n a
+times-power a n small = times-doubles a n 1 omega ∙ ap (doubles n) (times-one a small)
+
+pub zero-times : (b : ℕ) → b < 256 → times 0 b ≡ 0
+zero-times b small = elim (eqb b 0) as (λ is. eqb b 0 ≡ is → times 0 b ≡ 0) [
+  | true ↦ λ is. ap (times 0) ((eqb-eq-true_iff _ _).0 is) ∙ times-zero 0
+  | false ↦ λ is.
+    ap (times 0) (sym (log-is b small (λ no_. grind (is, no_)))) ∙ times-power 0 (log b) omega ∙ doubles-zero (log b)
+] refl
+
+-- A proof for 0 and for every power of 2 is a proof for every number.
+pub by_powers : (P : ℕ → Type 0) → P 0 → ((n : ℕ) → P (doubles n 1)) → (a : ℕ) → a < 256 → P a
+by_powers P nothing power a small = elim (eqb a 0) as (λ is. eqb a 0 ≡ is → P a) [
+  | true ↦ λ is. subst P (sym ((eqb-eq-true_iff _ _).0 is)) nothing
+  | false ↦ λ is. subst P (log-is a small (λ no_. grind (is, no_))) (power (log a))
+] refl
+
+pub times-comm : (a b : ℕ) → a < 256 → b < 256 → times a b ≡ times b a
+times-comm a b one other =
+    by_powers (λ b. times a b ≡ times b a) (times-zero a ∙ sym (zero-times a one))
+      (λ n. by_powers (λ a. times a (doubles n 1) ≡ times (doubles n 1) a)
+        (zero-times (doubles n 1) (doubles-small n 1 omega) ∙ sym (times-zero (doubles n 1)))
+        (λ m. times-power (doubles m 1) n (doubles-small m 1 omega) ∙ doubles_swap n m 1
+          ∙ sym (times-power (doubles n 1) m (doubles-small n 1 omega)))
+        a one)
+      b other
+
+pub times-small : (a b : ℕ) → b < 256 → times a b < 256
+times-small a b small = scaled-small 8 a b small
+
+pub times-assoc : (a b c : ℕ) → a < 256 → b < 256 → c < 256 → times (times a b) c ≡ times a (times b c)
+times-assoc a b c one two three =
+    by_powers (λ c. times (times a b) c ≡ times a (times b c))
+      (times-zero (times a b) ∙ sym (ap (times a) (times-zero b) ∙ times-zero a))
+      (λ n. times-power (times a b) n (times-small a b two) ∙ sym (times-doubles a n b two)
+        ∙ ap (times a) (sym (times-power b n two)))
+      c three
+
+pub times-xor : (a b c : ℕ) → b < 256 → c < 256 → times a (bit_xor b c) ≡ bit_xor (times a b) (times a c)
+times-xor a b c one other = scaled-xor 8 a b c one other
+
+pub xor-times : (a b c : ℕ) → a < 256 → b < 256 → c < 256 → times (bit_xor a b) c ≡ bit_xor (times a c) (times b c)
+xor-times a b c one two three =
+    times-comm (bit_xor a b) c (xor-small a b one two) three ∙ times-xor c a b one two
+    ∙ λ t. bit_xor (times-comm c a three one t) (times-comm c b three two t)
+
+pub doubles-times : (n a b : ℕ) → a < 256 → b < 256 → times (doubles n a) b ≡ doubles n (times a b)
+doubles-times n a b one other =
+    times-comm (doubles n a) b (doubles-small n a one) other ∙ times-doubles b n a one
+    ∙ ap (doubles n) (times-comm b a other one)
+
+-- A product is 0 only if one of the two is.
+pub times-nothing : (a b : ℕ) → a < 256 → b < 256 → times a b ≡ 0 → b ≢ 0 → a ≡ 0
+times-nothing a b one other is some_ =
+    doubles-nothing (log b) a one
+      (sym (times-power a (log b) one) ∙ ap (times a) (log-is b other some_) ∙ is)
+
+-- `a` times the sum of two powers of 2.
+abbrev pub mix : (m n a : ℕ) → ℕ
+mix m n a = bit_xor (doubles m a) (doubles n a)
+
+pub mix-small : (m n a : ℕ) → a < 256 → mix m n a < 256
+mix-small m n a small = xor-small (doubles m a) (doubles n a) (doubles-small m a small) (doubles-small n a small)
+
+pub mix-times : (m n a : ℕ) → a < 256 → mix m n a ≡ times a (bit_xor (doubles m 1) (doubles n 1))
+mix-times m n a small =
+    (λ t. bit_xor (sym (times-power a m small) t) (sym (times-power a n small) t))
+    ∙ sym (times-xor a (doubles m 1) (doubles n 1) (doubles-small m 1 omega) (doubles-small n 1 omega))
+
+pub mix-same : (n a : ℕ) → mix n n a ≡ 0
+mix-same n a = bit_xor_self (doubles n a)
+
+pub mix-zero : (m n : ℕ) → mix m n 0 ≡ 0
+mix-zero m n = λ t. bit_xor (doubles-zero m t) (doubles-zero n t)
+
+apart_powers : (n k : ℕ) → k < 254 → doubles (n + (k + 1)) 1 ≢ doubles n 1
+apart_powers n k less same =
+    let d = doubles (k + 1) 1 in
+    let small : d < 256 = doubles-small (k + 1) 1 omega in
+    let none_ : doubles n (bit_xor d 1) ≡ 0 =
+      doubles-xor n d 1 small omega ∙ ap (λ a. bit_xor a (doubles n 1)) (sym (doubles-add n (k + 1) 1) ∙ same)
+      ∙ bit_xor_self (doubles n 1) in
+    let one : d ≡ 1 = xor-nothing d 1 (doubles-nothing n (bit_xor d 1) (xor-small d 1 small omega) none_) in
+    grind (one, of_all_below 254 (λ n. not (eqb (doubles (n + 1) 1) 1)) order_all k less)
+
+pub powers-differ : (m n : ℕ) → m < 255 → n < 255 → m ≢ n → doubles m 1 ≢ doubles n 1
+powers-differ m n one other not_ same = elim (ltb m n) as (λ is. ltb m n ≡ is → ⊥) [
+  | true ↦ λ is.
+    let more : m + ((n - m - 1) + 1) ≡ n = grind (is) in
+    apart_powers m (n - m - 1) (omega (other)) (ap (λ k. doubles k 1) more ∙ sym same)
+  | false ↦ λ is.
+    let more : n + ((m - n - 1) + 1) ≡ m = grind (is, not_) in
+    apart_powers n (m - n - 1) (omega (one)) (ap (λ k. doubles k 1) more ∙ same)
+] refl
+
+pub mix-nothing : (m n a : ℕ) → m < 255 → n < 255 → m ≢ n → a < 256 → mix m n a ≡ 0 → a ≡ 0
+mix-nothing m n a one other not_ small is =
+    times-nothing a (bit_xor (doubles m 1) (doubles n 1)) small
+      (xor-small _ _ (doubles-small m 1 omega) (doubles-small n 1 omega)) (sym (mix-times m n a small) ∙ is)
+      (λ no_. powers-differ m n one other not_ (xor-nothing _ _ no_))
