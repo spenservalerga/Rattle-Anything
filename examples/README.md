@@ -207,8 +207,9 @@ rattle-anything run --release examples/qr/main.rs "https://example.com/" H --hol
 
 Point a phone at the left one: it opens this project. The right one comes from the same program with two digits
 swapped in one of 32 numbers, and neither zxing nor OpenCV can read it. That number is only used when a code of
-level M gets mask 7: 6 of the 2,249 short texts that we tried. All 288 recorded cases pass. One of the gate's 100
-fresh inputs happens to find it, and the proof always refuses it.
+level M gets mask 7: 6 of the 2,249 short texts that we tried. All 288 recorded texts pass. One of the gate's 100
+fresh ones happens to find it, and so do three of the damaged codes below, since the reader uses the same numbers. The
+proof always refuses it.
 
 Rattle checked [`qr-rt`](ports/qr-rt/src/lib.rt) for **every** text and every level:
 

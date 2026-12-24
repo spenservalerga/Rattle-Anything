@@ -68,7 +68,8 @@ check world-rt 's/((end - i) as u64).ilog2()/((end - i) as u32).ilog2()/' 'goal 
 grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # Two digits swapped in one of 32 numbers, which few texts need: readers can't read their codes.
 check qr-rt 's/0x4AA0/0x4A0A/' 'formats (8 \* known.args.level + known.args.mask)'
-grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# None of the recorded texts needs it. Three of the damaged codes that the port's reader is tried on do.
+grep -q '^FAIL  recorded  `qr`: 288/288 match$' "$work/wrong.log" || fail "a recorded text found the bug that only the proof should"
 # A reader that doesn't look at a block's last check sum, and so makes up a text for a few codes that are past mending.
 check qr-rt 's/^    k == count$/    count - k <= 1/' 'has `is_le` (expected)'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
