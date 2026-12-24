@@ -1,0 +1,444 @@
+{
+ "name": "claude-other-13",
+ "command": "python3 bench/prove/claude.py",
+ "rounds": 5,
+ "minutes": 30,
+ "proved": 11,
+ "of": 13,
+ "tasks": {
+  "contains": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 20,
+     "note": "Added the loop invariant for `contains`; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.15321959999999996,
+     "turns": 8,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.15,
+   "seconds": 72
+  },
+  "dedup": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 66,
+     "note": "Answered all 9 `dedup` goals; full gate not run"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.6079812,
+     "turns": 22,
+     "end": "success",
+     "denied": 4
+    }
+   ],
+   "dollars": 0.61,
+   "seconds": 119
+  },
+  "hex": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 22,
+     "note": "Proved `hex` with a loop invariant and list-append rules; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.18097819999999998,
+     "turns": 9,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.18,
+   "seconds": 77
+  },
+  "is_palindrome": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 56,
+     "note": "Proved all 10 `is_palindrome` goals with a mirror invariant; none open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.5358496,
+     "turns": 19,
+     "end": "success",
+     "denied": 3
+    }
+   ],
+   "dollars": 0.54,
+   "seconds": 98
+  },
+  "is_sorted": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 54,
+     "note": "Proved all 9 `is_sorted` goals with an invariant and three lemmas; full gate not run (permission denied)."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.4163958,
+     "turns": 15,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.42,
+   "seconds": 68
+  },
+  "largest": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 27,
+     "note": "Added the loop invariant for `largest`; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.318413,
+     "turns": 11,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.32,
+   "seconds": 41
+  },
+  "pairwise_max": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 72,
+     "note": "Closed all 7 `pairwise_max` goals; full gate build not run"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.6526997999999999,
+     "turns": 18,
+     "end": "success",
+     "denied": 5
+    }
+   ],
+   "dollars": 0.65,
+   "seconds": 88
+  },
+  "parse": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 33,
+     "note": "Proved `parse`: 0 goals open, full gate not run"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.433306,
+     "turns": 18,
+     "end": "success",
+     "denied": 3
+    }
+   ],
+   "dollars": 0.43,
+   "seconds": 45
+  },
+  "prefix_sums": {
+   "proved": false,
+   "open": 1,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 goal open, in 1 function",
+     "goals": 1,
+     "errors": 0,
+     "kept": true,
+     "seconds": 52,
+     "note": "Proved `returns`; `overflow_add-sum` is false and left open: 72340172838076674 bytes of 255 sum past 2^64 \u2212 1."
+    },
+    {
+     "number": 2,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 40,
+     "note": "`prefix_sums` not proved, no files changed: goal `overflow_add-sum` is false, e.g. `xs` = 72340172838076674 bytes of 255"
+    },
+    {
+     "number": 3,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 41,
+     "note": "Goal `overflow_add-sum` is false, nothing changed: `xs` = 72340172838076674 bytes, all 255, overflows the `u64` sum."
+    },
+    {
+     "number": 4,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 43,
+     "note": "Goal `prefix_sums-overflow_add-sum` is false, nothing changed: for 72340172838076674 bytes of 255, `sum` reaches 2^64 \u2212 "
+    },
+    {
+     "number": 5,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 34,
+     "note": "Nothing changed; `overflow_add-sum` is false: 72340172838076674 bytes of 255 make `sum` overflow `u64`."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.5712118,
+     "turns": 20,
+     "end": "success",
+     "denied": 1
+    },
+    {
+     "dollars": 0.4409464,
+     "turns": 12,
+     "end": "success",
+     "denied": 1
+    },
+    {
+     "dollars": 0.368896,
+     "turns": 15,
+     "end": "success",
+     "denied": 2
+    },
+    {
+     "dollars": 0.3610106,
+     "turns": 16,
+     "end": "success",
+     "denied": 2
+    },
+    {
+     "dollars": 0.2519596,
+     "turns": 10,
+     "end": "success",
+     "denied": 1
+    }
+   ],
+   "dollars": 1.99,
+   "seconds": 221
+  },
+  "remove_all": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 25,
+     "note": "Added the `remove_all` loop invariant and two list laws; no goals open, full gate not run (permission denied)."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.18722840000000002,
+     "turns": 9,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.19,
+   "seconds": 39
+  },
+  "reversed": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 53,
+     "note": "Proved `reversed` with a loop invariant and two lemmas; no goals open, full gate not run."
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.418007,
+     "turns": 16,
+     "end": "success",
+     "denied": 4
+    }
+   ],
+   "dollars": 0.42,
+   "seconds": 65
+  },
+  "runs": {
+   "proved": true,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "the gate's build accepts the whole proof",
+     "goals": 0,
+     "errors": 0,
+     "kept": true,
+     "seconds": 28,
+     "note": "Added the loop invariant and list-append rules; 0 goals open, full gate not run"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.246764,
+     "turns": 11,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 0.25,
+   "seconds": 41
+  },
+  "total": {
+   "proved": false,
+   "open": 1,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 goal open, in 1 function",
+     "goals": 1,
+     "errors": 0,
+     "kept": true,
+     "seconds": 27,
+     "note": "Proved `returns` with a loop invariant; `overflow_add-sum` is false and left open, e.g. `xs` = 72340172838076674 bytes o"
+    },
+    {
+     "number": 2,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 34,
+     "note": "`total` not proved, no files changed: goal `overflow_add-sum` is false, e.g. `xs` = 72340172838076674 bytes of 255 sums "
+    },
+    {
+     "number": 3,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 23,
+     "note": "Nothing changed: `overflow_add-sum` is false, e.g. `xs` = 2^57 bytes of 255 sums to 255 \u00b7 2^57 > 2^64; the contract need"
+    },
+    {
+     "number": 4,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 30,
+     "note": "Goal `overflow_add-sum` is false, nothing changed: 72340172838076674 bytes of 255 sum to 2^64 + 254, which overflows `u6"
+    },
+    {
+     "number": 5,
+     "left": "nothing written",
+     "goals": 1,
+     "errors": 0,
+     "kept": false,
+     "seconds": 28,
+     "note": "Goal `total-overflow_add-sum` is false, e.g. `xs` = 72340172838076674 bytes of 255 sums to 2^64 + 254, overflowing `u64`"
+    }
+   ],
+   "usage": [
+    {
+     "dollars": 0.22374760000000002,
+     "turns": 12,
+     "end": "success",
+     "denied": 1
+    },
+    {
+     "dollars": 0.4685004,
+     "turns": 16,
+     "end": "success",
+     "denied": 1
+    },
+    {
+     "dollars": 0.2149906,
+     "turns": 12,
+     "end": "success",
+     "denied": 1
+    },
+    {
+     "dollars": 0.26892800000000006,
+     "turns": 11,
+     "end": "success",
+     "denied": 2
+    },
+    {
+     "dollars": 0.1899714,
+     "turns": 7,
+     "end": "success",
+     "denied": 2
+    }
+   ],
+   "dollars": 1.37,
+   "seconds": 152
+  }
+ }
+}
