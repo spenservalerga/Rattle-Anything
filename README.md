@@ -54,7 +54,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.6.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.7.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -102,8 +102,9 @@ rattle-anything record rattle/clamp-rt                 # ground truth from the o
 #   ...write the port in rattle/clamp-rt/src/lib.rt...
 rattle-anything diff rattle/clamp-rt --runner preview  # seconds: behavior only
 rattle-anything lint rattle/clamp-rt                   # Rattle traps
-(cd rattle/clamp-rt && bazel run //:port.dev)          # Rattle's open goals, with their facts
-rattle-anything contract lock rattle/clamp-rt          # you review the contract; the gate holds it fixed
+rattle-anything goals rattle/clamp-rt                  # what Rattle can't prove yet
+rattle-anything contract review rattle/clamp-rt        # the contract in plain words, with examples
+rattle-anything contract lock rattle/clamp-rt          # you agree to it; the gate holds it fixed
 rattle-anything mutate rattle/clamp-rt --proofs        # planted bugs must fail the cases or the proof
 rattle-anything gate rattle/clamp-rt                   # done only when this passes
 ```
@@ -160,6 +161,11 @@ that every recording comes back exactly, whatever is in it.
 [This one](examples/ports/world-rt/src/lib.rt) keeps a world of four million blocks as the seed it grew from
 and what somebody built: 13 bytes for the land, 5,297 with the castle. Rattle proved that every world comes
 back block for block, and that an untouched one never takes more than 78 bytes, however large it is.
+
+[![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](examples/media/museum.gif)](examples/README.md#a-museum-of-famous-bugs)
+
+[Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
+is proved. Each time, Rattle says what no longer holds.
 
 ### A proved example from Go's standard library
 
@@ -221,6 +227,16 @@ turns those warnings into checks:
   seems. For each recorded input that the original answers, the gate has Rattle prove that the
   port may be called with it, and fails unless you accepted the ones that don't prove
   (`contract lock --accept-refused N`).
+- **Contract review.** `contract review` is a page to read before you lock, on a phone if need be. It has plain
+  words for each clause, which whoever wrote the contract writes above it, and it says which clauses have none.
+  Nothing checks those words, so next to them are the notation, what the original really answered to a few
+  inputs, and what else the contract would accept.
+- **Strength.** At L3 the gate says whether the contract allows only one answer. If no clause settles it, it asks
+  Rattle about recorded inputs with answers that the original doesn't give, and about inputs made to have
+  several good ones, with ties or in another order. One that proves is a wrong answer that the contract lets
+  through. That can be right, as when a search may return any of several equal places, so it is a note and
+  not a failure. Finding none isn't a proof that there is none, and on large specs Rattle often can't tell. It
+  says so in both cases.
 - **Mutants.** `mutate` swaps operators and literals in a copy of the port. It does so in each
   ported function and the functions of `src/lib.rt` that it calls. Each mutant must
   fail the recorded cases, or with `--proofs` at L3, fail to prove. One that **still proves**
@@ -276,6 +292,7 @@ the parts that matter.
 | `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
+| `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR]` | Decides whether the port is done. |
@@ -403,9 +420,9 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.6. What has been run:
+Version 0.7. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (117), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (126), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
   shipped examples, except the one with vectors, with the preview runner, where every step but proofs must pass.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
@@ -462,6 +479,9 @@ Version 0.6. What has been run:
     few changes and for any world. Its proof is some 1,000 lines.
     `mutate --runner rattle --proofs` plants all 112 mutants there are. Two don't compile, the proofs refuse
     the other 110, and the cases catch 108 of those.
+  - `find`, `heartbeat`, `date` and `verify`, shipped as `examples/ports/museum-rt`, whose famous bugs are each
+    refused. `mutate --runner rattle --proofs` plants 53 mutants. The cases catch them all, and the proofs refuse
+    all but one: a binary search that splits its list at a third, which finds what it should all the same.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
@@ -476,10 +496,10 @@ Version 0.6. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Twenty functions have been proved end to end at L3, four of them from
+- **Larger proofs.** Twenty-four functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
   version of it, two that pack and unpack recordings of it, three
-  that keep a world as its seed and changes, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
+  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
 
 Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,

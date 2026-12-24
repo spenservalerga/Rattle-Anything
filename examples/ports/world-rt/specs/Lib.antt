@@ -29,6 +29,7 @@ corner seed size x y =
 unfoldable pub ease : ℕ → ℕ
 ease t = t * t * (768 - 2 * t) / 65536
 
+-- The mix of `a` and `b` that is `t` 256ths of the way from one to the other, times 256.
 unfoldable pub mix : (a b t : ℕ) → ℕ
 mix a b t = a * (256 - t) + b * t
 
@@ -79,6 +80,7 @@ others (n ∷ rest) = cond (eqb n 0) 0 1 + others rest
 abbrev pub gap : (changes : List ℕ) (i : ℕ) → Bool
 gap changes i = eqb (get_or changes i 1) 0 && eqb (get_or changes (i + 1) 1) 0
 
+-- What was decoded, with these bytes before it. Nothing, if that was nothing.
 abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
 after first None = None
 after first (Some rest) = Some (first ++ rest)
@@ -92,6 +94,7 @@ decode zero (head ∷ rest) =
 decode (suc due) [] = None
 decode (suc due) (change ∷ rest) = after [ change ] (decode due rest)
 
+-- The world that some changes make of the seed's land. Nothing if there are more than `most`.
 unfoldable pub opened : (seed across most : ℕ) → Option (List ℕ) → Option (List ℕ)
 opened seed across most None = None
 opened seed across most (Some changes) =

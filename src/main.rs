@@ -6,6 +6,7 @@ mod doctor;
 mod domain;
 mod explain;
 mod gate;
+mod goals;
 mod harness;
 mod inputs;
 mod lint;
@@ -16,6 +17,7 @@ mod new;
 mod package;
 mod program;
 mod project;
+mod review;
 mod runner;
 mod runners;
 mod scaffold;
@@ -24,6 +26,7 @@ mod setup;
 mod sig;
 mod source;
 mod status;
+mod strength;
 mod strip;
 mod toolchain;
 mod wire;
@@ -166,6 +169,14 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// List what Rattle can't prove yet, in seconds. Not a verdict: the gate's build is.
+    Goals {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Show one function's goals whole, with the facts they may use and how to answer them.
+        #[arg(long, value_name = "NAME")]
+        function: Option<String>,
+    },
     /// Show, lock or check the port's contract.
     Contract {
         #[command(subcommand)]
@@ -290,6 +301,15 @@ enum ContractCmd {
     Show {
         #[arg(default_value = ".")]
         dir: PathBuf,
+    },
+    /// The contract in plain words, with examples and what else it would accept, to read before
+    /// locking it.
+    Review {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
     },
     /// Lock the contract as reviewed. The user's decision: the gate refuses changes after this.
     Lock {
@@ -485,8 +505,12 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             check::each_unit(&p, unit.as_deref(), |v| check::diff(v, &r))?
         }
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
+        Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,
         Cmd::Contract { action } => match action {
             ContractCmd::Show { dir } => gate::show(&Project::load(&dir)?)?,
+            ContractCmd::Review { dir, unit } => {
+                review::review(&Project::load(&dir)?, unit.as_deref())?
+            }
             ContractCmd::Lock {
                 dir,
                 accept_excluded,

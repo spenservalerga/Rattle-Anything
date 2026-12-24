@@ -1,0 +1,9 @@
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -119,5 +119,6 @@
+     if params != 0 {
+         return params;
+     }
++    return params;
+     signature
+ }

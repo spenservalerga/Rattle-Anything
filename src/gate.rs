@@ -35,6 +35,23 @@ pub fn contract_snapshot(project: &Project) -> Result<String> {
         }
         s.push_str(&source::contract_text(&src, &f));
     }
+    let antt = spec_text(project)?;
+    let items = contract_items(project, &[&s, &antt])?;
+    for (name, items) in &items {
+        let _ = writeln!(
+            s,
+            "\n-- {name}: types, constants and imports the contract depends on"
+        );
+        for item in items {
+            let _ = writeln!(s, "{item}");
+        }
+    }
+    s.push_str(&antt);
+    Ok(s)
+}
+
+/// The files of `specs/` and `lemmas/`, without comments and blank lines.
+fn spec_text(project: &Project) -> Result<String> {
     let mut antt = String::new();
     for sub in ["specs", "lemmas"] {
         for file in lint::files_under(&project.dir.join(sub)) {
@@ -56,10 +73,16 @@ pub fn contract_snapshot(project: &Project) -> Result<String> {
             }
         }
     }
-    // What the clauses and specs name in the port's own code: `types.LIMIT` is only as good as
-    // `LIMIT`. A second pass takes what one file's items name in another.
-    let mut known = source::words(&s);
-    known.extend(source::words(&antt));
+    Ok(antt)
+}
+
+/// What `texts`, the clauses and specs, name in the port's own code, by file: `types.LIMIT` is only
+/// as good as `LIMIT`. A second pass takes what one file's items name in another.
+pub fn contract_items(project: &Project, texts: &[&str]) -> Result<Vec<(String, Vec<String>)>> {
+    let mut known = std::collections::HashSet::new();
+    for t in texts {
+        known.extend(source::words(t));
+    }
     let files: Vec<(String, String)> = lint::files_under(&project.dir.join("src"))
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "rt" || e == "rs"))
@@ -77,20 +100,14 @@ pub fn contract_snapshot(project: &Project) -> Result<String> {
             break;
         }
     }
-    for (name, text) in &files {
-        let items = source::contract_items(text, &mut known);
-        if !items.is_empty() {
-            let _ = writeln!(
-                s,
-                "\n-- {name}: types, constants and imports the contract depends on"
-            );
-            for item in items {
-                let _ = writeln!(s, "{item}");
-            }
-        }
-    }
-    s.push_str(&antt);
-    Ok(s)
+    Ok(files
+        .into_iter()
+        .map(|(name, text)| {
+            let items = source::contract_items(&text, &mut known);
+            (name, items)
+        })
+        .filter(|(_, items)| !items.is_empty())
+        .collect())
 }
 
 /// The snapshot as a person reviews it: AnTT import blocks folded to one line. The hash still
@@ -367,8 +384,8 @@ pub fn lock(
     let text = format!(
         "{dropped}Locked the contract of {}. The gate now refuses any change to it, to the specs or to the original.\n\
          Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\nCompared with:\n{}\n\
-         Locking is the user's decision: read the contract above and the specs it names, and ask\n\
-         what a lazy or wrong program could return and still meet it.\n",
+         Locking is the user's decision. `contract review` has it in plain words, with examples and the wrong\n\
+         answers that it would still accept.\n",
         project
             .all_units()
             .iter()
@@ -531,7 +548,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         LockState::Missing if level > Level::Safe => push(
             "contract",
             false,
-            "not locked: the user reviews the contract and what the port is compared with (`rattle-anything contract lock`)".into(),
+            "not locked: the user reads it in plain words (`rattle-anything contract review`), and locks it (`contract lock`)".into(),
         ),
         LockState::Missing => push(
             "contract",
@@ -739,7 +756,17 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         push("requires", ok, detail);
     }
 
-    let passed = steps.iter().all(|s| s.status == "pass");
+    // 9. What the contract leaves open. Only a person can say whether that is right, so it doesn't fail.
+    if level == Level::Correct && args.runner == PortRunner::Rattle {
+        let (look, detail) = crate::strength::step(project)?;
+        steps.push(Step {
+            name: "strength",
+            status: if look { "note" } else { "pass" },
+            detail,
+        });
+    }
+
+    let passed = steps.iter().all(|s| s.status != "fail");
     let mut text = String::new();
     let names: Vec<String> = project
         .all_units()
@@ -753,7 +780,11 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         level.claim()
     );
     for s in &steps {
-        let mark = if s.status == "pass" { "pass" } else { "FAIL" };
+        let mark = match s.status {
+            "pass" => "pass",
+            "note" => "NOTE",
+            _ => "FAIL",
+        };
         let mut lines = s.detail.lines();
         let _ = writeln!(text, "{mark}  {:<9} {}", s.name, lines.next().unwrap_or(""));
         for l in lines {
@@ -763,12 +794,18 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let behavior_ok = steps
         .iter()
         .filter(|s| !NEEDS_RATTLE.contains(&s.name))
-        .all(|s| s.status == "pass");
+        .all(|s| s.status != "fail");
     if passed {
         let _ = writeln!(
             text,
             "\nGate passed. Rattle checked that the port meets its locked contract, and it matched the original on every input tried."
         );
+        if steps.iter().any(|s| s.status == "note") {
+            let _ = writeln!(
+                text,
+                "The contract may allow other answers too: see `strength`, and decide whether that is what you meant (`rattle-anything contract review`)."
+            );
+        }
     } else if behavior_ok && args.runner != PortRunner::Rattle {
         let _ = writeln!(
             text,

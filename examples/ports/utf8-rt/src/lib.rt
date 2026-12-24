@@ -6,6 +6,7 @@
 
 #[total]
 pub fn valid_rune(r: i32) -> bool
+    // The answer is true for Unicode's code points, and for nothing else.
     ensures { result ≡ specs.valid_rune r }
 {
     (0 <= r && r < 0xD800) || (0xDFFF < r && r <= 0x10FFFF)
@@ -13,6 +14,7 @@ pub fn valid_rune(r: i32) -> bool
 
 #[total]
 pub fn rune_len(r: i32) -> i64
+    // The answer is how many bytes the rune takes, or -1 if it isn't a code point.
     ensures { result ≡ specs.rune_len r }
 {
     if r < 0 {
@@ -34,6 +36,7 @@ pub fn rune_len(r: i32) -> i64
 
 #[total]
 pub fn rune_start(b: u8) -> bool
+    // The answer is false for the bytes that only continue a rune, and true for every other byte.
     ensures { result ≡ specs.rune_start b }
 {
     b & 0xC0 != 0x80
@@ -41,6 +44,8 @@ pub fn rune_start(b: u8) -> bool
 
 #[total]
 pub fn append_rune(p: &[u8], r: i32) -> Vec<u8>
+    // The answer is the bytes given, unchanged, and then the rune's own. Those of U+FFFD stand in for one that isn't a
+    // code point.
     ensures { result ≡ specs.append_rune p.now r }
 {
     let mut out: Vec<u8> = Vec::new();

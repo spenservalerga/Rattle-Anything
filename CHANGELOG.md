@@ -1,14 +1,36 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-23)
 
 ### Added
 
+- **`rattle-anything goals DIR`** lists what Rattle can't prove yet in a port, in seconds and without the build's
+  output. `--function NAME` shows one function's goals whole, with the facts they may use and how to answer them.
+  It is an MCP tool too. It isn't a verdict: that is still the gate's build.
+- **`contract review`** is a contract as a person can read it before they lock it, on a phone if need be: plain
+  words for each clause, what the original answered to a few inputs, and wrong answers that the contract would
+  still accept. Whoever writes the contract writes the words, above each clause, and the review says where they are
+  missing. It is an MCP tool too, called `review`. Locking still isn't.
+- **The gate says how strong the contract is.** Its new `strength` step says that the contract allows only one
+  answer, or shows one that the original doesn't give and that Rattle proved the contract accepts. That is a
+  `NOTE`, not a failure, since it can be what you meant.
+- **A museum of famous bugs.** `examples/ports/museum-rt` has binary search, a heartbeat's answer, a date and a
+  signature check, proved. `examples/museum/bugs` has Java's overflow, Heartbleed, the Zune's endless loop and
+  Apple's `goto fail` as small diffs, and Rattle refuses each of them.
 - **A world in 13 bytes, proved.** `examples/ports/world-rt` keeps a landscape as the seed it grew from and what
   somebody built on it: 4.2 MB to 5,297 bytes with a castle on it, where `xz -9` gets 804 KB. Its proof says
   that every world comes back exactly, that an untouched one takes at most 78 bytes however large it is, and
   that any bytes are safe to unpack. `examples/world/main.rs` grows one, builds in it and packs it.
-- The `Proofs` workflow checks it, and that a bug planted in it is refused.
+- The `Proofs` workflow checks both new ports, and that the bugs planted in them are refused.
+
+### Fixed
+
+- **`mutate` took any failed build for a refusal.** On a full disk it said that a planted bug was "refused by the
+  proof" or "doesn't compile". A refusal now needs an error in the source. Other bugs are marked `UNTESTED`, with
+  what stopped the build, and `mutate` doesn't pass.
+- **`mutate` could take a weak contract for a complete one.** It read `ensures { result ≡ 0 → .. }`, which says what
+  follows if the answer is 0, as saying what the answer is. A planted bug that still proved was then marked `same`
+  and not `SURVIVED`.
 
 ## 0.6.0 (2026-12-23)
 

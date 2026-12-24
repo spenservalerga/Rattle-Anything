@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use date-given, find-given
+from Rattle.port.specs use Sorted, at, before, days_in
+
+abbrev pub find {𝓁} : find-given {𝓁, _}
+find = record {
+  -- In a sorted list, what is wanted can only be from `low` up to `high`.
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.numbers.now)
+    × (Sorted now.numbers.now → (i : ℕ) → i < length now.numbers.now → at now.numbers.now i ≡ now.wanted
+        → (now.low ≤ i) × (i < now.high));
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub date {𝓁} : date-given {𝓁, _}
+date = record {
+  loop-left = λ now. (now.days ≡ before now.year + now.left) × (1980 ≤ now.year) × (365 * (now.year - 1980) + now.left ≤ now.days)
+    × (0 < now.days → 0 < now.left);
+  loop-left-measure = λ now. now.left;
+}

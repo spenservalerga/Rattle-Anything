@@ -686,6 +686,109 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
     }
 }
 
+/// Other values of the type, near `v` or as plain as a lazy program's: what a wrong answer looks like.
+pub fn near(ty: &Ty, v: &Value) -> Vec<Value> {
+    let opts = Options::default();
+    let plain = |t: &Ty| edge_values(t, &opts).into_iter().take(2);
+    let mut out: Vec<Value> = match (ty, v) {
+        (Ty::Int(k), Value::Number(n)) => {
+            let x: i128 = n.to_string().parse().unwrap_or(0);
+            [x + 1, x - 1, 0, k.max()]
+                .into_iter()
+                .filter(|y| (k.min()..=k.max()).contains(y))
+                .map(int_value)
+                .collect()
+        }
+        (Ty::Bool, Value::Bool(b)) => vec![Value::Bool(!b)],
+        (Ty::Str { .. }, Value::String(s)) => {
+            let mut less = s.clone();
+            less.pop();
+            vec![less.into(), format!("{s}a").into(), "".into()]
+        }
+        (Ty::List { elem, .. }, Value::Array(items)) => {
+            let mut out = vec![Value::Array(
+                items[..items.len().saturating_sub(1)].to_vec(),
+            )];
+            if let Some(other) = items.last().and_then(|x| near(elem, x).into_iter().next()) {
+                let mut changed = items.clone();
+                *changed.last_mut().expect("it has a last item") = other;
+                out.push(Value::Array(changed));
+            }
+            for x in plain(elem).take(1) {
+                let mut more = items.clone();
+                more.push(x);
+                out.push(Value::Array(more));
+            }
+            let mut turned = items.clone();
+            turned.reverse();
+            out.push(Value::Array(turned));
+            out.push(Value::Array(vec![]));
+            out
+        }
+        (Ty::Array { elem, .. }, Value::Array(items)) => one_changed(items, |_| elem),
+        (Ty::Tuple(ts), Value::Array(items)) if items.len() == ts.len() => {
+            one_changed(items, |i| &ts[i])
+        }
+        (Ty::Option(inner), Value::Null) => plain(inner).collect(),
+        (Ty::Option(inner), v) => {
+            let mut out = vec![Value::Null];
+            out.extend(near(inner, v));
+            out
+        }
+        (Ty::Result(ok, err), Value::Object(map)) => match map.get("ok") {
+            Some(x) => {
+                let mut out: Vec<Value> = plain(err)
+                    .take(1)
+                    .map(|e| serde_json::json!({"err": e}))
+                    .collect();
+                out.extend(
+                    near(ok, x)
+                        .into_iter()
+                        .map(|x| serde_json::json!({"ok": x})),
+                );
+                out
+            }
+            None => plain(ok).map(|x| serde_json::json!({"ok": x})).collect(),
+        },
+        (Ty::Struct { fields, .. }, Value::Object(map)) => fields
+            .iter()
+            .flat_map(|(f, t)| {
+                let old = map.get(f).cloned().unwrap_or(Value::Null);
+                near(t, &old).into_iter().take(2).map(|x| {
+                    let mut m = map.clone();
+                    m.insert(f.clone(), x);
+                    Value::Object(m)
+                })
+            })
+            .collect(),
+        (Ty::Ref(t), v) => near(t, v),
+        _ => edge_values(ty, &opts).into_iter().take(4).collect(),
+    };
+    let mut seen = HashSet::new();
+    out.retain(|x| !crate::wire::same(ty, x, v) && seen.insert(x.to_string()));
+    out
+}
+
+/// The items with one of them changed, each in turn.
+fn one_changed<'a>(items: &[Value], ty: impl Fn(usize) -> &'a Ty) -> Vec<Value> {
+    let others: Vec<Vec<Value>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, x)| near(ty(i), x))
+        .collect();
+    let mut out = Vec::new();
+    for k in 0..2 {
+        for (i, o) in others.iter().enumerate() {
+            if let Some(x) = o.get(k) {
+                let mut items = items.to_vec();
+                items[i] = x.clone();
+                out.push(Value::Array(items));
+            }
+        }
+    }
+    out
+}
+
 /// Texts that programs trip on: empty input, a lone newline, no final newline, blank lines,
 /// tabs, Unicode, numbers, CSV and a long line.
 const PROGRAM_EDGES: &[&str] = &[

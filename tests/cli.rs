@@ -557,6 +557,138 @@ fn a_killed_mutate_leaves_the_port_alone() {
 }
 
 #[test]
+fn a_review_wants_plain_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let review = || {
+        bin()
+            .args(["contract", "review", "."])
+            .current_dir(&port)
+            .env("RATTLE_HOME", tmp.path().join("none"))
+            .output()
+            .unwrap()
+    };
+    let o = review();
+    assert!(o.status.success(), "{}", text(&o));
+    for part in [
+        "- The answer is the larger of the two numbers",
+        "`ensures { result ≡ specs.larger x y }`",
+        "- `larger`: What `larger` returns",
+        "`larger(0, 0)` = `0`",
+        "It allows only one answer to each input (a clause says what it is)",
+    ] {
+        assert!(text(&o).contains(part), "{part}\n{}", text(&o));
+    }
+
+    // Without the words, it says which clause needs them. The words aren't in the lock.
+    let lib = port.join("src/lib.rt");
+    let src = std::fs::read_to_string(&lib).unwrap();
+    let bare: Vec<&str> = src
+        .lines()
+        .filter(|l| !l.starts_with("    // The answer"))
+        .collect();
+    std::fs::write(&lib, bare.join("\n") + "\n").unwrap();
+    let o = review();
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("**1 part is without plain words.**"),
+        "{}",
+        text(&o)
+    );
+    assert!(text(&o).contains("This contract is locked, and is as it was then."));
+
+    // A clause that only says what follows from an answer doesn't settle it, and only Rattle can tell more.
+    let weak = src.replace("result ≡ specs.larger x y", "result ≡ 0 → x ≡ 0");
+    std::fs::write(&lib, weak).unwrap();
+    let o = review();
+    assert!(
+        text(&o).contains("**This contract changed since it was locked.**"),
+        "{}",
+        text(&o)
+    );
+    assert!(
+        text(&o).contains("Not known: only Rattle can tell"),
+        "{}",
+        text(&o)
+    );
+}
+
+/// A program `name` in its own folder, which prints `says` and fails. Returns a PATH that has it first.
+#[cfg(unix)]
+fn failing(dir: &Path, name: &str, says: &str) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join(format!("fake-{name}"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!("#!/bin/sh\ncat >&2 <<'END'\n{says}\nEND\nexit 1\n");
+    std::fs::write(bin.join(name), script).unwrap();
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(bin.join(name), mode).unwrap();
+    let mut path = bin.into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_full_disk_refuses_no_mutant() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let home = tmp.path().join("rattle-home");
+    std::fs::create_dir_all(home.join("rattle/build")).unwrap();
+    std::fs::write(home.join("rattle/build/rattle"), "").unwrap();
+    let mutate = |path: &std::ffi::OsStr, proofs: &[&str]| {
+        bin()
+            .args(["mutate", ".", "--runner", "preview", "--max", "2"])
+            .args(proofs)
+            .current_dir(&port)
+            .env("PATH", path)
+            .env("RATTLE_HOME", &home)
+            .output()
+            .unwrap()
+    };
+    let full = "error: failed to write lib.rlib: No space left on device (os error 28)";
+
+    // While the port compiles, and then while its proof is checked.
+    let o = mutate(&failing(tmp.path(), "rustc", full), &[]);
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("UNTESTED") && !text(&o).contains("doesn't compile"),
+        "{}",
+        text(&o)
+    );
+    let o = mutate(&failing(tmp.path(), "bazel", full), &["--proofs"]);
+    assert!(!o.status.success());
+    assert!(text(&o).contains("No space left on device"), "{}", text(&o));
+    assert!(!text(&o).contains("refused by the proof"), "{}", text(&o));
+
+    // An error in the source is a refusal.
+    let open = "error: `larger` has goals that its tactic doesn't prove\n  --> src/lib.rt:9:1\n    goal returns, line 12 : a";
+    let path = failing(tmp.path(), "bazel", open);
+    let o = mutate(&path, &["--proofs"]);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("refused by the proof"));
+
+    // And `goals` lists what is open.
+    let o = bin()
+        .args(["goals", "."])
+        .current_dir(&port)
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert!(
+        text(&o).contains("1 goal open, in 1 function"),
+        "{}",
+        text(&o)
+    );
+    assert!(text(&o).contains("line 12, returns"), "{}", text(&o));
+}
+
+#[test]
 fn rust_original_at_level_zero_is_free() {
     if !has("rustc") {
         return;

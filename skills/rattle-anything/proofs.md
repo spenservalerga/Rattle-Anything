@@ -2,8 +2,9 @@
 
 `bazel build //:port` (the gate's `proofs` step) either passes or prints, for each function,
 the goals its tactic didn't prove: the goal, the facts known at that point (`known.STEP.FIELD`)
-and a stub to answer it with. `(cd DIR && bazel run //:port.dev)` is Rattle's own loop for
-open goals. Rattle's own skill (`skills/rattle` in its repository) is the reference;
+and a stub to answer it with. While you work, `rattle-anything goals DIR` lists the open goals in
+seconds, and `--function NAME` shows one function's with all of that. It runs Rattle's own loop,
+`bazel run //:port.dev`. Rattle's own skill (`skills/rattle` in its repository) is the reference;
 these are the patterns that proved ports from Python, TypeScript, Rust and Go.
 
 ## First ask whether the goal is false

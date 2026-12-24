@@ -398,8 +398,12 @@ pub fn port_label(dir: &Path) -> String {
 
 /// Runs `bazel build` on a label of `dir`'s workspace: whether it succeeded, and its log.
 pub fn bazel_build(dir: &Path, label: &str) -> Result<(bool, String)> {
+    bazel(dir, "build", label)
+}
+
+pub fn bazel(dir: &Path, verb: &str, label: &str) -> Result<(bool, String)> {
     let out = Command::new("bazel")
-        .args(["build", label])
+        .args([verb, label])
         .current_dir(workspace(dir).0)
         .output()
         .context("running bazel")?;
@@ -409,6 +413,33 @@ pub fn bazel_build(dir: &Path, label: &str) -> Result<(bool, String)> {
         String::from_utf8_lossy(&out.stderr)
     );
     Ok((out.status.success(), log))
+}
+
+pub fn needs_bazel() -> Result<()> {
+    if which("bazel").is_none() {
+        bail!(
+            "bazel isn't installed: Rattle builds through Bazel (Bazelisk as `bazel`). Use --runner preview for a behavior-only check"
+        );
+    }
+    Ok(())
+}
+
+/// Whether a failed build's log has an error about a place in the source: `error: ..` and then
+/// `--> FILE:LINE`, from Rattle or rustc. A full disk or a killed compiler leaves none, and says
+/// nothing about the code.
+pub fn blames_the_source(log: &str) -> bool {
+    let mut near = 0;
+    for l in log.lines() {
+        if l.starts_with("error") {
+            near = 5;
+        } else if near > 0 {
+            if l.trim_start().starts_with("--> ") {
+                return true;
+            }
+            near -= 1;
+        }
+    }
+    false
 }
 
 pub fn port(project: &Project, runner: &PortRunner) -> Result<Harness> {
@@ -426,11 +457,7 @@ fn port_harness(project: &Project, runner: &PortRunner) -> Result<Harness> {
             Ok(h)
         }
         PortRunner::Rattle => {
-            if which("bazel").is_none() {
-                bail!(
-                    "bazel isn't installed: Rattle builds through Bazel (Bazelisk as `bazel`). Use --runner preview for a behavior-only check"
-                );
-            }
+            needs_bazel()?;
             let (root, package) = workspace(&project.dir);
             let package = Path::new(&package).join("harness");
             let label = format!("//{}:harness", package.display());

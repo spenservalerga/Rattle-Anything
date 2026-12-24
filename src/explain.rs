@@ -108,8 +108,9 @@ The loop for one unit:
   (write the port in DIR/src/lib.rt)
   rattle-anything diff DIR --runner preview          seconds: behavior only
   rattle-anything lint DIR                           Rattle traps
-  (cd DIR && bazel run //:port.dev)                  open proof goals, with their facts
+  rattle-anything goals DIR                          open proof goals; --function NAME for the facts
   rattle-anything diff DIR                           through Rattle's own build
+  rattle-anything contract review DIR                the contract in plain words, for the user
   rattle-anything contract lock DIR                  L1 up: the user reviews and locks
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
@@ -233,10 +234,14 @@ const GATE: &str = "\
   requires   if the port has a `requires`: Rattle proves that it allows every recorded input
              that the original answers, but for as many as the user accepted (contract lock
              --accept-refused N; rattle runner only)
+  strength   at L3: whether the contract allows only one answer, or Rattle proved that it also
+             accepts one that the original doesn't give. That can be right, as when several
+             answers are equally good, so it is a NOTE and never fails (rattle runner only)
 
 What a pass means: Rattle checked the locked contract for every input, and the port agreed
 with the original on every input tried. What it doesn't mean: that the contract says
-everything the original does. Read it, and run `mutate --proofs` to see what it lets through.
+everything the original does. `contract review` has it in plain words, with what else it would
+accept, and `mutate --proofs` shows which bugs it lets through.
 The lock shows accidents and careless edits. It isn't a signature: whoever can write
 rattle-anything.json can also run `contract lock`, so review a change to it like one to code.
 Rattle's own trusted base and known holes still apply (rattle/docs/THREAT_MODEL.md). One is

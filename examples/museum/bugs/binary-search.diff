@@ -1,0 +1,11 @@
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -24,7 +24,7 @@
+     let mut low: u32 = 0;
+     let mut high = numbers.len() as u32;
+     while low < high {
+-        let middle = low + (high - low) / 2;
++        let middle = (low + high) / 2;
+         let number = numbers[middle as usize];
+         if number < wanted {
+             low = middle + 1;

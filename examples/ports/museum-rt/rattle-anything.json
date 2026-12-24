@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "unit": "find",
+  "signature": "fn find(numbers: &[u32], wanted: u32) -> u32",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/museum.py",
+    "function": "find"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "dd8b618920af7e7c30f9f670d54c9ecdc9052dc122b9f1b1479470d071a0ac38",
+    "contract": "#[total]\nfn find(numbers: &[u32], wanted: u32) -> u32\n    requires { length numbers.now < 2 ^ 32 }\n    ensures there { result < length numbers.now → specs.at numbers.now result ≡ wanted }\n    ensures missing { specs.Sorted numbers.now → length numbers.now ≤ result → (i : ℕ) → i < length numbers.now → specs.at numbers.now i ≢ wanted }\n    ensures inside { result ≤ length numbers.now }\n\n#[total]\nfn heartbeat(record: &[u8]) -> Option<Vec<u8>>\n    ensures { result ≡ specs.heartbeat record.now }\n\n#[total]\nfn date(days: u16) -> (u16, u16)\n    ensures { let (year, day) = result in (days ≡ specs.before year + day) × (day ≤ specs.days_in year) × (0 < days → 0 < day) × (1980 ≤ year) }\n\n#[total]\nfn verify(client: u32, server: u32, params: u32, signature: u32) -> u32\n    ensures safe { result ≡ 0 → (client ≡ 0) × (server ≡ 0) × (params ≡ 0) × (signature ≡ 0) }\n    ensures first { result ≡ specs.first_error (client ∷ server ∷ params ∷ signature ∷ []) }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nabbrev pub at : List ℕ → ℕ → ℕ\nat numbers i = get_or numbers i 0\nabbrev pub Sorted : List ℕ → Type 0\nSorted numbers = (i j : ℕ) → i ≤ j → j < length numbers → at numbers i ≤ at numbers j\nabbrev pub heartbeat : List ℕ → Option (List ℕ)\nheartbeat (kind ∷ high ∷ low ∷ sent) =\n    cond (leb (high * 256 + low) (length sent)) (Some (2 ∷ high ∷ low ∷ take (high * 256 + low) sent)) None\nheartbeat _ = None\nabbrev pub leap : ℕ → Bool\nleap year = eqb (year % 4) 0 && (not (eqb (year % 100) 0) || eqb (year % 400) 0)\nabbrev pub days_in : ℕ → ℕ\ndays_in year = cond (leap year) 366 365\nabbrev pub days_of : ℕ → ℕ\ndays_of zero = 0\ndays_of (suc count) = days_of count + days_in (1980 + count)\nabbrev pub before : ℕ → ℕ\nbefore year = days_of (year - 1980)\nabbrev pub first_error : List ℕ → ℕ\nfirst_error [] = 0\nfirst_error (error ∷ rest) = cond (eqb error 0) (first_error rest) error\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn find(numbers: &[u32], wanted: u32) -> u32\n  original: python `find`\n  file: museum.py, sha256 efb3a84bea45b172ffc58a6947723f8eb8e9a6029ee78fb94d0594b3319fb680\nfn heartbeat(record: &[u8]) -> Option<Vec<u8>>\n  original: python `heartbeat`\n  file: museum.py, sha256 efb3a84bea45b172ffc58a6947723f8eb8e9a6029ee78fb94d0594b3319fb680\nfn date(days: u16) -> (u16, u16)\n  original: python `date`\n  file: museum.py, sha256 efb3a84bea45b172ffc58a6947723f8eb8e9a6029ee78fb94d0594b3319fb680\nfn verify(client: u32, server: u32, params: u32, signature: u32) -> u32\n  original: python `verify`\n  file: museum.py, sha256 efb3a84bea45b172ffc58a6947723f8eb8e9a6029ee78fb94d0594b3319fb680\n",
+    "seal": "d92985600b622762174e03fb4b26d5500a8505c4b9fbd43927e7a43d0686f098"
+  },
+  "units": [
+    {
+      "unit": "heartbeat",
+      "signature": "fn heartbeat(record: &[u8]) -> Option<Vec<u8>>",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/museum.py",
+        "function": "heartbeat"
+      }
+    },
+    {
+      "unit": "date",
+      "signature": "fn date(days: u16) -> (u16, u16)",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/museum.py",
+        "function": "date"
+      }
+    },
+    {
+      "unit": "verify",
+      "signature": "fn verify(client: u32, server: u32, params: u32, signature: u32) -> u32",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/museum.py",
+        "function": "verify"
+      }
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from native.List use get_elem?-eq-get_or
+from Rattle.port.crate.needs use
+    date-loop-left-preserved-goal, find-loop-low-preserved-goal,
+    find-returns-else-number-wanted-clause-there-goal
+from Rattle.port.specs use Sorted, at, before, days_in, days_of
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+found : (numbers : List ℕ) (i number : ℕ) → get_elem? numbers i ≡ Some number → at numbers i ≡ number
+found numbers i number is =
+    let there : i < length numbers = at_bound numbers i is in
+    grind_qf (is, get_elem?-eq-get_or numbers 0 there)
+
+pub find-returns-else-number-wanted-clause-there {𝓁} : find-returns-else-number-wanted-clause-there-goal {𝓁}
+find-returns-else-number-wanted-clause-there known = λ _.
+    omega (found known.args.numbers.now known.middle.result known.element-numbers.value known.element-numbers.is,
+      known.if-number-wanted.is, known.if-number-wanted-else-number-wanted.is)
+
+-- Half of the list is ruled out by one number, because the list is sorted.
+pub find-loop-low-preserved {𝓁} : find-loop-low-preserved-goal {𝓁}
+find-loop-low-preserved known =
+    let numbers = known.args.numbers.now in
+    let middle = known.middle.result in
+    let (ordered, inside, only) = known.loop-low.invariant in
+    let test = known.loop-low-test.is in
+    let half = known.middle.is in
+    let there : at numbers middle ≡ known.element-numbers.value =
+      found numbers middle known.element-numbers.value known.element-numbers.is in
+    elim known.if-number-wanted.branch [
+      | inl way ↦
+        (omega (way.high-is, way.low-is, way.low.is, half, test), omega (way.high-is, inside),
+          λ sorted i below is.
+            let (after, before_) = only sorted i below is in
+            (elim (one_side i middle) [
+              | inl left ↦ omega (sorted i middle left (omega (half, test, inside)), there, is, way.if-number-wanted.is)
+              | inr right ↦ omega (right, way.low-is, way.low.is)
+            ], omega (before_, way.high-is)))
+      | inr way ↦
+        (omega (way.high-is, way.low-is, half, test), omega (way.high-is, half, test, inside),
+          λ sorted i below is.
+            let (after, before_) = only sorted i below is in
+            (omega (after, way.low-is), elim (one_side middle i) [
+              | inl right ↦
+                omega (sorted middle i right below, there, is, way.if-number-wanted-else-number-wanted.is)
+              | inr left ↦ omega (left, way.high-is)
+            ]))
+    ]
+  where
+    one_side : (i j : ℕ) → (i ≤ j) ⊎ (j < i)
+    one_side i j = omega
+
+next_year : (year : ℕ) → 1980 ≤ year → before (year + 1) ≡ before year + days_in year
+next_year year from_ =
+    let one_more : year + 1 - 1980 ≡ suc (year - 1980) = omega from_ in
+    let same : 1980 + (year - 1980) ≡ year = omega from_ in
+    ap days_of one_more ∙ ap (λ y. before year + days_in y) same
+
+pub date-loop-left-preserved {𝓁} : date-loop-left-preserved-goal {𝓁}
+date-loop-left-preserved known =
+    let (so_far, from_, few, some_) = known.loop-left.invariant in
+    grind (next_year known.loop-left.year from_, so_far, from_, few, some_)

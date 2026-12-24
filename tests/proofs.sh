@@ -67,4 +67,27 @@ grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that o
 check world-rt 's/((end - i) as u64).ilog2()/((end - i) as u32).ilog2()/' 'goal cast-k'
 grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
+check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# The contract of the search lets it return any of several equal places, and the gate finds that by itself.
+grep -q '^NOTE  strength  `find`: LEAVES ROOM' "$work/right.log" || fail "the gate doesn't say that the contract leaves room"
+grep -q 'find(\[3, 3\], 3) = 0, where the original says 1' "$work/right.log" || fail "the gate has no example of the room"
+grep -q '`heartbeat`: allows only one answer' "$work/right.log" || fail "the gate doesn't say that the contract allows one answer"
+# Each famous bug in examples/museum/bugs is refused for the reason that the examples page gives.
+"$tool" bridge --refresh "$port"
+while read -r bug goal; do
+  echo "== museum-rt with $bug: $goal is open"
+  patch -s -p1 -d "$port" < "$examples/museum/bugs/$bug.diff"
+  ! "$tool" goals "$port" > "$work/goals.log" || fail "no goal is open with $bug"
+  cat "$work/goals.log"
+  grep -q ", $goal\$" "$work/goals.log" || fail "$goal isn't open with $bug"
+  patch -s -R -p1 -d "$port" < "$examples/museum/bugs/$bug.diff"
+done << 'END'
+binary-search overflow_add-middle
+heartbleed index-requires
+zune loop-left-smaller
+goto-fail returns-clause-safe
+END
+"$tool" goals "$port"
+
 echo "== All are as they should be."

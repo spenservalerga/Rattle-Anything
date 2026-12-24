@@ -3,6 +3,7 @@
 
 #[total]
 pub fn next_state(alive: bool, neighbours: u8) -> bool
+    // The answer is whether the cell lives in the next generation, by the rules of the Game of Life.
     ensures { result ≡ specs.next_state alive neighbours }
 {
     neighbours == 3 || (alive && neighbours == 2)
@@ -31,6 +32,7 @@ fn beside(cells: &[bool], width: usize, x: usize, i: usize) -> u8
 
 #[total]
 pub fn neighbours(cells: &[bool], width: usize, i: usize) -> u8
+    // The answer is how many of the eight cells around this one are alive. Nothing lives beyond the edges.
     ensures { result ≡ specs.neighbours cells.now width i }
 {
     if width == 0 || i >= cells.len() {
@@ -50,6 +52,7 @@ pub fn neighbours(cells: &[bool], width: usize, i: usize) -> u8
 
 #[total]
 pub fn step(cells: &[bool], width: usize) -> Vec<bool>
+    // The answer is the board one generation later, by the rules of the Game of Life.
     ensures { result ≡ specs.step cells.now width }
 {
     let mut out: Vec<bool> = Vec::new();

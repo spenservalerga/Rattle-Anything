@@ -133,7 +133,10 @@ fn decode(data: &[u8], most: usize) -> Option<Vec<u64>>
 /// for every 192 words.
 #[total]
 pub fn pack(video: &[u64], across: usize, size: usize) -> Vec<u8>
+    // The bytes are never many more than the video itself: 8 for each word, 17 more, and 1 for every 192 words.
     ensures short { length result ≤ 8 * length video.now + (length video.now + 2) / 192 + 17 }
+    // Unpacking the bytes gives back the video, all of it, whatever it shows. The limit only has to be as large as the
+    // video and its two sizes.
     ensures unpacks {
         (most : ℕ) → length video.now ≤ most → across ≤ most → size ≤ most →
         specs.unpack result most ≡ Some video.now
@@ -157,6 +160,7 @@ pub fn unpack(data: &[u8], most: usize) -> Option<Vec<u64>>
 /// machine has room for.
 #[total]
 pub fn unpack_short(data: &[u8], most: u16) -> Option<Vec<u64>>
+    // The answer is the video that `unpack` below says the bytes hold, or none.
     ensures { result ≡ specs.unpack data.now most }
 {
     unpack(data, most as usize)

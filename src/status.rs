@@ -111,7 +111,7 @@ pub fn status(project: &Project) -> Result<Report> {
                 .as_array()
                 .map(|s| {
                     s.iter()
-                        .filter(|x| x["status"] != "pass")
+                        .filter(|x| x["status"] == "fail")
                         .filter_map(|x| x["name"].as_str())
                         .collect()
                 })
@@ -171,7 +171,7 @@ pub fn status(project: &Project) -> Result<Report> {
     } else if level > Level::Safe && matches!(lock, Some(LockState::Missing | LockState::Broken(_)))
     {
         format!(
-            "the user reviews the contract and locks it: rattle-anything contract show {dir}, then contract lock"
+            "the user reviews the contract and locks it: rattle-anything contract review {dir}, then contract lock"
         )
     } else if last_gate.as_ref().is_some_and(|g| g["passed"] == true) {
         "done: the gate passed. Climb a level with `rattle-anything level`, or port the next function"
@@ -180,7 +180,7 @@ pub fn status(project: &Project) -> Result<Report> {
         g["runner"] != "rattle"
             && g["steps"].as_array().is_some_and(|s| {
                 s.iter().all(|x| {
-                    x["status"] == "pass"
+                    x["status"] != "fail"
                         || x["name"]
                             .as_str()
                             .is_some_and(|n| gate::NEEDS_RATTLE.contains(&n))
