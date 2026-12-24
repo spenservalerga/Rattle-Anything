@@ -3,10 +3,11 @@
 <p align="center"><b>Port code to Rattle, and prove it.</b></p>
 
 <p align="center">
-  <img src="examples/media/gate.gif" width="792" alt="A port with a bug passes every test, and the gate refuses it because its proof fails. Without the bug, the gate passes.">
+  <img src="examples/media/primes.png" width="840" alt="Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test.">
 </p>
 
-<p align="center">A bug that every test misses, refused by the proof. <a href="examples/README.md">See the examples.</a></p>
+<p align="center">An AI made this function 2 million times as fast, and nobody has to read the new code.<br>
+One of the wrong versions that we planted passes every test. The proof refused it. <a href="examples/README.md#code-that-rewrites-itself">How it went.</a></p>
 
 Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
 Go and C into
@@ -15,6 +16,21 @@ come with machine-checked proofs. It records what the original does, replays the
 against the Rattle port, and only calls the port done when its behavior matches **and**
 Rattle's own build checks every proof **and** the contract those proofs prove is the one you
 reviewed.
+
+Some of [the examples](examples/README.md), each proved for every input and not only the ones tried:
+
+- [Code that rewrites itself](examples/README.md#code-that-rewrites-itself), the chart above.
+- [A QR code maker](examples/README.md#a-qr-code-maker), and a reader that still gets the text back when part of the code
+  is torn out.
+- [A museum of famous bugs](examples/README.md#a-museum-of-famous-bugs), such as Heartbleed, each refused by the proof.
+- [The Game of Life at full speed](examples/README.md#life-at-full-speed), and
+  [a compressor](examples/README.md#a-compressor-that-knows-the-rules) that gives back every recording exactly.
+
+<p align="center">
+  <img src="examples/media/gate.gif" width="792" alt="A port with a bug passes every test, and the gate refuses it because its proof fails. Without the bug, the gate passes.">
+</p>
+
+<p align="center">A bug that every test misses, <a href="examples/README.md#a-bug-that-no-test-finds">refused by the proof</a>.</p>
 
 It follows the shape of [rust-anything](https://github.com/erkamyaman/rust-anything) (record,
 port, diff, gate) and of [REA](https://github.com/morluto/rea) and
@@ -54,7 +70,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.8.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.9.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -465,12 +481,14 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.8. What has been run:
+Version 0.9. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (133), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates four of the shipped
-  examples (`larger`, the Game of Life, UTF-8 and the QR code maker) with the preview runner, where every step
-  but proofs must pass.
+- The CLI, all of its checks, and its unit and integration tests (135), on Linux with Rust
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates five of the shipped
+  examples (`larger`, the Game of Life, UTF-8, the QR code maker and the prime counter) with the preview runner,
+  where every step but proofs must pass.
+- `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
+  yet with an AI on the command line.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
   Codex 0.179 and Claude Code 2.1 list it. Cursor hasn't been tried.
 - Recording Python, TypeScript, Rust, Go and C functions and whole programs, and the preview

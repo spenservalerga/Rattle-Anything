@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-24)
 
 ### Added
 
@@ -10,7 +10,6 @@
 - **A reader for damaged QR codes, proved.** `mend` in the same port gives the text back as long as in each block no
   more than half as many bytes are wrong as it has check bytes, and never makes one up. `examples/qr --hole` tears a
   hole in a code that it can still read.
-
 - **`rattle-anything improve DIR`**, for code that an AI rewrites again and again. It keeps a rewrite of a proved port
   only if the whole gate passes, against the same locked contract, and it is faster. If not, the last proved version
   comes back. `--with CMD --rounds N` has a command write each version. It is an MCP tool too.
