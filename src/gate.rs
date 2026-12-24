@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The text that a contract's meaning depends on, without comments and blank lines: the crate's
 /// inner attributes, each unit's marks, header and clauses, the types, constants and imports
@@ -207,6 +207,8 @@ pub fn reference(project: &Project) -> Result<String> {
 fn seal(lock: &Lock) -> Result<String> {
     let mut rest = lock.clone();
     rest.seal.clear();
+    // It is made after the seal, and is of it.
+    rest.signature.clear();
     Ok(hash(&serde_json::to_string(&rest)?))
 }
 
@@ -249,12 +251,24 @@ pub fn lock_state(project: &Project) -> Result<LockState> {
     )
 }
 
-pub fn show(project: &Project) -> Result<Report> {
+pub fn show(project: &Project, signers: Option<&Path>) -> Result<Report> {
     let snap = contract_snapshot(project)?;
     let state = lock_state(project)?;
+    let signed = match (&state, signers) {
+        (LockState::Matches, _) | (LockState::Missing, Some(_)) => {
+            Some(crate::sign::check(project, signers)?)
+        }
+        _ => None,
+    };
     let status = match &state {
+        LockState::Missing if signers.is_some() => {
+            "NOT LOCKED, so nobody signed it, and you asked for a signature".to_string()
+        }
         LockState::Missing => "not locked".to_string(),
-        LockState::Matches => "locked, unchanged".to_string(),
+        LockState::Matches => format!(
+            "locked, unchanged. {}",
+            signed.as_ref().map_or("", |s| s.text.as_str())
+        ),
         LockState::Changed { .. } => "CHANGED since it was locked".to_string(),
         LockState::Broken(why) => format!("LOCK NOT VALID: {why}"),
     };
@@ -274,7 +288,7 @@ pub fn show(project: &Project) -> Result<Report> {
         text.push_str(&line_diff(locked, now));
     }
     Ok(Report {
-        ok: matches!(state, LockState::Matches | LockState::Missing),
+        ok: matches!(state, LockState::Matches | LockState::Missing) && signed.is_none_or(|s| s.ok),
         json: json!({"contract": snap, "reference": reference(project)?, "status": status}),
         text,
     })
@@ -374,6 +388,7 @@ pub fn lock(
         },
         accepted_units,
         accepted_refused,
+        signature: String::new(),
     };
     lock.seal = seal(&lock)?;
     let refused: Vec<String> = lock
@@ -385,7 +400,7 @@ pub fn lock(
         "{dropped}Locked the contract of {}. The gate now refuses any change to it, to the specs or to the original.\n\
          Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\nCompared with:\n{}\n\
          Locking is the user's decision. `contract review` has it in plain words, with examples and the wrong\n\
-         answers that it would still accept.\n",
+         answers that it would still accept. `contract sign` adds a signature, which shows who agreed.\n",
         project
             .all_units()
             .iter()
@@ -501,6 +516,8 @@ pub struct GateArgs {
     pub runner: PortRunner,
     pub held_out: usize,
     pub accept_excluded: Option<usize>,
+    /// The keys that may sign the lock. With these, a lock that none of them signed fails.
+    pub signers: Option<PathBuf>,
 }
 
 pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
@@ -544,7 +561,15 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
 
     // 3. Contract lock
     match lock_state(project)? {
-        LockState::Matches => push("contract", true, "unchanged since the user locked it".into()),
+        LockState::Matches => {
+            let s = crate::sign::check(project, args.signers.as_deref())?;
+            push("contract", s.ok, format!("unchanged since it was locked. {}", s.text));
+        }
+        LockState::Missing if args.signers.is_some() => push(
+            "contract",
+            false,
+            "not locked, so nobody signed what the port is compared with (`contract lock`, then `contract sign`)".into(),
+        ),
         LockState::Missing if level > Level::Safe => push(
             "contract",
             false,

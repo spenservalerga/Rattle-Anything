@@ -26,11 +26,13 @@ mod scaffold;
 mod selftest;
 mod setup;
 mod sig;
+mod sign;
 mod source;
 mod status;
 mod strength;
 mod strip;
 mod toolchain;
+mod trust;
 mod wire;
 
 use anyhow::{Result, bail};
@@ -251,9 +253,23 @@ enum Cmd {
         /// How many fresh and perturbed inputs to try.
         #[arg(long, default_value_t = 100)]
         held_out: usize,
+        /// Public keys, one of which has to have signed the lock (default: the file that
+        /// RATTLE_ANYTHING_SIGNERS names, if any). Keep it outside the port's repository.
+        #[arg(long, value_name = "FILE")]
+        signers: Option<PathBuf>,
     },
     /// Change the level that a unit aims for.
     Level { dir: PathBuf, level: String },
+    /// One page on what the port's proofs rest on: what Rattle proved, what only tests show, what a
+    /// person agreed to, and what is taken on trust.
+    Trust {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Public keys, one of which has to have signed the lock (default: the file that
+        /// RATTLE_ANYTHING_SIGNERS names, if any). Keep it outside the port's repository.
+        #[arg(long, value_name = "FILE")]
+        signers: Option<PathBuf>,
+    },
     /// Where a port stands: each unit's recording and port, the last diff and gate, the lock,
     /// and the next step.
     Status {
@@ -375,10 +391,30 @@ enum ContractCmd {
         #[arg(long)]
         allow_axiom: Vec<String>,
     },
+    /// Sign the lock with your SSH key, to show that you agreed and not just anyone who can edit
+    /// the port. The user's to run, with a key that no agent can use.
+    #[command(group(clap::ArgGroup::new("how").required(true)))]
+    Sign {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The key, as for `ssh -i`. ssh-keygen asks for its passphrase or touch.
+        #[arg(long, group = "how")]
+        key: Option<PathBuf>,
+        /// Print the text to sign, for a key on another device.
+        #[arg(long, group = "how")]
+        print: bool,
+        /// The signature that `ssh-keygen -Y sign -n rattle-anything` made of that text.
+        #[arg(long, value_name = "FILE", group = "how")]
+        signature: Option<PathBuf>,
+    },
     /// Fail if the contract changed since it was locked.
     Check {
         #[arg(default_value = ".")]
         dir: PathBuf,
+        /// Public keys, one of which has to have signed the lock (default: the file that
+        /// RATTLE_ANYTHING_SIGNERS names, if any). Keep it outside the port's repository.
+        #[arg(long, value_name = "FILE")]
+        signers: Option<PathBuf>,
     },
 }
 
@@ -565,7 +601,9 @@ fn run(cli: Cli) -> Result<Option<Report>> {
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
         Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,
         Cmd::Contract { action } => match action {
-            ContractCmd::Show { dir } => gate::show(&Project::load(&dir)?)?,
+            ContractCmd::Show { dir } => {
+                gate::show(&Project::load(&dir)?, sign::signers(None).as_deref())?
+            }
             ContractCmd::Review { dir, unit } => {
                 review::review(&Project::load(&dir)?, unit.as_deref())?
             }
@@ -587,7 +625,22 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     allow_axiom,
                 )?
             }
-            ContractCmd::Check { dir } => gate::show(&Project::load(&dir)?)?,
+            ContractCmd::Sign {
+                dir,
+                key,
+                print: _,
+                signature,
+            } => {
+                let how = match (key, signature) {
+                    (Some(k), _) => sign::How::Key(k),
+                    (_, Some(s)) => sign::How::Made(s),
+                    _ => sign::How::Print,
+                };
+                sign::sign(&mut Project::load(&dir)?, how)?
+            }
+            ContractCmd::Check { dir, signers } => {
+                gate::show(&Project::load(&dir)?, sign::signers(signers).as_deref())?
+            }
         },
         Cmd::Mutate {
             dir,
@@ -630,6 +683,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             dir,
             runner,
             held_out,
+            signers,
         } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
@@ -639,12 +693,16 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     runner: r,
                     held_out,
                     accept_excluded: None,
+                    signers: sign::signers(signers),
                 },
             )?
         }
         Cmd::Level { dir, level } => {
             let mut p = Project::load(&dir)?;
             gate::set_level(&mut p, Level::parse(&level)?)?
+        }
+        Cmd::Trust { dir, signers } => {
+            trust::trust(&Project::load(&dir)?, sign::signers(signers).as_deref())?
         }
         Cmd::Status { dir } => status::status(&Project::load(&dir)?)?,
         Cmd::Build {

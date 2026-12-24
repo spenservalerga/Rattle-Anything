@@ -116,6 +116,9 @@ pub struct Lock {
     /// by unit. Only the user sets this.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub accepted_refused: std::collections::BTreeMap<String, usize>,
+    /// An OpenSSH signature of this lock (`sign::statement`), if someone signed it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub signature: String,
 }
 
 /// A function of the original and its port, after the project's first.

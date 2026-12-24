@@ -252,7 +252,9 @@ with the original on every input tried. What it doesn't mean: that the contract 
 everything the original does. `contract review` has it in plain words, with what else it would
 accept, and `mutate --proofs` shows which bugs it lets through.
 The lock shows accidents and careless edits. It isn't a signature: whoever can write
-rattle-anything.json can also run `contract lock`, so review a change to it like one to code.
+rattle-anything.json can also run `contract lock`, so review a change to it like one to code,
+or have the user sign the lock (`contract sign`) and give the gate their public key from outside
+the repository (--signers FILE, or RATTLE_ANYTHING_SIGNERS). `trust DIR` lists what a port rests on.
 Rattle's own trusted base and known holes still apply (rattle/docs/THREAT_MODEL.md). One is
 that a port is a library, and some of Rattle's checks run only on a whole program: rely on
 its contract from a program that Rattle verified.

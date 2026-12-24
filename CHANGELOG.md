@@ -9,6 +9,15 @@
   pilots try.
 - **The same in 3D, proved.** `examples/ports/ship-3d-rt` does that for caves and ships with three directions, and
   `examples/ship-3d` flies a swarm of them through a tunnel.
+- **A lock that only you can make.** `contract sign` signs a locked contract with your SSH key, which can be in a device
+  that asks for a touch. With `--signers FILE` or `RATTLE_ANYTHING_SIGNERS`, the gate refuses a lock that none of your
+  keys signed. Until now anyone who could edit a port, an agent included, could lock it again.
+- **`rattle-anything trust DIR`**, one page on what a port's proofs rest on: what Rattle proved, what only tests show, what
+  a person agreed to, and what is taken on trust. It is an MCP tool too.
+
+### Changed
+
+- The gate said "unchanged since the user locked it", which it can't know. Now it says whether the lock is signed.
 
 ## 0.9.0 (2026-12-24)
 

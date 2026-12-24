@@ -344,6 +344,7 @@ fn judge(project: &Project, args: &Args) -> Result<Judged> {
             runner: args.runner.clone(),
             held_out: 100,
             accept_excluded: None,
+            signers: crate::sign::signers(None),
         },
     ) {
         Ok(r) => r,

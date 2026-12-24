@@ -120,6 +120,9 @@ a preview result as verified.
   original fails or times out, `--accept-refused N` where it answers), and any allowed axioms.
   The gate needs it from L1 up. Show the user the text of `contract review`
   whole, and let them run the lock. There is no MCP tool for it, on purpose.
+  Signing it (`contract sign`) is theirs too: never use their SSH key, and never change the list of
+  keys that `--signers` or `RATTLE_ANYTHING_SIGNERS` names. If the gate asks for a signature, stop and
+  tell them. `trust DIR` has what the port rests on, to show them at the end.
   After the lock, don't edit the contract, the specs, the original or the lock; the gate
   compares them. Don't edit a recording either: the gate asks the original again.
 - **Where the original fails, decide with the user.** An exception, an abort, or a value that
