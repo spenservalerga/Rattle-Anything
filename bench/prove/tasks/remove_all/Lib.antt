@@ -1,0 +1,4 @@
+-- Those that aren't `y`, in order.
+abbrev pub remove_all : List ℕ → ℕ → List ℕ
+remove_all [] _ = []
+remove_all (x ∷ rest) y = cond (eqb x y) (remove_all rest y) (x ∷ remove_all rest y)

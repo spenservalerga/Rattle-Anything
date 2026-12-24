@@ -19,6 +19,7 @@ mod new;
 mod package;
 mod program;
 mod project;
+mod prove;
 mod review;
 mod runner;
 mod runners;
@@ -35,6 +36,7 @@ mod strip;
 mod toolchain;
 mod trust;
 mod wire;
+mod writer;
 
 use anyhow::{Result, bail};
 use check::Report;
@@ -263,6 +265,26 @@ enum Cmd {
         /// Only `rattle` checks proofs, so only it can keep a version.
         #[arg(long, default_value = "auto")]
         runner: String,
+    },
+    /// Have a command (an AI, say) answer the goals that Rattle can't prove by itself, round after round, until the
+    /// whole gate passes. It may change `proofs/` and nothing else, least of all the contract. Without --with, show
+    /// what it would be told.
+    Prove {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The command, run in the port's folder. It reads what is open on stdin, writes in `proofs/`, and the last line
+        /// that it prints is its note.
+        #[arg(long, value_name = "COMMAND")]
+        with: Option<String>,
+        /// How often to run it, until the port is proved.
+        #[arg(long, default_value_t = 5)]
+        rounds: usize,
+        /// How many minutes one round may take.
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+        /// Let it change `src/` too, but not the contract there.
+        #[arg(long)]
+        code: bool,
     },
     /// Decide whether the port is done.
     Gate {
@@ -718,6 +740,21 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 },
             )?
         }
+        Cmd::Prove {
+            dir,
+            with,
+            rounds,
+            minutes,
+            code,
+        } => prove::prove(
+            &Project::load(&dir)?,
+            &prove::Args {
+                with,
+                rounds,
+                minutes,
+                code,
+            },
+        )?,
         Cmd::Gate {
             dir,
             runner,

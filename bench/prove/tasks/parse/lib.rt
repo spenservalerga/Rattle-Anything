@@ -1,0 +1,21 @@
+#[total]
+pub fn parse(text: &[u8]) -> Option<u32>
+    // The number that the text says in decimal, if it is one and fits in 32 bits.
+    ensures { result ≡ specs.parse text.now }
+{
+    if text.len() == 0 {
+        return None;
+    }
+    let mut n: u32 = 0;
+    for c in text {
+        if *c < 48 || *c > 57 {
+            return None;
+        }
+        let d = (*c - 48) as u32;
+        if n > 429496729 || (n == 429496729 && d > 5) {
+            return None;
+        }
+        n = n * 10 + d;
+    }
+    Some(n)
+}

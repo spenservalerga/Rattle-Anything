@@ -1,0 +1,14 @@
+#[total]
+pub fn index_of(xs: &[u32], y: u32) -> Option<usize>
+    // The place of the first `y`, counted from 0, if there is one.
+    ensures { result ≡ specs.index_of xs.now y }
+{
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if xs[i] == y {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}

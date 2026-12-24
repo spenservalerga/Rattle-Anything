@@ -1,0 +1,11 @@
+#[total]
+pub fn total(xs: &[u8]) -> u64
+    // Their sum.
+    ensures { result ≡ specs.total xs.now }
+{
+    let mut sum: u64 = 0;
+    for x in xs {
+        sum += *x as u64;
+    }
+    sum
+}

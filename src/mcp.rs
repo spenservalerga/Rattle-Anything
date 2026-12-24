@@ -48,6 +48,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "goals", "description": "List what Rattle can't prove yet in the port, in seconds. With `function`, that function's goals whole, with the facts they may use and how to answer them. Not a verdict: only the gate is.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "function": {"type": "string"}}, "required": ["dir"]}},
+        {"name": "prove", "description": "What is left to prove, and all that it takes to write the proofs: the rules, the open goals with their facts, the contract and a guide. Change only proofs/, look with `goals`, and call this again: once nothing is open it runs the whole gate and says whether the port is proved.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "contract", "description": "Show the port's contract and whether it changed since the user locked it. Locking and signing are the user's decision and have no tool.",
          "inputSchema": {"type": "object", "properties": {"dir": dir}, "required": ["dir"]}},
         {"name": "review", "description": "The port's contract in plain words, for the user to read before they lock it: what each clause promises, the original's answers to a few inputs, and wrong answers that Rattle proves the contract would still accept. It says which clauses still need words, which you write as a comment above each. Show the user its text whole.",
@@ -225,6 +227,15 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 .unwrap_or(false);
             check::each_unit(&p, s(args, "unit"), |v| mutate::run(v, &r, max, proofs))
         }
+        "prove" => crate::prove::prove(
+            &project(args)?,
+            &crate::prove::Args {
+                with: None,
+                rounds: 1,
+                minutes: 1,
+                code: false,
+            },
+        ),
         "improve" => {
             let p = project(args)?;
             let at = args.get("at").map(|v| v.to_string());

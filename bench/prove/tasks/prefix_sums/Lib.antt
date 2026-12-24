@@ -1,0 +1,7 @@
+abbrev pub sums_from : (sum : ℕ) → List ℕ → List ℕ
+sums_from _ [] = []
+sums_from sum (x ∷ rest) = (sum + x) ∷ sums_from (sum + x) rest
+
+-- For each of them, its sum with all that come before it.
+abbrev pub prefix_sums : List ℕ → List ℕ
+prefix_sums = sums_from 0

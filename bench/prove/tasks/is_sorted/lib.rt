@@ -1,0 +1,14 @@
+#[total]
+pub fn is_sorted(xs: &[u32]) -> bool
+    // Whether none is larger than the next.
+    ensures { result ≡ specs.is_sorted xs.now }
+{
+    let mut i: usize = 1;
+    while i < xs.len() {
+        if xs[i - 1] > xs[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

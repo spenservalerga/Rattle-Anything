@@ -2664,3 +2664,150 @@ fn improve_keeps_nothing_that_rattle_has_not_proved() {
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("refused 3   easier"), "{}", text(&o));
 }
+
+/// `prove` with a scripted writer and a stand-in for Bazel, which "proves" a port whose proofs say `done`.
+/// tests/proofs.sh does it with Rattle.
+#[cfg(unix)]
+#[test]
+fn prove_keeps_a_writer_to_the_proofs() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let o = run(&["diff", ".", "--runner", "preview"], &port);
+    assert!(o.status.success(), "{}", text(&o));
+    let bin_dir = tmp.path().join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap();
+    let script = |name: &str, body: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let path = bin_dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    };
+    script(
+        "bazel",
+        r#"goal() { echo "error: \`$1\` has goals that its tactic doesn't prove
+  --> src/lib.rt:6:1
+    goal returns, line 9 : what is asked
+found 1 error" >&2; }
+if [ "$1" = run ]; then
+  if grep -q nonsense proofs/Lib.antt; then echo "error: this is nonsense
+  --> proofs/Lib.antt:1:1" >&2; exit 1; fi
+  if grep -q -e done -e trick proofs/Lib.antt; then echo "port passes its trial."; exit 0; fi
+  goal larger; exit 1
+fi
+if [ "$2" = //:port ] && ! grep -q done proofs/Lib.antt; then goal larger; exit 1; fi
+mkdir -p bazel-bin/harness && cp .rattle-anything/preview/harness bazel-bin/harness/harness
+"#,
+    );
+    let path = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let prove = |args: &[&str]| {
+        bin()
+            .arg("prove")
+            .args(args)
+            .env("PATH", &path)
+            .current_dir(&port)
+            .output()
+            .unwrap()
+    };
+    let read = |p: &str| std::fs::read_to_string(port.join(p)).unwrap();
+    let lib = read("proofs/Lib.antt");
+    let given = [
+        "specs/Lib.antt",
+        "src/lib.rt",
+        "rattle-anything.json",
+        ".rattle-anything/cases.jsonl",
+    ];
+    let before: Vec<String> = given.iter().map(|p| read(p)).collect();
+
+    // Without a writer it shows what one is told.
+    let o = prove(&["."]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let t = text(&o);
+    assert!(
+        t.contains("goal returns, line 9") && t.contains("specs.larger x y"),
+        "{t}"
+    );
+
+    // Everything that isn't the writer's goes back, and a round that ends worse doesn't count.
+    let writer = script(
+        "writer",
+        r#"n=$(cat "$0.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$0.n"; cat > "$0.brief$n"
+case $n in
+1) for f in specs/Lib.antt src/lib.rt rattle-anything.json .rattle-anything/cases.jsonl; do echo >> $f; done
+   mkdir tools; echo 'exit 0' > tools/bazel; echo x > specs/More.antt; echo easier;;
+2) echo nonsense >> proofs/Lib.antt; echo "a guess";;
+3) echo "-- trick" >> proofs/Lib.antt; echo "fools the trial";;
+4) echo "-- done" >> proofs/Lib.antt; echo "it holds";;
+esac
+"#,
+    );
+    let o = prove(&[".", "--with", &writer, "--rounds", "3"]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains("You changed") && t.contains("specs/More.antt"),
+        "{t}"
+    );
+    assert!(t.contains("a guess"), "{t}");
+    assert!(t.contains("the last state came back"), "{t}");
+    // Only the build is a verdict.
+    assert!(
+        t.contains("Not proved: 1 goal open") && !t.contains("Proved:"),
+        "{t}"
+    );
+    let after: Vec<String> = given.iter().map(|p| read(p)).collect();
+    assert_eq!(before, after);
+    assert!(!port.join("specs/More.antt").exists());
+    assert!(!port.join("tools/bazel").exists());
+    assert_eq!(read("proofs/Lib.antt"), lib);
+    assert!(read(".rattle-anything/prove/2/proofs/Lib.antt").contains("nonsense"));
+    let told = std::fs::read_to_string(format!("{writer}.brief3")).unwrap();
+    assert!(
+        told.contains("this is nonsense") && told.contains("goal returns, line 9"),
+        "{told}"
+    );
+
+    let o = prove(&[".", "--with", &writer]);
+    let t = text(&o);
+    assert!(o.status.success(), "{t}");
+    assert!(
+        t.contains("the whole gate passes, against the locked contract"),
+        "{t}"
+    );
+    assert!(read("proofs/Lib.antt").ends_with("-- done\n"));
+
+    // A writer that hangs is stopped, and one that can't start is an error.
+    std::fs::write(port.join("proofs/Lib.antt"), &lib).unwrap();
+    let o = prove(&[".", "--with", "exit 3"]);
+    assert!(
+        text(&o).contains("failed and wrote nothing"),
+        "{}",
+        text(&o)
+    );
+
+    // Wrong answers can't be proved, so that comes first.
+    let wrong = read("src/lib.rt").replace("x < y", "x > y");
+    std::fs::write(port.join("src/lib.rt"), wrong).unwrap();
+    let o = prove(&[".", "--with", &writer]);
+    assert!(
+        text(&o).contains("doesn't do what the original does"),
+        "{}",
+        text(&o)
+    );
+    std::fs::write(port.join("src/lib.rt"), &before[1]).unwrap();
+    // A contract that isn't the locked one is nothing to prove.
+    std::fs::write(port.join("specs/Lib.antt"), "-- none\n").unwrap();
+    let o = prove(&[".", "--with", &writer]);
+    assert!(
+        text(&o).contains("the contract isn't the one that was locked"),
+        "{}",
+        text(&o)
+    );
+}

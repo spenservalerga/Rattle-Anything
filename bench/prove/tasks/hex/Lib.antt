@@ -1,0 +1,8 @@
+-- `0` to `9`, then `a` to `f`.
+abbrev pub digit : ℕ → ℕ
+digit d = cond (ltb d 10) (48 + d) (87 + d)
+
+-- Two hexadecimal digits for each byte.
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (x ∷ rest) = digit (x / 16) ∷ digit (x % 16) ∷ hex rest

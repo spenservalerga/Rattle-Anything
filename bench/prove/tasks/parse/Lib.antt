@@ -1,0 +1,14 @@
+abbrev pub are_digits : List ℕ → Bool
+are_digits [] = true
+are_digits (c ∷ rest) = leb 48 c && leb c 57 && are_digits rest
+
+-- The number after `n` and these digits.
+abbrev pub value_after : (n : ℕ) → List ℕ → ℕ
+value_after n [] = n
+value_after n (c ∷ rest) = value_after (n * 10 + (c - 48)) rest
+
+-- The number that the text says in decimal, if it is one and fits in 32 bits.
+abbrev pub parse : List ℕ → Option ℕ
+parse [] = None
+parse (c ∷ rest) =
+    cond (are_digits (c ∷ rest) && ltb (value_after 0 (c ∷ rest)) 4294967296) (Some (value_after 0 (c ∷ rest))) None

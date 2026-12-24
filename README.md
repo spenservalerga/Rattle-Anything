@@ -387,6 +387,7 @@ the parts that matter.
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR] [--signers FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
 | `trust [DIR] [--signers FILE]` | One page on what the port's proofs rest on, and what they don't cover. |
+| `prove [DIR] [--with CMD] [--rounds N] [--minutes M] [--code]` | Has a command, such as an AI, answer the goals that Rattle can't prove by itself, until the whole gate passes. Alone, it shows what the command would read. |
 | `improve [DIR] [--at ARGS] [--note TEXT] [--with CMD] [--rounds N]` | Judges a rewrite of a proved port: keeps it if the whole gate passes and it is faster, and puts the last proved version back if not. Alone, it shows every try so far. |
 | `level DIR LEVEL` | Changes the level a unit aims for. |
 | `status [DIR]` | Where the port stands: each unit's recording and port, the last diff and gate, the lock, and the next step. |
@@ -399,6 +400,27 @@ the parts that matter.
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Proofs that an AI writes
+
+A port that gives the right answers is half of the work. For the other half, Rattle asks for proofs where it can't find
+them by itself, and those are slow to write by hand. `prove` has an AI write them:
+
+```sh
+rattle-anything prove DIR --with "COMMAND" --rounds 5
+```
+
+The command runs in the port's folder and reads on stdin what is still open, the facts that it may use, and what became
+of its last try. It writes in `proofs/`. After each round Rattle looks at the result. If it is worse than before, the best
+state so far comes back. It ends when the whole gate passes, or when the rounds are used up.
+
+You don't have to trust what it writes, since Rattle checks it. What matters is that it can't move the goal: the contract,
+the specs, the lock, the recordings and the code go back to what they were after every round (`--code` lets it change the
+code too, but not the contract in it). `prove` never locks a contract. That is still yours to read and lock. The command
+runs with your rights, though, so pick one that you trust with that. Without `--with`, `prove` prints what the command would
+read, for any AI or person to work from.
+
+[`bench/prove`](bench/prove) has 16 small ports to measure how well a given AI does.
 
 ### Code that rewrites itself
 
@@ -571,6 +593,8 @@ Version 0.9. What has been run:
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
+- `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. How often a real AI gets there hasn't
+  been measured yet.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
   yet with an AI on the command line.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and

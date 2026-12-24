@@ -1,0 +1,8 @@
+abbrev pub sorted_after : (last : ℕ) → List ℕ → Bool
+sorted_after _ [] = true
+sorted_after last (x ∷ rest) = leb last x && sorted_after x rest
+
+-- Whether none is larger than the next.
+abbrev pub is_sorted : List ℕ → Bool
+is_sorted [] = true
+is_sorted (x ∷ rest) = sorted_after x rest

@@ -10,12 +10,12 @@
 
 use crate::check::{self, Report};
 use crate::gate::{self, GateArgs, LockState};
-use crate::lint::files_under;
 use crate::project::{Level, MANIFEST, Project};
 use crate::runner::Harness;
 use crate::runners::{self, PortRunner};
 use crate::sig::Signature;
 use crate::wire;
+use crate::writer::{self, Files, files_at, read_files};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -214,12 +214,12 @@ pub fn improve(project: &Project, args: &Args) -> Result<Report> {
     let mut any = false;
     for round in 0..args.rounds.max(1) {
         eprintln!("round {} of {}: `{command}`", round + 1, args.rounds.max(1));
-        let before = Agreed::read(project)?;
+        let before = Files::read(&project.dir, &AGREED)?;
         let said = write(project, &sig, command, &at);
         // The contract is the user's. A writer that changes it, or locks another one, gets no further.
-        let touched = before.changed(project)?;
+        let touched = !before.changed()?.is_empty();
         if touched {
-            before.put_back(project)?;
+            before.put_back()?;
         }
         let note = args.note.clone().unwrap_or(said?);
         if touched {
@@ -562,56 +562,8 @@ fn copy_version(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn files_at(path: &Path) -> Vec<PathBuf> {
-    if path.is_file() {
-        vec![path.to_path_buf()]
-    } else {
-        files_under(path)
-    }
-}
-
-/// Every file under the names, with its text, by its path from `dir`.
-fn read_files(dir: &Path, names: &[&str]) -> Result<Vec<(PathBuf, Vec<u8>)>> {
-    let mut out = Vec::new();
-    for name in names {
-        for file in files_at(&dir.join(name)) {
-            let text =
-                std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-            out.push((file.strip_prefix(dir)?.to_path_buf(), text));
-        }
-    }
-    Ok(out)
-}
-
 fn same_files(project: &Project, version: &Path) -> Result<bool> {
     Ok(read_files(&project.dir, &REWRITTEN)? == read_files(version, &REWRITTEN)?)
-}
-
-/// What a writer must not touch, as it was before it ran.
-struct Agreed(Vec<(PathBuf, Vec<u8>)>);
-
-impl Agreed {
-    fn read(project: &Project) -> Result<Agreed> {
-        Ok(Agreed(read_files(&project.dir, &AGREED)?))
-    }
-
-    fn changed(&self, project: &Project) -> Result<bool> {
-        Ok(self.0 != read_files(&project.dir, &AGREED)?)
-    }
-
-    fn put_back(&self, project: &Project) -> Result<()> {
-        for (path, _) in read_files(&project.dir, &AGREED)? {
-            if !self.0.iter().any(|(p, _)| *p == path) {
-                std::fs::remove_file(project.dir.join(path))?;
-            }
-        }
-        for (path, text) in &self.0 {
-            let to = project.dir.join(path);
-            std::fs::create_dir_all(to.parent().context("a file's folder")?)?;
-            std::fs::write(to, text)?;
-        }
-        Ok(())
-    }
 }
 
 fn binary(project: &Project) -> PathBuf {
@@ -822,30 +774,13 @@ fn answer(sig: &Signature, said: &str) -> Option<Value> {
 
 /// Has `command` rewrite the port. Its last line of output is the note.
 fn write(project: &Project, sig: &Signature, command: &str, at: &[Value]) -> Result<String> {
-    let mut child = Command::new("sh")
-        .args(["-c", command])
-        .current_dir(&project.dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting `{command}`"))?;
-    let brief = brief(project, sig, at)?;
-    let mut stdin = child.stdin.take().context("the writer's stdin")?;
-    // A writer that doesn't read all of it is fine.
-    let feeder = std::thread::spawn(move || {
-        let _ = stdin.write_all(brief.as_bytes());
-    });
-    let out = child.wait_with_output()?;
-    let _ = feeder.join();
-    if !out.status.success() {
+    let ran = writer::run(command, &project.dir, brief(project, sig, at)?, None)?;
+    if ran.success != Some(true) {
         bail!(
-            "`{command}` failed: {}. The port may hold half of a rewrite; the last proved version is in versions/",
-            out.status
+            "`{command}` failed. The port may hold half of a rewrite; the last proved version is in versions/"
         );
     }
-    let said = String::from_utf8_lossy(&out.stdout);
-    let last = said.lines().rev().find(|l| !l.trim().is_empty());
-    Ok(last.unwrap_or("no note").trim().chars().take(120).collect())
+    Ok(ran.said.unwrap_or("no note".into()))
 }
 
 /// What a writer has to know.

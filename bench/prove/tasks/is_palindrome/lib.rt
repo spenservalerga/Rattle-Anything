@@ -1,0 +1,14 @@
+#[total]
+pub fn is_palindrome(xs: &[u8]) -> bool
+    // Whether it is the same backwards.
+    ensures { result ≡ specs.is_palindrome xs.now }
+{
+    let mut i: usize = 0;
+    while i < xs.len() / 2 {
+        if xs[i] != xs[xs.len() - 1 - i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

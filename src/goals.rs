@@ -14,7 +14,7 @@ use std::fmt::Write;
 /// How much of a goal the list shows. A loop's goals name every variable, and get long.
 const SHORT: usize = 240;
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Goal {
     pub name: String,
     pub line: usize,
@@ -22,7 +22,7 @@ pub struct Goal {
 }
 
 /// A function with open goals, and all that Rattle says about them.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Open {
     pub function: String,
     /// The file and line of the function.
@@ -159,10 +159,64 @@ fn report(log: &str, succeeded: bool, function: Option<&str>) -> Result<Report> 
 }
 
 pub fn goals(project: &Project, function: Option<&str>) -> Result<Report> {
+    let (ok, log) = trial(project)?;
+    report(&log, ok, function)
+}
+
+/// Rattle's quick look at the port: whether it found nothing to prove, and its log.
+fn trial(project: &Project) -> Result<(bool, String)> {
     runners::needs_bazel()?;
     let label = format!("{}.dev", runners::port_label(&project.dir));
-    let (ok, log) = runners::bazel(&project.dir, "run", &label)?;
-    report(&log, ok, function)
+    runners::bazel(&project.dir, "run", &label)
+}
+
+/// What is open now, for a program to go on with.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub open: Vec<Open>,
+    pub errors: Vec<String>,
+}
+
+impl Look {
+    pub fn count(&self) -> usize {
+        self.open.iter().map(|o| o.goals.len()).sum()
+    }
+
+    pub fn done(&self) -> bool {
+        self.open.is_empty() && self.errors.is_empty()
+    }
+
+    /// Less is better. Rattle may not get to some goals because of an error, so any error is worse than any number
+    /// of open goals. Goals count by their functions: an invariant, which a loop's proof starts with, brings goals of
+    /// its own, and is progress all the same.
+    pub fn rank(&self) -> (usize, usize) {
+        (self.errors.len(), self.open.len())
+    }
+
+    pub fn words(&self) -> String {
+        match (self.errors.len(), self.count()) {
+            (0, 0) => "no goal open".into(),
+            (0, n) => format!(
+                "{} open, in {}",
+                count(n, "goal"),
+                count(self.open.len(), "function")
+            ),
+            (e, 0) => count(e, "error"),
+            (e, n) => format!("{}, {} open besides", count(e, "error"), count(n, "goal")),
+        }
+    }
+}
+
+pub fn look(project: &Project) -> Result<Look> {
+    let (ok, log) = trial(project)?;
+    let (open, errors) = parse(&log);
+    if !ok && open.is_empty() && errors.is_empty() {
+        bail!(
+            "Rattle didn't get as far as the port's goals:\n{}",
+            crate::runner::tail(&log, 30)
+        );
+    }
+    Ok(Look { open, errors })
 }
 
 #[cfg(test)]

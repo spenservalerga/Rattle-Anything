@@ -1,0 +1,9 @@
+-- Puts `x` before the first that is not smaller.
+abbrev pub insert : ℕ → List ℕ → List ℕ
+insert x [] = [ x ]
+insert x (y ∷ rest) = cond (leb x y) (x ∷ (y ∷ rest)) (y ∷ insert x rest)
+
+-- The same numbers, from the smallest to the largest.
+abbrev pub sorted : List ℕ → List ℕ
+sorted [] = []
+sorted (x ∷ rest) = insert x (sorted rest)

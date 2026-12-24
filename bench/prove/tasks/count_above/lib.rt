@@ -1,0 +1,13 @@
+#[total]
+pub fn count_above(xs: &[u32], y: u32) -> usize
+    // How many of them are larger than `y`.
+    ensures { result ≡ specs.count_above xs.now y }
+{
+    let mut n: usize = 0;
+    for x in xs {
+        if *x > y {
+            n += 1;
+        }
+    }
+    n
+}

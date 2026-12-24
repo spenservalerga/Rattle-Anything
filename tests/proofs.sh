@@ -92,6 +92,27 @@ cp "$port"/versions/3/proofs/* "$port/proofs/"
 cat "$work/improve.log"
 grep -q 'proved, but not faster' "$work/improve.log" || fail "improve refused it for another reason"
 cmp "$port/src/lib.rt" "$port/versions/4/src/lib.rt" || fail "improve didn't put version 4 back"
+# `prove`, with a script for an AI: first it makes the claim easier, then it guesses, and then it writes the proof.
+echo "== primes-rt: prove goes on until Rattle accepts the proof, of the claim that was locked"
+cp "$port/proofs/Invariants.antt" "$work/answer.antt"
+sed -i '/^abbrev pub/,$d' "$port/proofs/Invariants.antt"
+cat > "$work/writer.sh" << 'END'
+round=$(($(cat "$work/round") + 1))
+echo $round > "$work/round"
+cat > "$work/brief$round.md"
+case $round in
+  1) sed -i '/ensures/d' src/lib.rt; echo '-- easier' >> specs/Lib.antt; echo "made it easier" ;;
+  2) echo 'guess = refl' >> proofs/Invariants.antt; echo "guessed" ;;
+  3) cp "$work/answer.antt" proofs/Invariants.antt; echo "wrote the invariants" ;;
+esac
+END
+echo 0 > "$work/round"
+work=$work "$tool" prove "$port" --with "sh $work/writer.sh" --rounds 4 | tee "$work/prove.log"
+grep -q 'You changed .*specs/Lib.antt' "$work/prove.log" || fail "prove doesn't say that the writer changed the spec"
+grep -q '^Round 2, .* That is worse than before' "$work/prove.log" || fail "prove kept a guess that Rattle can't read"
+grep -q '^Proved: the whole gate passes, against the locked contract' "$work/prove.log" || fail "prove didn't get to the end"
+[ "$(cat "$work/round")" = 3 ] || fail "prove went on after the proof"
+cmp "$port/specs/Lib.antt" "$examples/ports/primes-rt/specs/Lib.antt" || fail "prove let the writer change the spec"
 (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 
 # A row that is cut to 32 bits, which no cave under 20 GB shows. The first version made much the same mistake.

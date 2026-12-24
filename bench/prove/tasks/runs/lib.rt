@@ -1,0 +1,23 @@
+#[total]
+pub fn runs(xs: &[u8]) -> Vec<(u8, usize)>
+    // Each run of the same number, as the number and how often it comes.
+    ensures { result ≡ specs.runs xs.now }
+{
+    let mut out = Vec::new();
+    if xs.len() == 0 {
+        return out;
+    }
+    let mut last = xs[0];
+    let mut n: usize = 0;
+    for x in xs {
+        if *x == last {
+            n += 1;
+        } else {
+            out.push((last, n));
+            last = *x;
+            n = 1;
+        }
+    }
+    out.push((last, n));
+    out
+}

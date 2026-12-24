@@ -1,0 +1,13 @@
+#[total]
+pub fn remove_all(xs: &[u8], y: u8) -> Vec<u8>
+    // Those that aren't `y`, in order.
+    ensures { result ≡ specs.remove_all xs.now y }
+{
+    let mut out = Vec::new();
+    for x in xs {
+        if *x != y {
+            out.push(*x);
+        }
+    }
+    out
+}
