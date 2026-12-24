@@ -504,6 +504,10 @@ Version 0.8. What has been run:
   - `find`, `heartbeat`, `date` and `verify`, shipped as `examples/ports/museum-rt`, whose famous bugs are each
     refused. `mutate --runner rattle --proofs` plants 53 mutants. The cases catch them all, and the proofs refuse
     all but one: a binary search that splits its list at a third, which finds what it should all the same.
+  - `qr`, which makes QR codes, shipped as `examples/ports/qr-rt`: whoever reads one gets the text back, for every
+    text and level. Its proof is some 2,900 lines. `mutate --runner rattle --proofs --max 100` plants 100 of its
+    652 mutants, and the proofs refuse 86. Ten of the others are in the choice of a mask, which the contract
+    leaves open, and four are the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

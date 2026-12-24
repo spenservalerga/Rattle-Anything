@@ -227,6 +227,9 @@ What it took:
   right polynomial makes a block add up, the walk through the picture never comes to a dot twice, and every byte
   comes back out of the place that it went into. The standard's tables have only 40 rows, so Rattle checks what
   they say by going through all of them.
+- `mutate --proofs` planted 100 of the 652 small bugs that it knows here, and the proof refused 86. Of the other
+  14, ten are in the scoring that picks a mask, which the contract leaves open, and four change nothing: they ask
+  `y <= 6` for `y < 6` after row 6 is dealt with, say, or set aside another amount of memory.
 
 What isn't proved:
 
