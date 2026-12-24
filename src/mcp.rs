@@ -29,6 +29,8 @@ fn tools() -> Value {
             "out": {"type": "string"},
             "program": {"type": "boolean", "description": "Port a whole program: stdin and arguments in, stdout and exit status out. `function` then names the unit"},
             "program_cmd": {"type": "string", "description": "The command that runs the original program, when its extension doesn't say"},
+            "bytes": {"type": "boolean", "description": "For a program that takes or prints bytes that needn't be UTF-8"},
+            "errors": {"type": "boolean", "description": "For a program: port and compare what it prints on stderr too"},
             "args": {"type": "array", "items": {"type": "string"}, "description": "For a program: argument lists to try each generated input with, each as one string, e.g. \"-l -w\""},
             "into": {"type": "string", "description": "An existing project's folder: add this function to it as another unit, in place of a new project"},
             "original_cmd": {"type": "string", "description": "A command that speaks the wire format, for other languages"},
@@ -66,6 +68,11 @@ fn tools() -> Value {
         {"name": "explain", "description": "Docs: ladder, loop, wire, clauses, runners, gate, rules, proofs, writing, python, typescript, rust, c, go.",
          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string"}}}}
     ])
+}
+
+/// Whether an argument is given and true.
+fn flag(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 fn s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -122,7 +129,9 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                     .get("program")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false)
-                    || s(args, "program_cmd").is_some(),
+                    || s(args, "program_cmd").is_some()
+                    || flag(args, "bytes")
+                    || flag(args, "errors"),
                 program_cmd: s(args, "program_cmd")
                     .map(|c| c.split_whitespace().map(String::from).collect()),
                 program_args: args
@@ -135,6 +144,10 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                             .collect()
                     })
                     .unwrap_or_default(),
+                shape: crate::program::Shape {
+                    bytes: flag(args, "bytes"),
+                    errors: flag(args, "errors"),
+                },
             };
             if all {
                 if s(args, "function").is_some() {

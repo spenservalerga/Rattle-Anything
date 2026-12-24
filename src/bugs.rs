@@ -161,7 +161,7 @@ pub struct Found {
 
 pub fn bugs(project: &Project, count: usize, seed: u64, given: Option<&Path>) -> Result<Report> {
     let mut all = match given {
-        Some(file) => check::given_inputs(&project.sig()?, file)?,
+        Some(file) => check::given_inputs(&project.sig()?, project.is_program(), file)?,
         None => Vec::new(),
     };
     let recorded: Vec<Vec<Value>> = check::load_cases(project)
@@ -171,6 +171,7 @@ pub fn bugs(project: &Project, count: usize, seed: u64, given: Option<&Path>) ->
     let sig = project.sig()?;
     if project.is_program() {
         all.extend(inputs::program_inputs(
+            crate::program::Shape::of(&sig),
             &project.manifest.original.args,
             count,
             seed,

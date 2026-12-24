@@ -1,0 +1,101 @@
+//! `wc`: the lines, words and bytes of its input. Port of `wc` from ../../../originals/wc.py, at L3 correct.
+
+#![targets("x86_64-linux")]
+
+/// Whether an argument is a dash and this letter.
+#[total]
+fn is_flag(arg: &[u8], letter: u8) -> bool
+    ensures { result ≡ specs.is_flag letter arg.now }
+{
+    arg.len() == 2 && arg[0] == b'-' && arg[1] == letter
+}
+
+#[total]
+fn is_space(byte: u8) -> bool
+    ensures { result ≡ specs.is_space byte }
+{
+    byte == b' ' || (9 <= byte && byte <= 13)
+}
+
+/// The lines and the words.
+#[total]
+fn count(input: &[u8]) -> (usize, usize)
+    ensures { result ≡ (specs.lines input.now, specs.words input.now) }
+{
+    let mut lines: usize = 0;
+    let mut words: usize = 0;
+    let mut inside = false;
+    for byte in input {
+        if *byte == b'\n' {
+            lines += 1;
+        }
+        if is_space(*byte) {
+            inside = false;
+        } else {
+            if !inside {
+                words += 1;
+            }
+            inside = true;
+        }
+    }
+    (lines, words)
+}
+
+/// Puts a count on the line, if it is asked for.
+#[total]
+fn put(line: &mut Vec<u8>, is_shown: bool, count: usize)
+    ensures { line.new ≡ specs.then_count is_shown count line.old }
+{
+    if !is_shown {
+        return;
+    }
+    if line.len() > 0 {
+        line.push(b' ');
+    }
+    let digits = count.to_string();
+    line.extend_from_slice(digits.as_bytes());
+}
+
+/// What it says of an argument that it doesn't know.
+#[total]
+fn complaint(arg: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.complaint ++ (arg.now ++ [ 10 ]) }
+{
+    let mut text = Vec::new();
+    text.extend_from_slice(b"wc: unknown option ");
+    text.extend_from_slice(arg);
+    text.push(b'\n');
+    text
+}
+
+/// The program as a function. `input` is everything on stdin and `args` the arguments
+/// after the program's name; it returns what it prints on stdout, what on stderr, and its exit status.
+/// `shell/wc/` (generated) does the reading and printing around it, with its own proof.
+#[total]
+pub fn wc(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)
+    // It prints the counts that the arguments ask for, of all of the input, and exits with 0. If it doesn't know an
+    // argument, it prints nothing, names the first such one on stderr, and exits with 2.
+    ensures { result ≡ specs.wc input.now args.now }
+{
+    let mut l = args.len() == 0;
+    let mut w = args.len() == 0;
+    let mut c = args.len() == 0;
+    for arg in args {
+        if is_flag(arg.as_slice(), b'l') {
+            l = true;
+        } else if is_flag(arg.as_slice(), b'w') {
+            w = true;
+        } else if is_flag(arg.as_slice(), b'c') {
+            c = true;
+        } else {
+            return (Vec::new(), complaint(arg.as_slice()), 2);
+        }
+    }
+    let (lines, words) = count(input);
+    let mut line = Vec::new();
+    put(&mut line, l, lines);
+    put(&mut line, w, words);
+    put(&mut line, c, input.len());
+    line.push(b'\n');
+    (line, Vec::new(), 0)
+}

@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The tactic that tries every goal you don't answer yourself. When open goals need lemmas,
+-- replace this line with a rule set, as in Rattle's `rattle` skill:
+--   from Rattle.core.specs.Lemmas.Auto use auto
+--   pub ruleset default_tactic = (auto, append-nil, append_assoc, my-lemma)
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.port.crate.needs use put-returns-goal
+use Rattle.port.specs as specs
+
+-- With a space on it or not, as the line had something or nothing.
+then_digits : (count : ℕ) (old mid : List ℕ)
+    → ((0 < length old) × (mid ≡ old ++ [ 32 ])) ⊎ ((length old ≤ 0) × (mid ≡ old))
+    → mid ++ of_natural count ≡ specs.then_count true count old
+then_digits count [] mid (inl (some, _)) = absurd (omega only some)
+then_digits count [] mid (inr (_, is)) = ap (◌++ of_natural count) is
+then_digits count (first ∷ rest) mid (inl (_, is)) =
+    ap (◌++ of_natural count) is ∙ append_assoc (first ∷ rest) [ 32 ] (of_natural count)
+then_digits count (first ∷ rest) mid (inr (none, _)) = absurd (omega only none)
+
+pub put-returns {𝓁} : put-returns-goal {𝓁}
+put-returns known =
+    let shown = known.if-not-is_shown.is in
+    let old = known.args.line.old in
+    let mid = known.if-len-gt0.line in
+    let copied = equal_clones _ _ known.extend_from_slice.ensures.value.1 in
+    let digits : known.to_string-digits.result ≡ of_natural known.args.count = known.to_string-digits.ensures.value in
+    let is_len = known.len.ensures.value in
+    let how : ((0 < length old) × (mid ≡ old ++ [ 32 ])) ⊎ ((length old ≤ 0) × (mid ≡ old)) =
+      elim known.if-len-gt0.branch [
+        | inl way ↦ inl (omega only (way.if-len-gt0.is, is_len), way.line-is ∙ way.push.ensures.value)
+        | inr way ↦ inr (omega only (way.if-len-gt0.is, is_len), way.line-is)
+      ] in
+    let grew : known.args.line.new ≡ mid ++ of_natural known.args.count = cc in
+    grew ∙ then_digits known.args.count old mid how ∙ ap (λ it. specs.then_count it known.args.count old) (sym shown)

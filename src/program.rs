@@ -1,22 +1,55 @@
 //! Whole programs. A program unit is the function `fn NAME(input: &str, args: &[String]) ->
 //! (String, u8)`: everything on stdin and the arguments after the program's name in, what it
-//! prints on stdout and its exit status out. The original runs as a process for each case,
+//! prints on stdout and its exit status out. It may take and give bytes instead of text, and
+//! what it prints on stderr as well ([`Shape`]). The original runs as a process for each case,
 //! through `rattle-anything program-harness`, which speaks the wire format like any harness, so
 //! recording, comparing and the gate work as they do for functions. The port is that function,
-//! with a generated shell (`shell/src/main.rs`) that does the reading and writing.
+//! with a generated shell (`crate::shell`) that does the reading and writing.
 
-use crate::sig::Ty;
+use crate::sig::{Signature, Ty};
 use crate::wire;
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
+use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-/// The signature of a program unit named `name`.
-pub fn signature(name: &str) -> String {
-    format!("fn {name}(input: &str, args: &[String]) -> (String, u8)")
+/// What a program takes and prints.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shape {
+    /// Its input, arguments and output are bytes, which needn't be UTF-8.
+    pub bytes: bool,
+    /// What it prints on stderr is part of its answer.
+    pub errors: bool,
+}
+
+impl Shape {
+    /// The signature of such a program unit named `name`.
+    pub fn signature(self, name: &str) -> String {
+        let (borrowed, owned) = if self.bytes {
+            ("&[u8]", "Vec<u8>")
+        } else {
+            ("&str", "String")
+        };
+        let errors = if self.errors {
+            format!("{owned}, ")
+        } else {
+            String::new()
+        };
+        format!("fn {name}(input: {borrowed}, args: &[{owned}]) -> ({owned}, {errors}u8)")
+    }
+
+    pub fn of(sig: &Signature) -> Shape {
+        let text = matches!(sig.params.first().map(|p| &p.ty), Some(Ty::Str { .. }));
+        let errors = matches!(&sig.ret, Ty::Tuple(parts) if parts.len() == 3);
+        Shape {
+            bytes: !text,
+            errors,
+        }
+    }
 }
 
 /// The command that runs `path`, chosen by its extension. `{original}` stands for the file and
@@ -102,14 +135,8 @@ pub fn build_rust(path: &Path, dir: &Path) -> Result<std::path::PathBuf> {
 /// with the case's input on stdin and its arguments after CMD's own, and answers with what it
 /// printed and its exit status. A run killed by a signal, or past `timeout`, is an error; output
 /// that isn't UTF-8 is outside the type.
-pub fn serve(cmd: &[String], timeout: Duration, jobs: usize) -> Result<()> {
+pub fn serve(cmd: &[String], shape: Shape, timeout: Duration, jobs: usize) -> Result<()> {
     let (program, fixed) = cmd.split_first().context("program-harness: no command")?;
-    let input_ty = Ty::Str { borrowed: true };
-    let args_ty = Ty::List {
-        elem: Box::new(Ty::Str { borrowed: false }),
-        borrowed: true,
-        vec_ref: false,
-    };
     let out = Arc::new(Mutex::new(std::io::stdout()));
     {
         let mut o = out.lock().unwrap();
@@ -124,14 +151,13 @@ pub fn serve(cmd: &[String], timeout: Duration, jobs: usize) -> Result<()> {
         let out = out.clone();
         let program = program.clone();
         let fixed = fixed.to_vec();
-        let (input_ty, args_ty) = (input_ty.clone(), args_ty.clone());
         workers.push(std::thread::spawn(move || {
             loop {
                 let line = match rx.lock().unwrap().recv() {
                     Ok(l) => l,
                     Err(_) => break,
                 };
-                let answer = answer(&line, &program, &fixed, &input_ty, &args_ty, timeout);
+                let answer = answer(&line, &program, &fixed, shape, timeout);
                 let mut o = out.lock().unwrap();
                 let _ = writeln!(o, "{answer}");
                 let _ = o.flush();
@@ -152,14 +178,7 @@ pub fn serve(cmd: &[String], timeout: Duration, jobs: usize) -> Result<()> {
     Ok(())
 }
 
-fn answer(
-    line: &str,
-    program: &str,
-    fixed: &[String],
-    input_ty: &Ty,
-    args_ty: &Ty,
-    timeout: Duration,
-) -> String {
+fn answer(line: &str, program: &str, fixed: &[String], shape: Shape, timeout: Duration) -> String {
     let mut parts = line.split('\t');
     let id = parts.next().unwrap_or("0");
     let fail = |status: &str, msg: &str| format!("{id}\t{status}\t{}", wire::hex(msg.as_bytes()));
@@ -169,39 +188,114 @@ fn answer(
             "program-harness: a case needs an input and arguments",
         );
     };
-    let (Ok(input), Ok(args)) = (wire::decode(input_ty, input), wire::decode(args_ty, args)) else {
+    let sig = match Signature::parse_with(&shape.signature("program"), &[]) {
+        Ok(s) => s,
+        Err(e) => return fail("err", &format!("program-harness: {e}")),
+    };
+    let (Ok(input), Ok(args)) = (
+        wire::decode(&sig.params[0].ty, input),
+        wire::decode(&sig.params[1].ty, args),
+    ) else {
         return fail("err", "program-harness: unreadable case");
     };
-    let input = input.as_str().unwrap_or("").to_string();
-    let args: Vec<String> = args
+    let input = bytes_of(&input);
+    let args: Vec<OsString> = args
         .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
+        .map(|a| a.iter().map(|x| os_string(bytes_of(x))).collect())
         .unwrap_or_default();
     let watch = std::env::var_os("RATTLE_ANYTHING_WATCH").is_some();
-    match run(program, fixed, &args, input.as_bytes(), timeout) {
+    match run(program, fixed, &args, &input, timeout) {
         Err(e) => fail("err", &e.to_string()),
         Ok(Ran::Killed(why)) => fail("err", &why),
         Ok(Ran::Exited {
             stdout,
             code,
             stderr,
-        }) => match String::from_utf8(stdout) {
-            Ok(text) => {
-                let answer = format!("{id}\tok\t(x{},{code})", wire::hex(text.as_bytes()));
-                if code != 0 && watch && crashed(&stderr) {
-                    let note = format!("stderr|{}", crate::runner::tail(&stderr, 60));
-                    format!("{}\n{answer}", fail("note", &note))
-                } else {
-                    answer
-                }
+        }) => {
+            let said = String::from_utf8_lossy(&stderr).into_owned();
+            let mut parts = vec![stdout];
+            if shape.errors {
+                parts.push(stderr);
             }
-            Err(_) => fail("range", "its output isn't UTF-8"),
-        },
+            let Some(parts) = parts
+                .into_iter()
+                .map(|p| encode(p, shape))
+                .collect::<Option<Vec<String>>>()
+            else {
+                return fail("range", "its output isn't UTF-8");
+            };
+            let answer = format!("{id}\tok\t({},{code})", parts.join(","));
+            if code != 0 && watch && crashed(&said) {
+                let note = format!("stderr|{}", crate::runner::tail(&said, 60));
+                format!("{}\n{answer}", fail("note", &note))
+            } else {
+                answer
+            }
+        }
     }
+}
+
+/// A text, or a list of bytes, as bytes.
+pub fn bytes_of(v: &Value) -> Vec<u8> {
+    match v {
+        Value::String(s) => s.as_bytes().to_vec(),
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|b| b.as_u64().map(|b| b as u8))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Bytes as a program of this shape has them. None if they should be text, and aren't.
+pub fn value_of(bytes: Vec<u8>, shape: Shape) -> Option<Value> {
+    if shape.bytes {
+        Some(Value::Array(bytes.into_iter().map(Value::from).collect()))
+    } else {
+        String::from_utf8(bytes).ok().map(Value::String)
+    }
+}
+
+/// A case as the user wrote it, where text may stand for bytes.
+pub fn as_given(shape: Shape, case: Vec<Value>) -> Vec<Value> {
+    if !shape.bytes {
+        return case;
+    }
+    let bytes = |v: Value| match &v {
+        Value::String(_) => value_of(bytes_of(&v), shape).unwrap_or(v),
+        _ => v,
+    };
+    let mut parts = case.into_iter();
+    let mut out: Vec<Value> = parts.next().map(bytes).into_iter().collect();
+    out.extend(parts.map(|args| match args {
+        Value::Array(a) => Value::Array(a.into_iter().map(bytes).collect()),
+        other => other,
+    }));
+    out
+}
+
+fn encode(bytes: Vec<u8>, shape: Shape) -> Option<String> {
+    let ty = if shape.bytes {
+        Ty::List {
+            elem: Box::new(Ty::Int(crate::sig::IntKind::U8)),
+            borrowed: false,
+            vec_ref: false,
+        }
+    } else {
+        Ty::Str { borrowed: false }
+    };
+    wire::encode(&ty, &value_of(bytes, shape)?).ok()
+}
+
+#[cfg(unix)]
+fn os_string(bytes: Vec<u8>) -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(bytes)
+}
+
+#[cfg(not(unix))]
+fn os_string(bytes: Vec<u8>) -> OsString {
+    String::from_utf8_lossy(&bytes).into_owned().into()
 }
 
 /// Whether a program's error output is that of a crash and not an error message of its own.
@@ -220,7 +314,7 @@ enum Ran {
     Exited {
         stdout: Vec<u8>,
         code: u8,
-        stderr: String,
+        stderr: Vec<u8>,
     },
     Killed(String),
 }
@@ -228,7 +322,7 @@ enum Ran {
 fn run(
     program: &str,
     fixed: &[String],
-    args: &[String],
+    args: &[OsString],
     stdin: &[u8],
     timeout: Duration,
 ) -> Result<Ran> {
@@ -284,7 +378,7 @@ fn run(
         return Ok(Ran::Exited {
             stdout,
             code: code as u8,
-            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            stderr,
         });
     }
     #[cfg(unix)]
@@ -387,45 +481,6 @@ pub fn args_hint(project: &crate::project::Project) -> Option<String> {
     ))
 }
 
-/// The generated shell: reads stdin and the arguments, calls the port, prints its output and
-/// exits with its status. It uses only what Rattle's standard library has.
-pub fn shell_source(name: &str) -> String {
-    format!(
-        "// Generated by rattle-anything. `rattle-anything bridge --refresh` rewrites it, so don't edit
-// it. It reads all of stdin and the arguments, calls `port::{name}`, prints what that returns
-// and exits with its status. Behavior lives in the port; this does only the reading and writing.
-
-use std::io::{{Read, Write}};
-use std::process::ExitCode;
-
-/// What the shell exits with when it can't read stdin (not UTF-8) or write stdout.
-const IO_ERROR: u8 = 74;
-
-fn main() -> ExitCode {{
-    let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {{
-        return ExitCode::from(IO_ERROR);
-    }}
-    let mut args: Vec<String> = Vec::new();
-    let mut all = std::env::args();
-    let _ = all.next();
-    loop {{
-        match all.next() {{
-            Some(a) => args.push(a),
-            None => break,
-        }}
-    }}
-    let (output, status) = port::{name}(&input, args.as_slice());
-    let mut stdout = std::io::stdout();
-    if stdout.write_all(output.as_bytes()).is_err() || stdout.flush().is_err() {{
-        return ExitCode::from(IO_ERROR);
-    }}
-    ExitCode::from(status)
-}}
-"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,26 +495,32 @@ print("a - b", "--no-color", `-v`, "--weird flag", "-l")"#;
 
     #[test]
     fn answers_with_output_and_status() {
-        let input_ty = Ty::Str { borrowed: true };
-        let args_ty = Ty::List {
-            elem: Box::new(Ty::Str { borrowed: false }),
-            borrowed: true,
-            vec_ref: false,
-        };
         let line = format!("7\tx{}\t[x{}]", wire::hex(b"a b\n"), wire::hex(b"-c"));
         let sh = vec![
             "-c".to_string(),
             "cat; echo \"$1\"; exit 3".to_string(),
             "sh".to_string(),
         ];
-        let a = answer(
-            &line,
-            "sh",
-            &sh,
-            &input_ty,
-            &args_ty,
-            Duration::from_secs(5),
-        );
+        let a = answer(&line, "sh", &sh, Shape::default(), Duration::from_secs(5));
         assert_eq!(a, format!("7\tok\t(x{},3)", wire::hex(b"a b\n-c\n")));
+    }
+
+    #[test]
+    fn bytes_and_errors_come_back_as_they_are() {
+        let sh = ["-c", "cat; printf '\\377' >&2; exit 1", "sh"].map(String::from);
+        let line = "7\t[254,0]\t[]";
+        let say = |bytes, errors| {
+            let shape = Shape { bytes, errors };
+            answer(line, "sh", &sh, shape, Duration::from_secs(5))
+        };
+        assert_eq!(say(true, true), "7\tok\t([254,0],[255],1)");
+        assert_eq!(say(true, false), "7\tok\t([254,0],1)");
+        let line = format!("7\tx{}\t[]", wire::hex(b"a"));
+        let shape = Shape {
+            bytes: false,
+            errors: true,
+        };
+        let a = answer(&line, "sh", &sh, shape, Duration::from_secs(5));
+        assert!(a.starts_with("7\trange\t"), "{a}");
     }
 }

@@ -437,15 +437,29 @@ list; `record --args "-c"` adds an argument list to the project and records with
 `record --inputs FILE` adds real inputs, one `[stdin, [args...]]` per line. When the original's
 source names a flag (a string literal like `"-c"` or `"--words"`) that no list uses, `record`
 and `mutate` name it and the command that adds it. They only suggest it: recording runs the
-original, and a flag like `--delete` is yours to judge. Stderr isn't
-compared, and a crash in the original is behavior to match: a Python traceback is status 1, a
-Rust panic 101.
+original, and a flag like `--delete` is yours to judge. A crash in the original is behavior to
+match: a Python traceback is status 1, a Rust panic 101.
 
 The port is one function, `fn wc(input: &str, args: &[String]) -> (String, u8)`, which climbs
-the ladder like any other. A generated shell, `shell/src/wc.rs`, reads stdin, calls it and
-prints. `diff` and the gate replay the recording through the function and through the built
-program end to end. The shell uses std's reading and printing, which have no proofs in Rattle,
-so the gate says so: what's proved is the function.
+the ladder like any other. `--bytes` makes it one of raw bytes, for a program whose input,
+arguments or output needn't be UTF-8, and `--errors` adds what it prints on stderr, which is
+otherwise not compared: `fn wc(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)`.
+
+A generated shell, `shell/wc/`, reads stdin, calls the function and prints. `diff` and the gate replay
+the recording through the function and through the built program end to end.
+
+**From L1 up, Rattle proves the shell too, and so the whole program.** It is written over the system
+calls that Rattle's standard library describes, with a contract and a proof that are generated with it:
+
+| The port | What is proved of the program |
+|---|---|
+| L3, with `ensures { result ≡ specs.wc input.now args.now }` | When it exits, it has read all of its input, printed just what the spec says, and made no other system call |
+| L1, L2 or another contract | It never panics, reads all of its input before it prints, and makes no other system call |
+| L0, or with a `requires` | Nothing: the shell is plain Rust, and the gate says why |
+
+If a read or a write fails, it exits with 74, as it does when a program of text gets bytes that aren't UTF-8.
+The proof doesn't say that the program ends, since its input may never end. What the system calls do is taken
+on trust. [`wc`, proved this way.](examples/README.md#a-whole-program)
 
 ### Several functions in one crate
 
@@ -535,8 +549,8 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 Version 0.9. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (135), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates seven of the shipped
-  examples (`larger`, the Game of Life, UTF-8, the QR code maker and the prime counter) with the preview runner,
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
+  examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
   yet with an AI on the command line.
@@ -568,6 +582,8 @@ Version 0.9. What has been run:
   - the `wc` program at L0, its shell built through Bazel and replaying all 80 recorded runs,
     and at L1 (it can't panic). There the prover found that its counters could overflow as
     `i32`; they pass as `usize`, with a loop invariant that bounds them by the input's length.
+  - `wc` again as a whole program at L3, shipped as `examples/ports/wc-rt`: Rattle proved it from the bytes that it
+    reads to those that it prints, on stdout and stderr. All 400 recorded runs match, 97 of them on input that is not UTF-8.
   - four functions of Go's `unicode/utf8`, ported as written, as one crate, shipped as
     `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against
     specs written from Unicode's rules rather than from the code. `AppendRune` copies a slice
@@ -633,9 +649,9 @@ What hasn't, yet:
 - **Larger proofs.** Twenty-four functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
   version of it, two that pack and unpack recordings of it, three
-  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and a whole program at L1. No library has been proved whole, nor a program at L3.
+  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and one whole program, a small `wc`. No library has been proved whole, nor a program longer than about a hundred lines.
 
-Known limits: a whole program's input and output are UTF-8 text, and its shell isn't proved.
+Known limits: a whole program reads stdin and its arguments, and no files that they name, and it prints once it has read everything.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
 generics) and `()`, for free functions and methods; `&mut` parameters are compared by their

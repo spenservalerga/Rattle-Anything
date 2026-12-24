@@ -392,6 +392,34 @@ holds its pilot back. Each cube of the walls is a cell, just as the guard sees i
 
 The same goes for [this program](ship-3d/main.rs): it digs, plays the pilots and draws, and none of that is proved.
 
+## A whole program
+
+[`wc-rt`](ports/wc-rt/src/lib.rt) counts lines, words and bytes, as [this Python program](originals/wc.py) does. The
+examples above prove a function. Here Rattle checked the program: what it reads, what it prints and how it exits.
+
+```sh
+cd examples/ports/wc-rt
+rattle-anything bridge --refresh . && bazel build //shell/wc:wc
+printf 'two words\n' | bazel-bin/shell/wc/wc          # 1 2 10
+printf 'two words\n' | bazel-bin/shell/wc/wc -x       # wc: unknown option -x, and status 2
+```
+
+[The spec](ports/wc-rt/specs/Lib.antt) says what the counts are, and [the shell's](ports/wc-rt/shell/wc/specs/Lib.antt),
+which is generated, says that the program prints them: **when it exits, it has read all of its input, printed just what
+the spec says, and made no other system call.** If a read or a write fails, it exits with 74.
+
+A shell like this is short, and easy to get wrong. Rattle refuses each of these:
+
+| The bug | What would happen |
+|---|---|
+| It takes a short read for the end of the input | It counts part of what a pipe sends |
+| It takes a failed read for the end of the input | It prints a wrong count, and says that all is well |
+| It writes once, and doesn't look at how much was written | It may lose the end of its output |
+| It exits with 0 when the disk is full | A script goes on with an empty file |
+| It prints an error on stdout | The next program reads it as data |
+
+It doesn't prove that the program ends, since its input may never end.
+
 ## A museum of famous bugs
 
 ![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](media/museum.gif)

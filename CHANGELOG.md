@@ -14,9 +14,13 @@
   keys signed. Until now anyone who could edit a port, an agent included, could lock it again.
 - **`rattle-anything trust DIR`**, one page on what a port's proofs rest on: what Rattle proved, what only tests show, what
   a person agreed to, and what is taken on trust. It is an MCP tool too.
+- **Whole programs, proved.** From L1 up, the shell around a program's port has a contract and a proof of its own, so
+  Rattle checks the program from the bytes that it reads to those that it prints. `examples/ports/wc-rt` is the first.
+- `bridge --program --bytes` for programs of raw bytes, and `--errors` for what they print on stderr.
 
 ### Changed
 
+- A program's shell is in `shell/NAME/` instead of `shell/src/NAME.rs`. `bridge --refresh DIR` moves it.
 - The gate said "unchanged since the user locked it", which it can't know. Now it says whether the lock is signed.
 
 ## 0.9.0 (2026-12-24)

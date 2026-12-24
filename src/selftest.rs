@@ -101,6 +101,7 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         program: false,
         program_cmd: None,
         program_args: vec![],
+        shape: Default::default(),
     })?;
     let mut project = Project::load(&dir)?;
     let rec = check::record(&project, 80, 1, None).context("recording the Python original")?;
@@ -202,6 +203,7 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         program: false,
         program_cmd: None,
         program_args: vec![],
+        shape: Default::default(),
     })?;
     let lib = rt.join("src/lib.rt");
     std::fs::write(

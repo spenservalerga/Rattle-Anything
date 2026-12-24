@@ -183,7 +183,6 @@ pub fn matching(code: &str, open: usize) -> Option<usize> {
 pub struct Clause {
     /// `requires`, `ensures`, `spec`, ..., without the `*` of `requires*`.
     pub keyword: String,
-    #[allow(dead_code)]
     pub name: Option<String>,
     /// From the keyword through the closing brace.
     pub start: usize,

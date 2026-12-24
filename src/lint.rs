@@ -870,7 +870,7 @@ pub fn lint_generated(project: &Project) -> Result<Vec<Finding>> {
         if have == want {
             continue;
         }
-        if name.ends_with(".rs") {
+        if [".rs", ".rt", ".antt"].iter().any(|e| name.ends_with(e)) {
             add(
                 &name,
                 1,

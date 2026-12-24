@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use count-given, wc-given
+use Rattle.port.specs as specs
+
+abbrev pub count {𝓁} : count-given {𝓁, _}
+count = record {
+  loop-byte = λ now.
+      (now.lines + specs.lines now.byte-iterator ≡ specs.lines now.input.now)
+      × (now.words + specs.words_after now.inside now.byte-iterator ≡ specs.words now.input.now)
+      × (now.lines + length now.byte-iterator ≤ length now.input.now)
+      × (now.words + length now.byte-iterator ≤ length now.input.now);
+}
+
+abbrev pub wc {𝓁} : wc-given {𝓁, _}
+wc = record {
+  loop-arg = λ now.
+      (now.l || specs.asks 108 now.arg-iterator ≡ specs.shows 108 now.args.args.now)
+      × (now.w || specs.asks 119 now.arg-iterator ≡ specs.shows 119 now.args.args.now)
+      × (now.c || specs.asks 99 now.arg-iterator ≡ specs.shows 99 now.args.args.now)
+      × (specs.first_unknown now.arg-iterator ≡ specs.first_unknown now.args.args.now);
+}
