@@ -564,8 +564,8 @@ Version 0.9. What has been run:
   - `count_primes`, shipped as `examples/ports/primes-rt` with each of its four versions, which `improve` kept, and the
     three tries that it refused. `mutate --runner rattle --proofs --max 40` plants 40 of 50 mutants in the fastest.
     The proofs refuse them all, 8 of which the cases miss.
-  - `steer` and `fly`, shipped as `examples/ports/ship-rt`: no ship that `steer` guides touches rock, for every cave,
-    pilot and length of flight. The proof is some 600 lines. `mutate --runner rattle --proofs --max 60` plants 60 of some 70
+  - `steer` and `fly`, shipped as `examples/ports/ship-rt`: a ship that starts at rest in the open and that `steer`
+    guides never touches rock, for every cave, pilot and length of flight. The proof is some 600 lines. `mutate --runner rattle --proofs --max 60` plants 60 of some 70
     mutants in each. The proofs refuse 119 of the 120, 13 of which the cases miss, and the last is the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum

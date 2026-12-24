@@ -338,7 +338,7 @@ most pilots notice too late. [`steer`](ports/ship-rt/src/lib.rt) stands in betwe
 could still stop after it without touching rock, and brakes if not. The pilots here want to crash. They might as well be
 an AI that nobody trusts: only the guard needs to be right.
 
-Rattle proved, **for every cave, every pilot and every length of flight**:
+Rattle proved, **for every cave, every pilot and every length of flight**, if the ship starts at rest and in the open:
 
 - **No move touches rock.** Not only where the ship is after a tick: the smallest box around it before and after has no
   rock in it, so nothing on its way does.
