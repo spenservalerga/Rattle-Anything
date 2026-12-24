@@ -1,14 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-24)
 
 ### Added
 
 - **`rattle-anything bugs DIR`** says where the original itself goes wrong, since a faithful port copies that too:
-  crashes, endless loops, answers that don't fit or aren't the same twice, arguments it changes. In C it also sees numbers that wrap around, reads and writes outside an array and
-  other undefined behavior, and in Go numbers that wrap around. Each comes with the smallest input found, its line
-  and what you can choose from. It is an MCP tool too, and `contract review` shows what goes wrong on the recorded
-  inputs.
+  crashes, endless loops, answers that don't fit the port's type or aren't the same twice, and arguments that it
+  changes. In C it also sees numbers that wrap around, reads and writes outside an array and other undefined
+  behavior, and in Go numbers that wrap around. Each comes with its line and the smallest input found, and you
+  decide what the port does there. It finds what its inputs reach, so finding nothing isn't a proof. It is an
+  MCP tool too.
+- **`contract review` shows where the original goes wrong** on the recorded inputs, and whether the port's contract
+  takes them.
 
 ## 0.7.0 (2026-12-23)
 

@@ -54,7 +54,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.7.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.8.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -434,7 +434,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.7. What has been run:
+Version 0.8. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (132), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates the
@@ -446,6 +446,8 @@ Version 0.7. What has been run:
 - Recording from libraries as they are published: every function that `bridge --all` ported from 18
   files of 11 packages in Python, Rust, Go and C, such as werkzeug, memchr, go-humanize, zlib and
   Go's `math/bits`.
+- `bugs`, on 27 small originals in the five languages, most with a planted bug, and on functions of Go's and
+  Python's standard libraries. It missed one planted bug, a read of memory that C never set.
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
