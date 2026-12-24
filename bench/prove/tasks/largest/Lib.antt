@@ -1,0 +1,8 @@
+abbrev pub largest_from : (best : ℕ) → List ℕ → ℕ
+largest_from best [] = best
+largest_from best (x ∷ rest) = largest_from (cond (ltb best x) x best) rest
+
+-- The largest of them, if there is any.
+abbrev pub largest : List ℕ → Option ℕ
+largest [] = None
+largest (x ∷ rest) = Some (largest_from x rest)

@@ -4,7 +4,8 @@
 the goals its tactic didn't prove: the goal, the facts known at that point (`known.STEP.FIELD`)
 and a stub to answer it with. While you work, `rattle-anything goals DIR` lists the open goals in
 seconds, and `--function NAME` shows one function's with all of that. It runs Rattle's own loop,
-`bazel run //:port.dev`. Rattle's own skill (`skills/rattle` in its repository) is the reference;
+`bazel run //:port.dev`. `rattle-anything prove DIR` shows them all with the contract and this guide, and once none is open it
+runs the whole gate. Rattle's own skill (`skills/rattle` in its repository) is the reference;
 these are the patterns that proved ports from Python, TypeScript, Rust and Go.
 
 ## First ask whether the goal is false

@@ -1,0 +1,5 @@
+-- The larger of each two at the same place, as far as both lists go.
+abbrev pub pairwise_max : List ℕ → List ℕ → List ℕ
+pairwise_max [] _ = []
+pairwise_max (_ ∷ _) [] = []
+pairwise_max (x ∷ xs) (y ∷ ys) = cond (ltb x y) y x ∷ pairwise_max xs ys

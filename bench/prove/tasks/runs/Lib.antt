@@ -1,0 +1,10 @@
+-- `n` of `last` have been seen so far.
+abbrev pub runs_after : (last n : ℕ) → List ℕ → List (ℕ × ℕ)
+runs_after last n [] = [ (last, n) ]
+runs_after last n (x ∷ rest) =
+    cond (eqb x last) (runs_after last (n + 1) rest) ((last, n) ∷ runs_after x 1 rest)
+
+-- Each run of the same number, as the number and how often it comes.
+abbrev pub runs : List ℕ → List (ℕ × ℕ)
+runs [] = []
+runs (x ∷ rest) = runs_after x 1 rest

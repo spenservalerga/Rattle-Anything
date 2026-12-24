@@ -1,0 +1,4 @@
+-- Whether one of them is `y`.
+abbrev pub contains : List ℕ → ℕ → Bool
+contains [] _ = false
+contains (x ∷ rest) y = eqb x y || contains rest y

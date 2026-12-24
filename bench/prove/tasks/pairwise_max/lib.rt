@@ -1,0 +1,13 @@
+#[total]
+pub fn pairwise_max(xs: &[u32], ys: &[u32]) -> Vec<u32>
+    // The larger of each two at the same place, as far as both lists go.
+    ensures { result ≡ specs.pairwise_max xs.now ys.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < xs.len() && i < ys.len() {
+        out.push(if xs[i] < ys[i] { ys[i] } else { xs[i] });
+        i += 1;
+    }
+    out
+}

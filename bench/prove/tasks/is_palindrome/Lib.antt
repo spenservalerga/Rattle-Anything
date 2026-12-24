@@ -1,0 +1,12 @@
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+same _ _ = false
+
+abbrev pub backwards : List ℕ → List ℕ
+backwards [] = []
+backwards (x ∷ rest) = backwards rest ++ [ x ]
+
+-- Whether it is the same backwards.
+abbrev pub is_palindrome : List ℕ → Bool
+is_palindrome xs = same xs (backwards xs)

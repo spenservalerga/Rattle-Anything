@@ -41,6 +41,7 @@ rattle-anything bugs rattle/FN-rt              # where the original itself goes 
 rattle-anything diff rattle/FN-rt --runner preview   # seconds: behavior only, contracts stripped
 rattle-anything lint rattle/FN-rt              # Rattle traps: clauses, linear types, BUILD cheats
 rattle-anything goals rattle/FN-rt             # what Rattle can't prove yet; --function NAME shows the facts
+rattle-anything prove rattle/FN-rt             # the same with all you need to answer them; at the end, the verdict
 rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything contract review rattle/FN-rt   # the contract in plain words, for the user to read and lock
@@ -72,6 +73,10 @@ a unit with its own `pub fn`, recording and spec (`bridge FILE --all` bridges ev
 a file that has an inferable signature at once, and lists the rest; give those one `--sig`
 each); `record`, `diff` and `mutate` take `--unit
 NAME` to work on one, and the gate checks every unit.
+
+To prove a port, write in `proofs/` until `goals DIR` lists nothing, then run `prove DIR`, which runs the whole gate. If the
+user wants another program to do it, `prove DIR --with CMD --rounds N` gives it the open goals on stdin, round after round,
+and undoes whatever it changes outside `proofs/`. Never change the contract to get a proof through: that is the user's.
 
 To make a proved port faster (L3, contract locked), run `improve DIR --at '[1000000]'` once to take it as version 1, on an
 input that is slow. Then rewrite `src/` and `proofs/` in place and run `improve DIR --note "what is new"`. It keeps the
@@ -164,7 +169,7 @@ a preview result as verified.
 ## Tools
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
-`record`, `bugs`, `diff`, `lint`, `goals`, `contract` (show only), `review`, `mutate`, `gate`, `improve`, `raise_level`, `doctor`,
+`record`, `bugs`, `diff`, `lint`, `goals`, `prove`, `contract` (show only), `review`, `mutate`, `gate`, `improve`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
 `rattle-anything setup` to add the MCP tools, then restart the agent.

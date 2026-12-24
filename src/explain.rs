@@ -110,6 +110,7 @@ The loop for one unit:
   rattle-anything diff DIR --runner preview          seconds: behavior only
   rattle-anything lint DIR                           Rattle traps
   rattle-anything goals DIR                          open proof goals; --function NAME for the facts
+  rattle-anything prove DIR --with CMD               an AI answers the goals, round after round
   rattle-anything diff DIR                           through Rattle's own build
   rattle-anything contract review DIR                the contract in plain words, for the user
   rattle-anything contract lock DIR                  L1 up: the user reviews and locks
@@ -126,6 +127,11 @@ has that no list uses (check what one does before recording with it: the origina
 Several functions in one crate: bridge the first, then `bridge FILE FN --into DIR` for each
 of the others. Each is a unit with its own pub fn, recording and spec; record, diff and
 mutate take --unit NAME, and the gate checks every unit.
+
+`prove DIR --with CMD --rounds N` has a command, such as an AI, answer the open goals until the
+whole gate passes. It reads them on stdin and may change proofs/ only, or src/ too with --code.
+Whatever else it touches, the contract above all, goes back to what it was. Without --with it
+shows what the command would read.
 
 Once the gate passes at L3 the code can be rewritten as often as you like. `improve DIR --at
 '[1000000]' --note \"...\"` first takes the port for version 1. After that it judges what is in

@@ -1,0 +1,4 @@
+-- How many of them are larger than `y`.
+abbrev pub count_above : List ℕ → ℕ → ℕ
+count_above [] _ = 0
+count_above (x ∷ rest) y = cond (ltb y x) 1 0 + count_above rest y

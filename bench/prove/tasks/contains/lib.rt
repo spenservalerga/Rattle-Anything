@@ -1,0 +1,12 @@
+#[total]
+pub fn contains(xs: &[u32], y: u32) -> bool
+    // Whether one of them is `y`.
+    ensures { result ≡ specs.contains xs.now y }
+{
+    for x in xs {
+        if *x == y {
+            return true;
+        }
+    }
+    false
+}

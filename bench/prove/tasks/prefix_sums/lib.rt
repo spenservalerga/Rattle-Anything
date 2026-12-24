@@ -1,0 +1,13 @@
+#[total]
+pub fn prefix_sums(xs: &[u8]) -> Vec<u64>
+    // For each of them, its sum with all that come before it.
+    ensures { result ≡ specs.prefix_sums xs.now }
+{
+    let mut out = Vec::new();
+    let mut sum: u64 = 0;
+    for x in xs {
+        sum += *x as u64;
+        out.push(sum);
+    }
+    out
+}

@@ -21,6 +21,10 @@
   ones it reads, and Rattle checks that the program reads just those, whole and in order. `examples/ports/grep-rt` is a
   small `grep -F`.
 
+- **`rattle-anything prove DIR --with "COMMAND"`** has an AI write the proofs. It gets the open goals round after round until
+  the whole gate passes, and it can change nothing but `proofs/`: the contract goes back to what it was if it is touched.
+  `bench/prove` has 16 small ports to measure an AI on. It is an MCP tool too, without the command.
+
 ### Changed
 
 - `contract review` shows a program's recorded runs as commands and text, not as lists of bytes.

@@ -1,0 +1,7 @@
+abbrev pub index_from : (i : ℕ) → List ℕ → ℕ → Option ℕ
+index_from _ [] _ = None
+index_from i (x ∷ rest) y = cond (eqb x y) (Some i) (index_from (i + 1) rest y)
+
+-- The place of the first `y`, counted from 0, if there is one.
+abbrev pub index_of : List ℕ → ℕ → Option ℕ
+index_of xs y = index_from 0 xs y

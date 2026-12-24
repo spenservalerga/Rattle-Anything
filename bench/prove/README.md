@@ -1,0 +1,27 @@
+# How often does an AI find the proof?
+
+16 small functions, each ported from Python to Rattle, with a spec and no proof. The port is right on every recorded
+input. What is missing is what Rattle can't find by itself: the loop invariants, and a lemma here and there.
+`rattle-anything prove` gives that work to an AI, and `run.py` counts how often it gets there.
+
+```sh
+cargo build --release
+python3 bench/prove/run.py --check                          # no AI: the ports are right, and each has goals open
+python3 bench/prove/run.py --with "COMMAND" --name my-ai    # results/my-ai.json
+```
+
+`COMMAND` runs in the port's folder and reads the task on stdin, with your rights. It gets 5 rounds of up to 30 minutes for
+each port (`--rounds`, `--minutes`).
+
+- A port counts as proved only if the whole gate passes but for the lock, which only a person can put on a contract. `run.py`
+  then checks that the spec and the code are the ones in `tasks/`.
+- The results have every task, and those that failed say how much was still open.
+- The tasks were chosen before anyone tried to prove them, and none was dropped for being too hard. I don't have proofs of
+  them all, so 16 of 16 may be out of reach.
+- They are common functions. Rattle's own library, which the AI may read, has relatives of some, such as `is_sorted` and
+  `dedup`, but the proofs for these specs aren't anywhere that I know of.
+- 16 tasks are few. One more or less is no real difference between two AIs.
+
+## Results
+
+None yet.

@@ -1,0 +1,13 @@
+#[total]
+pub fn reversed(xs: &[u8]) -> Vec<u8>
+    // The same, from the last to the first.
+    ensures { result ≡ specs.reversed xs.now }
+{
+    let mut out = Vec::new();
+    let mut i = xs.len();
+    while i > 0 {
+        i -= 1;
+        out.push(xs[i]);
+    }
+    out
+}

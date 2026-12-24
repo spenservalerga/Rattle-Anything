@@ -1,0 +1,16 @@
+#[total]
+pub fn largest(xs: &[u32]) -> Option<u32>
+    // The largest of them, if there is any.
+    ensures { result ≡ specs.largest xs.now }
+{
+    if xs.len() == 0 {
+        return None;
+    }
+    let mut best = xs[0];
+    for x in xs {
+        if *x > best {
+            best = *x;
+        }
+    }
+    Some(best)
+}

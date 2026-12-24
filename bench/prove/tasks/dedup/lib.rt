@@ -1,0 +1,15 @@
+#[total]
+pub fn dedup(xs: &[u8]) -> Vec<u8>
+    // Without those that are the same as the one just before.
+    ensures { result ≡ specs.dedup xs.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < xs.len() {
+        if i == 0 || xs[i - 1] != xs[i] {
+            out.push(xs[i]);
+        }
+        i += 1;
+    }
+    out
+}

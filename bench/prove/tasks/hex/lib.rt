@@ -1,0 +1,20 @@
+#[total]
+fn digit(d: u8) -> u8
+    requires { d < 16 }
+    ensures { result ≡ specs.digit d }
+{
+    if d < 10 { 48 + d } else { 87 + d }
+}
+
+#[total]
+pub fn hex(xs: &[u8]) -> Vec<u8>
+    // Two hexadecimal digits for each byte.
+    ensures { result ≡ specs.hex xs.now }
+{
+    let mut out = Vec::new();
+    for x in xs {
+        out.push(digit(*x / 16));
+        out.push(digit(*x % 16));
+    }
+    out
+}

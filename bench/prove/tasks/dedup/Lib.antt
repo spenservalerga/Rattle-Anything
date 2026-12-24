@@ -1,0 +1,8 @@
+abbrev pub dedup_after : (last : ℕ) → List ℕ → List ℕ
+dedup_after _ [] = []
+dedup_after last (x ∷ rest) = cond (eqb last x) (dedup_after x rest) (x ∷ dedup_after x rest)
+
+-- Without those that are the same as the one just before.
+abbrev pub dedup : List ℕ → List ℕ
+dedup [] = []
+dedup (x ∷ rest) = x ∷ dedup_after x rest

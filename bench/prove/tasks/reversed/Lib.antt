@@ -1,0 +1,4 @@
+-- The same, from the last to the first.
+abbrev pub reversed : List ℕ → List ℕ
+reversed [] = []
+reversed (x ∷ rest) = reversed rest ++ [ x ]
