@@ -1,0 +1,335 @@
+-- Why nobody can crash the ship: if it could stop before a move, it could brake, and so it still can stop after.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use
+    Clear, NeverHits, Real, Steady, brake, brakes, can_stop, fly, is_open, open_layers, open_row, open_rows, path, pushed,
+    slower, speed, steer, wanted
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from native.Nat use div-mul-le_self, mul-le-mul
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from RattleGenerated.Prelude use Some, length, max, min
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub is_or_not : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+is_or_not true = inl refl
+is_or_not false = inr refl
+
+pub both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both a b is = (grind (is), grind (is))
+
+zero_or_more : (n : ℕ) → (n ≡ 0) ⊎ (1 ≤ n)
+zero_or_more n = omega
+
+-- The cells of an open box, one by one.
+row-cell : (cave : List ℕ) (at count i : ℕ) → open_row cave at count ≡ true → i < count → get_or cave (at + i) 1 ≡ 0
+unfolding open_row
+row-cell cave at zero i is less = absurd (omega (less))
+row-cell cave at (suc count) i is less =
+    let (first, rest) = both _ _ is in
+    elim (zero_or_more i) [
+      | inl none ↦ subst (λ j. get_or cave j 1 ≡ 0) (let same : at ≡ at + i = omega none in same) (grind (first))
+      | inr some_ ↦
+        subst (λ j. get_or cave j 1 ≡ 0) (let same : at + 1 + (i - 1) ≡ at + i = omega some_ in same)
+          (row-cell cave (at + 1) count (i - 1) rest (omega (less, some_)))
+    ]
+
+rows-cell : (cave : List ℕ) (width x y count rows i j : ℕ) → open_rows cave width x y count rows ≡ true
+    → i < count → j < rows → get_or cave ((y + j) * width + x + i) 1 ≡ 0
+unfolding open_rows
+rows-cell cave width x y count zero i j is across down = absurd (omega (down))
+rows-cell cave width x y count (suc rows) i j is across down =
+    let (first, rest) = both _ _ is in
+    elim (zero_or_more j) [
+      | inl none ↦
+        subst (λ y. get_or cave (y * width + x + i) 1 ≡ 0) (let same : y ≡ y + j = omega none in same)
+          (row-cell cave (y * width + x) count i first across)
+      | inr some_ ↦
+        subst (λ y. get_or cave (y * width + x + i) 1 ≡ 0) (let same : y + 1 + (j - 1) ≡ y + j = omega some_ in same)
+          (rows-cell cave width x (y + 1) count rows i (j - 1) rest across (omega (down, some_)))
+    ]
+
+layers-cell : (cave : List ℕ) (width height x y z count rows layers i j k : ℕ)
+    → open_layers cave width height x y z count rows layers ≡ true → i < count → j < rows → k < layers
+    → get_or cave (((z + k) * height + y + j) * width + x + i) 1 ≡ 0
+unfolding open_layers
+layers-cell cave width height x y z count rows zero i j k is across down along = absurd (omega (along))
+layers-cell cave width height x y z count rows (suc layers) i j k is across down along =
+    let (first, rest) = both _ _ is in
+    elim (zero_or_more k) [
+      | inl none ↦
+        subst (λ z. get_or cave ((z * height + y + j) * width + x + i) 1 ≡ 0)
+          (let same : z ≡ z + k = omega none in same)
+          (rows-cell cave width x (z * height + y) count rows i j first across down)
+      | inr some_ ↦
+        subst (λ z. get_or cave ((z * height + y + j) * width + x + i) 1 ≡ 0)
+          (let same : z + 1 + (k - 1) ≡ z + k = omega some_ in same)
+          (layers-cell cave width height x y (z + 1) count rows layers i j (k - 1) rest across down
+            (omega (along, some_)))
+    ]
+
+-- The last row that is whole ends inside the cave, and so does the last layer that is whole.
+pub in_cave : (size width x y : ℕ) → x < width → y < size / width → y * width + x < size
+in_cave size width x y across down =
+    let whole : suc y * width ≤ size / width * width = mul-le-mul down (same width) in
+    let most : size / width * width ≤ size = div-mul-le_self size width in
+    grind (whole, most, across)
+  where
+    same : (a : ℕ) → a ≤ a
+    same a = omega
+
+-- What `is_open` says of the edges.
+abbrev pub Inside : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → Type 0
+Inside cave width height a b =
+    (2 ≤ min a.0 b.0) × (2 ≤ min a.1 b.1) × (2 ≤ min a.2 b.2)
+        × (max a.0 b.0 + 2 < width) × (max a.1 b.1 + 2 < height) × (max a.2 b.2 + 2 < length cave / width / height)
+        × (max a.2 b.2 + 2 < 2 ^ 32)
+
+pub open-edges : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → is_open cave width height a b ≡ true
+    → Inside cave width height a b
+open-edges cave width height a b is =
+    (grind (is), grind (is), grind (is), grind (is), grind (is), grind (is), grind (is))
+
+pub open-clear : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → is_open cave width height a b ≡ true
+    → Clear cave width height a b
+unfolding Clear
+open-clear cave width height a b is =
+    let (left, top, front, right, bottom, back, fits) = open-edges cave width height a b is in
+    let layers = (both _ _ is).1 in
+    (left, top, front, λ x y z x_from x_to y_from y_to z_from z_to.
+      let column : min a.0 b.0 - 2 + (x - (min a.0 b.0 - 2)) ≡ x = omega (left, x_from) in
+      let row : min a.1 b.1 - 2 + (y - (min a.1 b.1 - 2)) ≡ y = omega (top, y_from) in
+      let layer : min a.2 b.2 - 2 + (z - (min a.2 b.2 - 2)) ≡ z = omega (front, z_from) in
+      let across : x < width = omega (x_to, right) in
+      let down : y < height = omega (y_to, bottom) in
+      let along : z < length cave / width / height = omega (z_to, back) in
+      let cell = layers-cell cave width height _ _ _ _ _ _ (x - (min a.0 b.0 - 2)) (y - (min a.1 b.1 - 2))
+          (z - (min a.2 b.2 - 2)) layers (omega (left, x_from, x_to)) (omega (top, y_from, y_to))
+          (omega (front, z_from, z_to)) in
+      let which : z * height + (min a.1 b.1 - 2) + (y - (min a.1 b.1 - 2)) ≡ z * height + y = omega (row) in
+      let place : ((min a.2 b.2 - 2 + (z - (min a.2 b.2 - 2))) * height + (min a.1 b.1 - 2) + (y - (min a.1 b.1 - 2)))
+                * width + (min a.0 b.0 - 2) + (x - (min a.0 b.0 - 2)) ≡ (z * height + y) * width + x =
+          ap (λ z. (z * height + (min a.1 b.1 - 2) + (y - (min a.1 b.1 - 2))) * width + (min a.0 b.0 - 2)
+              + (x - (min a.0 b.0 - 2))) layer
+            ∙ ap (λ row. row * width + (min a.0 b.0 - 2) + (x - (min a.0 b.0 - 2))) which ∙ (omega (column)) in
+      (across, down,
+        in_cave (length cave) width x (z * height + y) across (in_cave (length cave / width) height y z down along),
+        subst (λ i. get_or cave i 1 ≡ 0) place cell))
+
+-- Braking.
+
+-- A ship at rest can stop if there is room for it.
+pub stop-rest : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → speed a b ≡ 0
+    → can_stop cave width height a b ≡ is_open cave width height b b
+unfolding can_stop brakes
+stop-rest cave width height a b still = ap (λ ticks. brakes ticks cave width height a b) still
+
+-- Any other can stop if its next move, with full brakes, is open and it can stop after that.
+pub stop-more : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → 1 ≤ speed a b
+    → can_stop cave width height a b
+        ≡ is_open cave width height b (brake a b) && can_stop cave width height b (brake a b)
+unfolding can_stop brakes
+stop-more cave width height a b moves =
+    let ticks = speed a b - 1 in
+    let more : speed a b ≡ suc ticks = omega moves in
+    ap (λ ticks. brakes ticks cave width height a b) more
+      ∙ elim (is_or_not (is_open cave width height b (brake a b))) [
+        | inl is ↦
+          let (left, top, front, _, _, _, _) = open-edges cave width height b (brake a b) is in
+          let less : ticks ≡ speed b (brake a b) = omega (left, top, front, moves) in
+          ap (λ ticks. is_open cave width height b (brake a b) && brakes ticks cave width height b (brake a b)) less
+        | inr isnt ↦
+          ap (λ yes. yes && brakes ticks cave width height b (brake a b)) isnt
+            ∙ sym (ap (λ yes. yes && can_stop cave width height b (brake a b)) isnt)
+      ]
+
+-- So a ship that can stop can brake, and can still stop after that.
+pub can-brake : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → can_stop cave width height a b ≡ true
+    → (is_open cave width height b (brake a b) ≡ true) × (can_stop cave width height b (brake a b) ≡ true)
+can-brake cave width height a b can = elim (zero_or_more (speed a b)) [
+  | inl still ↦
+    let same_x : b.0 ≡ slower a.0 b.0 = omega (still) in
+    let same_y : b.1 ≡ slower a.1 b.1 = omega (still) in
+    let same_z : b.2 ≡ slower a.2 b.2 = omega (still) in
+    let same : b ≡ brake a b = λ i. (same_x i, same_y i, same_z i) in
+    let room : is_open cave width height b b ≡ true = sym (stop-rest cave width height a b still) ∙ can in
+    let rest : can_stop cave width height b b ≡ true =
+        stop-rest cave width height b b (let none : speed b b ≡ 0 = omega in none) ∙ room in
+    (subst (λ c. is_open cave width height b c ≡ true) same room,
+      subst (λ c. can_stop cave width height b c ≡ true) same rest)
+  | inr moves ↦ both _ _ (sym (stop-more cave width height a b moves) ∙ can)
+]
+
+-- What `steer` promises for one tick.
+abbrev pub Good : (cave : List ℕ) (width height : ℕ) (a b c : ℕ × ℕ × ℕ) → Type 0
+Good cave width height a b c =
+    Clear cave width height b c × (can_stop cave width height b c ≡ true) × Real a b (c ∷ [])
+
+steady-push : (a b push : ℕ) → push < 3 → 2 ≤ pushed a b push → Steady a b (pushed a b push)
+steady-push a b push small inside = (omega (small, inside), omega (small, inside))
+
+steady-brake : (a b : ℕ) → 2 ≤ slower a b → Steady a b (slower a b)
+steady-brake a b inside = (omega (inside), omega (inside))
+
+third : (n : ℕ) → n % 3 < 3
+third n = omega
+
+second : (a b : ℕ) → 2 ≤ min a b → 2 ≤ b
+second a b both_ = omega (both_)
+
+pub steer-good : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (push : ℕ) → can_stop cave width height a b ≡ true
+    → Good cave width height a b (steer cave width height a b push)
+unfolding steer Real
+steer-good cave width height a b push can =
+    let c = wanted a b push in
+    let d = brake a b in
+    let (move, after) = can-brake cave width height a b can in
+    let Is = λ (c : ℕ × ℕ × ℕ). Good cave width height a b c in
+    elim (is_or_not (is_open cave width height b c && can_stop cave width height b c)) [
+      | inl is ↦
+        let (goes, stops) = both _ _ is in
+        let (left, top, front, _, _, _, _) = open-edges cave width height b c goes in
+        subst (λ test. Is (cond test c (cond (is_open cave width height b d) d b))) (sym is)
+          (open-clear cave width height b c goes, stops,
+            (steady-push a.0 b.0 (push % 3) (third push) (second _ _ left),
+              steady-push a.1 b.1 (push / 3 % 3) (third (push / 3)) (second _ _ top),
+              steady-push a.2 b.2 (push / 9 % 3) (third (push / 9)) (second _ _ front), tt))
+      | inr isnt ↦
+        let (left, top, front, _, _, _, _) = open-edges cave width height b d move in
+        subst (λ test. Is (cond test c (cond (is_open cave width height b d) d b))) (sym isnt)
+          (subst (λ test. Is (cond test d b)) (sym move)
+            (open-clear cave width height b d move, after,
+              (steady-brake a.0 b.0 (second _ _ left), steady-brake a.1 b.1 (second _ _ top),
+                steady-brake a.2 b.2 (second _ _ front), tt)))
+    ]
+
+-- A ship that can stop is itself in no rock.
+stands : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) → can_stop cave width height a b ≡ true
+    → Clear cave width height b b
+unfolding Clear
+stands cave width height a b can =
+    let (left, top, front, cells) = open-clear cave width height b (brake a b) (can-brake cave width height a b can).0 in
+    (omega (left), omega (top), omega (front), λ x y z x_from x_to y_from y_to z_from z_to.
+      cells x y z (omega (x_from)) (omega (x_to)) (omega (y_from)) (omega (y_to)) (omega (z_from)) (omega (z_to)))
+
+-- And so for a flight, however long.
+pub path-good : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (pushes : List ℕ)
+    → can_stop cave width height a b ≡ true
+    → (length (path cave width height a b pushes) ≡ length pushes)
+      × NeverHits cave width height b (path cave width height a b pushes)
+      × Real a b (path cave width height a b pushes)
+unfolding path NeverHits Real
+path-good cave width height a b [] can = (refl, stands cave width height a b can, tt)
+path-good cave width height a b (push ∷ rest) can =
+    let next = steer cave width height a b push in
+    let (clear, stops, real) = steer-good cave width height a b push can in
+    let (long, hits, reals) = path-good cave width height b next rest stops in
+    (ap suc long, (clear, hits), (real.0, real.1, real.2, reals))
+
+-- The same for the code, where numbers have names of their own.
+
+pub one-tick : (cave : List ℕ) (width height : ℕ) (a b c : ℕ × ℕ × ℕ) → 1 ≤ speed a b → c ≡ brake a b
+    → can_stop cave width height a b ≡ is_open cave width height b c && can_stop cave width height b c
+one-tick cave width height a b c moves is =
+    subst (λ c. can_stop cave width height a b ≡ is_open cave width height b c && can_stop cave width height b c) (sym is)
+      (stop-more cave width height a b moves)
+
+pub row-next : (cave : List ℕ) (at x end : ℕ) → x < end
+    → open_row cave (at + x) (end - x) ≡ eqb (get_or cave (at + x) 1) 0 && open_row cave (at + (x + 1)) (end - (x + 1))
+unfolding open_row
+row-next cave at x end more =
+    let count : end - x ≡ suc (end - (x + 1)) = omega (more) in
+    let next : at + x + 1 ≡ at + (x + 1) = omega in
+    ap (open_row cave (at + x)) count
+      ∙ ap (λ i. eqb (get_or cave (at + x) 1) 0 && open_row cave i (end - (x + 1))) next
+
+pub rows-next : (cave : List ℕ) (width x at y count end : ℕ) → y < end
+    → open_rows cave width x (at + y) count (end - y)
+        ≡ open_row cave ((at + y) * width + x) count && open_rows cave width x (at + (y + 1)) count (end - (y + 1))
+unfolding open_rows
+rows-next cave width x at y count end more =
+    let rows : end - y ≡ suc (end - (y + 1)) = omega (more) in
+    let next : at + y + 1 ≡ at + (y + 1) = omega in
+    ap (open_rows cave width x (at + y) count) rows
+      ∙ ap (λ y'. open_row cave ((at + y) * width + x) count && open_rows cave width x y' count (end - (y + 1))) next
+
+pub layers-next : (cave : List ℕ) (width height x y z count rows end : ℕ) → z < end
+    → open_layers cave width height x y z count rows (end - z)
+        ≡ open_rows cave width x (z * height + y) count rows
+            && open_layers cave width height x y (z + 1) count rows (end - (z + 1))
+unfolding open_layers
+layers-next cave width height x y z count rows end more =
+    let layers : end - z ≡ suc (end - (z + 1)) = omega (more) in
+    ap (open_layers cave width height x y z count rows) layers
+
+pub row-done : (cave : List ℕ) (at count : ℕ) → count ≡ 0 → open_row cave at count ≡ true
+unfolding open_row
+row-done cave at count none = ap (open_row cave at) none
+
+pub rows-done : (cave : List ℕ) (width x y count rows : ℕ) → rows ≡ 0 → open_rows cave width x y count rows ≡ true
+unfolding open_rows
+rows-done cave width x y count rows none = ap (open_rows cave width x y count) none
+
+pub layers-done : (cave : List ℕ) (width height x y z count rows layers : ℕ) → layers ≡ 0
+    → open_layers cave width height x y z count rows layers ≡ true
+unfolding open_layers
+layers-done cave width height x y z count rows layers none = ap (open_layers cave width height x y z count rows) none
+
+-- `steer`, by which way the code went.
+pub steer-goes : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (push : ℕ) (c : ℕ × ℕ × ℕ) → c ≡ wanted a b push
+    → (is_open cave width height b c && can_stop cave width height b c) ≡ true
+    → steer cave width height a b push ≡ c
+unfolding steer
+steer-goes cave width height a b push c is test =
+    let sure = subst (λ c. (is_open cave width height b c && can_stop cave width height b c) ≡ true) is test in
+    ap (λ test. cond test (wanted a b push) (cond (is_open cave width height b (brake a b)) (brake a b) b)) sure ∙ sym is
+
+pub steer-brakes : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (push : ℕ) (c d : ℕ × ℕ × ℕ) (room : Bool)
+    → c ≡ wanted a b push → (is_open cave width height b c && can_stop cave width height b c) ≡ false
+    → d ≡ brake a b → room ≡ is_open cave width height b d
+    → steer cave width height a b push ≡ cond room d b
+unfolding steer
+steer-brakes cave width height a b push c d room is test is_d is_room =
+    let shut = subst (λ c. (is_open cave width height b c && can_stop cave width height b c) ≡ false) is test in
+    ap (λ test. cond test (wanted a b push) (cond (is_open cave width height b (brake a b)) (brake a b) b)) shut
+      ∙ ap (λ d. cond (is_open cave width height b d) d b) (sym is_d)
+      ∙ ap (λ room. cond room d b) (sym is_room)
+
+pub path-next : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (push : ℕ) (rest : List ℕ) (c : ℕ × ℕ × ℕ)
+    → c ≡ steer cave width height a b push
+    → path cave width height a b (push ∷ rest) ≡ c ∷ path cave width height b c rest
+unfolding path
+path-next cave width height a b push rest c is = ap (λ c. c ∷ path cave width height b c rest) (sym is)
+
+-- `is_open`, of a box whose sides the code has worked out.
+unfoldable boxed : (cave : List ℕ) (width height left right top bottom front back : ℕ) → Bool
+boxed cave width height left right top bottom front back =
+    leb 2 left && leb 2 top && leb 2 front && ltb (right + 2) width && ltb (bottom + 2) height
+        && ltb (back + 2) (length cave / width / height) && ltb (back + 2) (2 ^ 32)
+        && open_layers cave width height (left - 2) (top - 2) (front - 2) (right - left + 5) (bottom - top + 5)
+            (back - front + 5)
+
+pub box-is : (cave : List ℕ) (width height : ℕ) (a b : ℕ × ℕ × ℕ) (left right top bottom front back : ℕ)
+    → left ≡ min a.0 b.0 → right ≡ max a.0 b.0 → top ≡ min a.1 b.1 → bottom ≡ max a.1 b.1
+    → front ≡ min a.2 b.2 → back ≡ max a.2 b.2
+    → 2 ≤ left → 2 ≤ top → 2 ≤ front → right + 2 < width → bottom + 2 < height
+    → back + 2 < length cave / width / height → back + 2 < 2 ^ 32
+    → is_open cave width height a b
+        ≡ open_layers cave width height (left - 2) (top - 2) (front - 2) (right - left + 5) (bottom - top + 5)
+            (back - front + 5)
+unfolding boxed
+box-is cave width height a b left right top bottom front back is_l is_r is_t is_b is_f is_k l t f r b' k fits =
+    sym (λ i. boxed cave width height (is_l i) (is_r i) (is_t i) (is_b i) (is_f i) (is_k i))
+      ∙ grind (l, t, f, r, b', k, fits)
+
+pub cell-is : (cave : List ℕ) (i cell : ℕ) → get_elem? cave i ≡ Some cell → get_or cave i 1 ≡ cell
+cell-is cave i cell is =
+    let there : i < length cave = at_bound cave i is in
+    grind_qf (is, get_elem?-eq-get_or cave 1 there)
+
+pub at-rest : (cave : List ℕ) (width height : ℕ) (a : ℕ × ℕ × ℕ) → is_open cave width height a a ≡ true
+    → can_stop cave width height a a ≡ true
+at-rest cave width height a room =
+    stop-rest cave width height a a (let none : speed a a ≡ 0 = omega in none) ∙ room

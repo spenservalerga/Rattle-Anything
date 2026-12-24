@@ -98,6 +98,10 @@ cmp "$port/src/lib.rt" "$port/versions/4/src/lib.rt" || fail "improve didn't put
 check ship-rt 's/^    if left < 2 /    let bottom = bottom as u32 as u64;\n&/' 'the other has `known.bottom.result` (found)'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
+# A cell's number that is cut to 32 bits, which no cave under 4 GB shows.
+check ship-3d-rt 's/let row = \(.*\);/let row = (\1) as u32 as u64;/' 'goal cast-row, .* < (2 ^ 32)'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # The contract of the search lets it return any of several equal places, and the gate finds that by itself.
