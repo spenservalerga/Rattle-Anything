@@ -387,7 +387,8 @@ holds its pilot back. Each cube of the walls is a cell, just as the guard sees i
   memory is right. Why nobody can crash it is the same.
 - **A bug that no test here can find:** number the cells with 32 bits, and all goes well in any cave of under 4 GB. All
   525 recorded and fresh runs pass with it. The proof refuses it, and says that the number may not fit.
-- MUTANTS
+- **Of 54 small bugs planted in it, the proof refuses 53,** 4 of which every recorded flight misses. The last one
+  computes the same.
 
 The same goes for [this program](ship-3d/main.rs): it digs, plays the pilots and draws, and none of that is proved.
 

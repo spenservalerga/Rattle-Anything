@@ -566,9 +566,12 @@ Version 0.9. What has been run:
     three tries that it refused. `mutate --runner rattle --proofs --max 40` plants 40 of 50 mutants in the fastest.
     The proofs refuse them all, 8 of which the cases miss.
   - `steer` and `fly`, shipped as `examples/ports/ship-rt`: a ship that starts at rest in the open and that `steer`
-    guides never touches rock, for every cave, pilot and length of flight. The proof is some 600 lines. `mutate --runner rattle --proofs --max 60` plants 60 of some 70
-    mutants in each. The proofs refuse 119 of the 120, 13 of which the cases miss, and the last is the same function.
-    `examples/ports/ship-3d-rt` is the same in three directions, with a proof of some 700 lines. MUTANTS
+    guides never touches rock, for every cave, pilot and length of flight. The proof is some 600 lines.
+    `mutate --runner rattle --proofs --max 60` plants 60 of some 70 mutants in each. The proofs refuse 119 of the 120,
+    13 of which the cases miss, and the last is the same function.
+    `examples/ports/ship-3d-rt` is the same in three directions, with a proof of some 700 lines. The same
+    command plants 54 of 134 mutants there that compile. The proofs refuse 53, 4 of which the cases miss, and the last
+    is the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

@@ -487,7 +487,10 @@ def primes(tool, work):
     print(f"primes.png: {(HERE / 'primes.png').stat().st_size // 1024} KB")
 
 
-def ship_frames(tool, work, before, after, name="ship", pilots="1,000", each=2):
+HOLDS = "It lets a push through only if the ship could still stop."
+
+
+def ship_frames(tool, work, before, after, name="ship", pilots="1,000", each=2, note=HOLDS):
     """Ships whose pilots want to crash: `before` ticks without the guard and `after` with it, `each` pictures a tick."""
     program = work / name
     run(tool, "build", "--release", EXAMPLES / name / "main.rs", "-o", program)
@@ -506,7 +509,7 @@ def ship_frames(tool, work, before, after, name="ship", pilots="1,000", each=2):
         crashes = int((work / "crashes").read_text().split()[n])
         if guarded:
             d.text((32, 30), "The same pilots, with a proved guard", INK, title)
-            d.text((32, 90), "It lets a push through only if the ship could still stop.", DIM, label)
+            d.text((32, 90), note, DIM, label)
         else:
             d.text((32, 30), f"{pilots} pilots who want to crash", INK, title)
             d.text((32, 90), "Nothing holds them back.", DIM, label)
@@ -535,9 +538,15 @@ def ship(tool, work):
 
 
 def ship_3d(tool, work):
-    frames = [f.resize((480, 326), Image.Resampling.LANCZOS) for f in ship_frames(tool, work, 20, 34, "ship-3d", "120", 4)][1::2]
-    times = [70] * 39 + [500] + [70] * 67 + [1200]
-    save_gif(HERE / "ship-3d.gif", frames, times, wide_palette([frames[k] for k in (0, 12, 20, 45, 70, -1)]))
+    # One picture for each tick, since these don't pack well.
+    note = "A ship turns green while the guard holds its pilot back."
+    frames = [
+        f.resize((480, 326), Image.Resampling.LANCZOS)
+        for n, f in enumerate(ship_frames(tool, work, 19, 42, "ship-3d", "120", 4, note))
+        if n % 4 == 3
+    ]
+    times = [110] * 18 + [600] + [110] * 41 + [1200]
+    save_gif(HERE / "ship-3d.gif", frames, times, wide_palette([frames[k] for k in (0, 5, 12, 20, 40, -1)]))
 
 
 def human(seconds):
