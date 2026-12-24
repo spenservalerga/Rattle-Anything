@@ -248,9 +248,11 @@ What it took:
   on what is wrong with it, and no two ways to be wrong in that few places give the same ones. The port finds the wrong
   places by elimination. The original does it as the textbooks do, so the two have little in common, and the
   recorded cases compare them.
-- In the part that makes codes, `mutate --proofs` planted 100 of the 652 small bugs that it knows, and the proof refused 86. Of the other
-  14, ten are in the scoring that picks a mask, which the contract leaves open, and four change nothing: they ask
-  `y <= 6` for `y < 6` after row 6 is dealt with, say, or set aside another amount of memory.
+- In the reader, `mutate --proofs` planted 100 of the 661 small bugs that it knows, and the proof refused all of them.
+  The recorded cases miss 22 of those.
+- In the part that makes codes, it planted 100 of 652, and the proof refused 86. Of the other 14, ten are in the
+  scoring that picks a mask, which the contract leaves open, and four change nothing: they ask `y <= 6` for `y < 6`
+  after row 6 is dealt with, say, or set aside another amount of memory.
 
 What isn't proved:
 

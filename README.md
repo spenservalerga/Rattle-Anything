@@ -511,9 +511,10 @@ Version 0.8. What has been run:
     all but one: a binary search that splits its list at a third, which finds what it should all the same.
   - `qr`, which makes QR codes, and `mend`, which reads them although they are damaged, shipped as
     `examples/ports/qr-rt`: whoever reads a code gets the text back, for every text and level, and `mend` does as long
-    as no more than a set part of each block is wrong. The proof is some 6,800 lines. For `qr`,
-    `mutate --runner rattle --proofs --max 100` plants 100 of 652 mutants, and the proofs refuse 86. Ten of the
-    others are in the choice of a mask, which the contract leaves open, and four are the same function.
+    as no more than a set part of each block is wrong. The proof is some 6,800 lines.
+    `mutate --runner rattle --proofs --max 100` plants 100 of 661 mutants in `mend`, and the proofs refuse them all,
+    22 of which the cases miss. Of 100 of the 652 in `qr` they refuse 86. Ten of the others are in the choice of a
+    mask, which the contract leaves open, and four are the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
