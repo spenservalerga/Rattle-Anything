@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- The downloads have the licenses of the libraries in them, in `notices/`, which they lacked.
 - The lint said that a name isn't defined in `specs/` when a spec passes it on from another module with
   `pub from M use name`.
 

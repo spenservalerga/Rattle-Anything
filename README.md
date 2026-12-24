@@ -594,4 +594,6 @@ MIT or Apache-2.0, at your option, except `examples/originals/utf8.go` and the p
 from it in `examples/ports/utf8-rt`, which are Copyright 2009 The Go Authors under Go's
 BSD-3-Clause license ([`examples/originals/LICENSE-go`](examples/originals/LICENSE-go)).
 Rattle is Copyright Anthropic PBC under Apache-2.0; this project is independent and not
-affiliated with Anthropic.
+affiliated with Anthropic. The downloads have the licenses of the libraries in them, in `notices/`.
+
+QR Code is a registered trademark of DENSO WAVE INCORPORATED.

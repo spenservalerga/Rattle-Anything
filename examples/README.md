@@ -267,6 +267,8 @@ What isn't proved:
 - The program that draws the code, and your phone. It makes codes of up to 57 by 57 dots, and stores every text as
   bytes, without the shorter forms for numbers and capital letters.
 
+QR Code is a registered trademark of DENSO WAVE INCORPORATED.
+
 ## Code that rewrites itself
 
 ![Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test](media/primes.png)
