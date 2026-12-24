@@ -18,6 +18,7 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   so keep them accurate. `tests/writing.sh` has Rattle check what `writing.md` says, in seconds.
 - `examples/media/make.py` makes the pictures in the READMEs from real runs. Run it again when the
   gate's output or an example changes.
+- `notices/collect.sh` puts the licenses of the libraries in a release's archives. CI runs it too.
 - Generated Rattle code (`harness::rust`, `scaffold.rs`) must stay within what Rattle's
   standard library and Rust dialect support. Prefer index loops and `push_str` to iterator
   chains and less common methods.
