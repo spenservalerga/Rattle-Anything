@@ -12,6 +12,7 @@ Bazel builds in takes over a gigabyte.
 
 import argparse
 import json
+import os
 import queue
 import re
 import shutil
@@ -35,7 +36,8 @@ def main():
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--minutes", type=int, default=30, help="for one round")
     p.add_argument("--slots", type=int, default=4, help="how many tasks to run at once")
-    p.add_argument("--work", type=Path, default=REPO / "target/bench-prove")
+    p.add_argument("--work", type=Path, default=Path.home() / ".cache/rattle-anything/bench-prove", 
+                   help="outside this repository, where the writer could find the examples' proofs")
     p.add_argument("--binary", type=Path, default=REPO / "target/release/rattle-anything")
     args = p.parse_args()
     if not args.check and not (args.command and args.name):
@@ -92,6 +94,8 @@ def words(r):
     if "open" in r and "rounds" not in r:
         return f"{r['open']} goals to prove ({r['seconds']} s)"
     how = f"{len(r['rounds'])} rounds, {r['seconds']} s"
+    if "dollars" in r:
+        how += f", ${r['dollars']:.2f}"
     return f"proved ({how})" if r["proved"] else f"NOT proved, {r['open']} goals open ({how})"
 
 
@@ -102,7 +106,14 @@ def one(args, name, port):
     command = [args.binary.resolve(), "prove", port, "--json"]
     if args.command:
         command += ["--with", args.command, "--rounds", str(args.rounds), "--minutes", str(args.minutes)]
-    ran = subprocess.run(command, capture_output=True, text=True)
+    # The writer runs `rattle-anything` too, and may say in this file what each round cost.
+    tool = port.parent / "bin/rattle-anything"
+    tool.parent.mkdir(exist_ok=True)
+    shutil.copy(args.binary, tool)
+    usage = port.parent / "usage.jsonl"
+    usage.unlink(missing_ok=True)
+    env = os.environ | {"PATH": f"{tool.parent}:{os.environ['PATH']}", "BENCH_USAGE": str(usage)}
+    ran = subprocess.run(command, capture_output=True, text=True, env=env)
     try:
         said = json.loads(ran.stdout)["result"]
     except (ValueError, KeyError):
@@ -118,6 +129,9 @@ def one(args, name, port):
                 raise RuntimeError("\n".join(said["errors"]))
     if args.command:
         result["rounds"] = said["rounds"]
+        if usage.exists():
+            result["usage"] = [json.loads(l) for l in usage.read_text().splitlines()]
+            result["dollars"] = round(sum(c.get("dollars", 0) for c in result["usage"]), 2)
         # What it wrote, proved or not.
         kept = args.work / "proofs" / (args.name or "check") / name
         if kept.exists():

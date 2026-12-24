@@ -13,6 +13,10 @@ python3 bench/prove/run.py --with "COMMAND" --name my-ai    # results/my-ai.json
 `COMMAND` runs in the port's folder and reads the task on stdin, with your rights. It gets 5 rounds of up to 30 minutes for
 each port (`--rounds`, `--minutes`).
 
+[`claude.py`](claude.py) is a `COMMAND` for Claude Code. Claude can read the port and Rattle's own folder, edit `proofs/`, and
+run `rattle-anything goals` and `explain`, and nothing else. All rounds of a port together may cost up to 10 dollars at list prices
+(`BENCH_BUDGET`). The ports are built outside this repository, where the examples' proofs are out of its reach.
+
 - A port counts as proved only if the whole gate passes but for the lock, which only a person can put on a contract. `run.py`
   then checks that the spec and the code are the ones in `tasks/`.
 - The results have every task, and those that failed say how much was still open.
