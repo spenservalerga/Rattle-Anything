@@ -87,6 +87,8 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         ports.push("examples/ports/primes-rt");
         ports.push("examples/ports/ship-rt");
         ports.push("examples/ports/ship-3d-rt");
+        // A whole program, which Rattle proved from the bytes that it reads to those that it prints.
+        ports.push("examples/ports/wc-rt");
     }
     // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
     if has("go") {
@@ -1373,7 +1375,7 @@ fn whole_program_round_trip() {
     );
     assert!(o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("fn wc(input: &str, args: &[String]) -> (String, u8)"));
-    assert!(tmp.path().join("wc/shell/src/wc.rs").exists());
+    assert!(tmp.path().join("wc/shell/wc/src/main.rs").exists());
     let o = run(&["record", "wc", "--cases", "80"], tmp.path());
     assert!(o.status.success(), "{}", text(&o));
     assert!(
@@ -1427,6 +1429,86 @@ fn whole_program_round_trip() {
     let t = text(&o);
     assert!(t.contains("pass  program"), "{t}");
     assert!(t.contains("pass  held-out"), "{t}");
+}
+
+/// A program of raw bytes whose error output counts, and the files of its proved shell.
+#[test]
+fn a_program_of_bytes_and_errors() {
+    if !has("python3") || !has("rustc") {
+        eprintln!("skipped: needs python3 and rustc");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let orig = r#"import sys
+data = sys.stdin.buffer.read()
+if b"\0" in data:
+    sys.stderr.write("binary\n")
+    sys.exit(1)
+sys.stdout.buffer.write(data[::-1])
+"#;
+    std::fs::write(tmp.path().join("rev.py"), orig).unwrap();
+    let ok = |args: &[&str]| {
+        let o = run(args, tmp.path());
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o)
+    };
+    let t = ok(&[
+        "bridge", "rev.py", "--bytes", "--errors", "--level", "total", "--out", "rev",
+    ]);
+    assert!(
+        t.contains("fn rev(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)"),
+        "{t}"
+    );
+    ok(&["record", "rev", "--cases", "80"]);
+    let shell = tmp.path().join("rev/shell/rev");
+    let main = std::fs::read_to_string(shell.join("src/main.rt")).unwrap();
+    assert!(main.contains("port::rev(input.as_slice(), args.as_slice())"));
+    let build = std::fs::read_to_string(shell.join("BUILD.bazel")).unwrap();
+    assert!(!build.contains("proved = False"), "{build}");
+    let specs = || std::fs::read_to_string(shell.join("specs/Lib.antt")).unwrap();
+    assert!(!specs().contains("port.rev"), "no clause says the answer");
+
+    let port = |complaint: &str| {
+        let body = format!(
+            "    if input.contains(&0) {{\n        return (Vec::new(), b\"{complaint}\".to_vec(), 1);\n    }}\n    let mut out = input.to_vec();\n    out.reverse();\n    (out, Vec::new(), 0)"
+        );
+        fill_port(&tmp.path().join("rev/src/lib.rt"), &body);
+    };
+    // Only the error output differs.
+    port("binary");
+    let o = run(&["diff", "rev", "--runner", "preview"], tmp.path());
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    port("binary\\n");
+    let t = ok(&["diff", "rev", "--runner", "preview"]);
+    assert!(t.contains("80/80 recorded cases match"), "{t}");
+    assert!(t.contains("through the built program"), "{t}");
+
+    // A contract that says the answer changes the shell's claim, so the files are written again.
+    let lib = tmp.path().join("rev/src/lib.rt");
+    let src = std::fs::read_to_string(&lib).unwrap();
+    let with = |clause: &str| {
+        let new = src.replacen(
+            "Vec<u8>, u8)\n{",
+            &format!("Vec<u8>, u8)\n    {clause}\n{{"),
+            1,
+        );
+        assert_ne!(new, src);
+        std::fs::write(&lib, new).unwrap();
+    };
+    with("ensures { result ≡ specs.rev input.now args.now }");
+    let o = run(&["lint", "rev"], tmp.path());
+    assert!(text(&o).contains("bridge --refresh"), "{}", text(&o));
+    ok(&["bridge", "--refresh", "rev"]);
+    assert!(specs().contains("answer ≡ port.rev input args"));
+    // What a port asks of its input, a program can't promise.
+    with("requires { length input.now < 100 }");
+    ok(&["bridge", "--refresh", "rev"]);
+    let build = std::fs::read_to_string(shell.join("BUILD.bazel")).unwrap();
+    assert!(
+        build.contains("proved = False") && build.contains("`requires`"),
+        "{build}"
+    );
+    assert!(shell.join("src/main.rs").exists() && !shell.join("src/main.rt").exists());
 }
 
 #[test]

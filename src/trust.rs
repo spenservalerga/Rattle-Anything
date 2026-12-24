@@ -129,6 +129,13 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
         if level < Level::Correct {
             text.push_str("  - Not that its answers are right. Only L3 has Rattle prove that.\n");
         }
+        if v.is_program() {
+            let how = crate::shell::proof(v);
+            if !matches!(how, crate::shell::Proof::None(_)) {
+                let shape = crate::program::Shape::of(&v.sig()?);
+                let _ = writeln!(text, "  - {}.", crate::shell::means(&how, shape));
+            }
+        }
     }
 
     text.push_str("\n## What only tests show\n\n");
@@ -144,10 +151,12 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
             "- That `{name}` does what the original does: on {recorded} recorded inputs, and on the fresh ones that each gate tries."
         );
         if v.is_program() {
-            let _ = writeln!(
-                text,
-                "- That the program around `{name}` reads and prints right. It uses std's IO, which has no proofs here."
-            );
+            if let crate::shell::Proof::None(why) = crate::shell::proof(v) {
+                let _ = writeln!(
+                    text,
+                    "- That the program around `{name}` reads and prints right. It isn't proved: {why}."
+                );
+            }
         }
     }
     text.push_str(

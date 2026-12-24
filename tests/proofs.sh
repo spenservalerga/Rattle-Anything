@@ -102,6 +102,26 @@ grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that o
 check ship-3d-rt 's/let row = \(.*\);/let row = (\1) as u32 as u64;/' 'goal cast-row, .* < (2 ^ 32)'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 
+# A line count that is cut to 32 bits, which no input under 4 GB shows.
+check wc-rt 's/^    put(&mut line, l, lines);$/    put(\&mut line, l, lines as u32 as usize);/' 'goal cast-.* < (2 ^ 32)'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+# The program around it is proved too, and the gate says so.
+grep -q '^pass  program .* Rattle proved it. The whole program: when it exits' "$work/right.log" || fail "the gate doesn't say that the whole program is proved"
+echo "== wc-rt with a bug in its shell: a read that fails looks like the end of the input"
+"$tool" bridge --refresh "$port"
+shell=$port/shell/wc/src/main.rt
+cp "$shell" "$work/main.rt"
+sed -i 's/let count = io::read(INPUT, &mut buffer)?;/let count = match io::read(INPUT, \&mut buffer) { Ok(count) => count, Err(_) => 0 };/' "$shell"
+! cmp -s "$shell" "$work/main.rt" || fail "the bug wasn't planted: has the shell changed?"
+! (cd "$port" && bazel build //shell/wc:wc) > "$work/shell.log" 2>&1 || fail "Rattle built the shell with a bug"
+cat "$work/shell.log"
+grep -q 'read-count-requires' "$work/shell.log" || fail "the shell's build failed for another reason than the bug"
+# The gate also refuses any shell that isn't the generated one.
+! "$tool" lint "$port" > "$work/lint.log" || fail "lint takes a shell that was edited"
+grep -q 'shell/wc/src/main.rt.*not the generated file' "$work/lint.log" || fail "lint doesn't name the edited shell"
+"$tool" bridge --refresh "$port"
+(cd "$port" && bazel build //shell/wc:wc && bazel clean --expunge) > /dev/null 2>&1 || fail "the shell doesn't build once it is as generated"
+
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # The contract of the search lets it return any of several equal places, and the gate finds that by itself.

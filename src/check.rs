@@ -1,6 +1,7 @@
 //! `record`, `diff` and held-out checks: ground truth from the original, compared with the port.
 
 use crate::inputs::{self, Options};
+use crate::program::Shape;
 use crate::project::{Level, Project};
 use crate::runner::{self, Case, Harness, Outcome};
 use crate::runners::{self, PortRunner};
@@ -75,8 +76,9 @@ pub fn each_unit(
     })
 }
 
-/// Inputs from a JSONL file: one JSON array of arguments for each line.
-pub fn given_inputs(sig: &Signature, file: &Path) -> Result<Vec<Vec<Value>>> {
+/// Inputs from a JSONL file: one JSON array of arguments for each line. A program's bytes may be
+/// given as text.
+pub fn given_inputs(sig: &Signature, program: bool, file: &Path) -> Result<Vec<Vec<Value>>> {
     let mut all = Vec::new();
     for (n, line) in std::io::BufReader::new(std::fs::File::open(file)?)
         .lines()
@@ -98,6 +100,11 @@ pub fn given_inputs(sig: &Signature, file: &Path) -> Result<Vec<Vec<Value>>> {
                 )
             })?
             .clone();
+        let args = if program {
+            crate::program::as_given(Shape::of(sig), args)
+        } else {
+            args
+        };
         if args.len() != sig.params.len() {
             bail!(
                 "{}:{}: {} arguments, but {} takes {}",
@@ -122,10 +129,19 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     let opts = gen_options(project);
     let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
     if let Some(file) = inputs {
-        all.extend(given_inputs(&sig, file)?.into_iter().map(|a| (a, "given")));
+        all.extend(
+            given_inputs(&sig, project.is_program(), file)?
+                .into_iter()
+                .map(|a| (a, "given")),
+        );
     }
     let generated = if project.is_program() {
-        inputs::program_inputs(&project.manifest.original.args, count, seed)
+        inputs::program_inputs(
+            Shape::of(&sig),
+            &project.manifest.original.args,
+            count,
+            seed,
+        )
     } else {
         inputs::generate(&sig, count, seed, &opts)
     };
@@ -523,7 +539,7 @@ pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comp
     };
     let sig = project.sig()?;
     let recs = load_cases(project)?;
-    let h = runners::program_harness(&[bin.display().to_string()])?;
+    let h = runners::program_harness(&[bin.display().to_string()], Shape::of(&sig))?;
     let got = runner::run(&h, &sig, &as_cases(&recs))?;
     Ok(Some(compare_all(
         &sig,
@@ -554,7 +570,7 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
         if let Some(s) = shell_check(project, runner)? {
             let _ = writeln!(
                 text,
-                "through the built program (shell/src/{}.rs): {}/{} match",
+                "through the built program (shell/{}): {}/{} match",
                 project.manifest.unit,
                 s.matched,
                 s.compared()
@@ -613,7 +629,12 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
         .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
         .collect();
     let fresh = if project.is_program() {
-        inputs::program_inputs(&project.manifest.original.args, count * 2, seed)
+        inputs::program_inputs(
+            Shape::of(&sig),
+            &project.manifest.original.args,
+            count * 2,
+            seed,
+        )
     } else {
         // The random draws come last, and the recording has the edges already.
         let mut fresh = inputs::generate(&sig, count * 2, seed, &opts);
@@ -628,7 +649,7 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
         .collect();
     let base: Vec<Vec<Value>> = recs.iter().map(|r| r.args.clone()).collect();
     let perturbed = if project.is_program() {
-        inputs::program_perturb(&base, count - inputs.len(), seed)
+        inputs::program_perturb(Shape::of(&sig), &base, count - inputs.len(), seed)
     } else {
         inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts)
     };

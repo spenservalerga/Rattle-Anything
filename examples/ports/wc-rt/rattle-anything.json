@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "unit": "wc",
+  "signature": "fn wc(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/wc.py",
+    "function": "wc",
+    "program": [
+      "python3",
+      "{original}"
+    ],
+    "args": [
+      [],
+      [
+        "-l"
+      ],
+      [
+        "-w"
+      ],
+      [
+        "-c"
+      ],
+      [
+        "-w",
+        "-c"
+      ],
+      [
+        "-c",
+        "-l",
+        "-c"
+      ],
+      [
+        "-x"
+      ],
+      [
+        "-l",
+        "--lines"
+      ]
+    ]
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "8ddfb3373ab8192a402ed02cac2ec797c0fe13bbc3dafd497b626c8e27a811db",
+    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn wc(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)\n    ensures { result ≡ specs.wc input.now args.now }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom Rattle.core.specs.Numbers.Decimal use of_natural\nabbrev pub is_space : ℕ → Bool\nis_space byte = eqb byte 32 || (leb 9 byte && leb byte 13)\nabbrev pub lines : List ℕ → ℕ\nlines [] = 0\nlines (byte ∷ rest) = cond (eqb byte 10) 1 0 + lines rest\nabbrev pub words_after : (inside : Bool) → List ℕ → ℕ\nwords_after _ [] = 0\nwords_after inside (byte ∷ rest) =\n    cond (is_space byte) 0 (cond inside 0 1) + words_after (not (is_space byte)) rest\nabbrev pub words : List ℕ → ℕ\nwords = words_after false\nabbrev pub is_flag : (letter : ℕ) → List ℕ → Bool\nis_flag letter (dash ∷ own ∷ []) = eqb dash 45 && eqb own letter\nis_flag _ _ = false\nabbrev pub asks : (letter : ℕ) → List (List ℕ) → Bool\nasks _ [] = false\nasks letter (arg ∷ rest) = is_flag letter arg || asks letter rest\nabbrev pub is_known : List ℕ → Bool\nis_known arg = is_flag 108 arg || (is_flag 119 arg || is_flag 99 arg)\nabbrev pub first_unknown : List (List ℕ) → Option (List ℕ)\nfirst_unknown [] = None\nfirst_unknown (arg ∷ rest) = cond (is_known arg) (first_unknown rest) (Some arg)\nabbrev pub shows : (letter : ℕ) → List (List ℕ) → Bool\nshows letter args = eqb (length args) 0 || asks letter args\nabbrev pub then_count : (is_shown : Bool) (count : ℕ) (line : List ℕ) → List ℕ\nthen_count false _ line = line\nthen_count true count [] = of_natural count\nthen_count true count (first ∷ rest) = (first ∷ rest) ++ (32 ∷ of_natural count)\nabbrev pub line : List ℕ → List (List ℕ) → List ℕ\nline input args =\n    then_count (shows 99 args) (length input)\n      (then_count (shows 119 args) (words input)\n        (then_count (shows 108 args) (lines input) []))\n    ++ [ 10 ]\nabbrev pub complaint : List ℕ\ncomplaint = [ 119, 99, 58, 32, 117, 110, 107, 110, 111, 119, 110, 32, 111, 112, 116, 105, 111, 110, 32 ]\nabbrev pub wc : List ℕ → List (List ℕ) → List ℕ × List ℕ × ℕ\nwc input args = elim (first_unknown args) [\n  | Some arg ↦ ([], complaint ++ (arg ++ [ 10 ]), 2)\n  | None ↦ (line input args, [], 0)\n]\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn wc(input: &[u8], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)\n  original: python `wc`\n  file: wc.py, sha256 c60297c51861030e3c7dc99a3093b3ea57eb9f90fab174cb17e1dda4f440adc6\n  program: python3 {original}\n",
+    "seal": "b20c45296f4d47fffbfb09cd5db3298eb788e8e92ae3ecec0346a6302e8e15b0"
+  }
+}

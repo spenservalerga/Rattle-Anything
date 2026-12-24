@@ -1,0 +1,80 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+
+-- What comes between words: a space, or one of the five from tab to carriage return.
+abbrev pub is_space : ℕ → Bool
+is_space byte = eqb byte 32 || (leb 9 byte && leb byte 13)
+
+-- How many bytes end a line.
+abbrev pub lines : List ℕ → ℕ
+lines [] = 0
+lines (byte ∷ rest) = cond (eqb byte 10) 1 0 + lines rest
+
+-- How many words start in these bytes. One starts at each byte that is no space and doesn't follow
+-- another such byte. `inside` says whether the byte before these was one.
+abbrev pub words_after : (inside : Bool) → List ℕ → ℕ
+words_after _ [] = 0
+words_after inside (byte ∷ rest) =
+    cond (is_space byte) 0 (cond inside 0 1) + words_after (not (is_space byte)) rest
+
+abbrev pub words : List ℕ → ℕ
+words = words_after false
+
+-- A dash and this letter.
+abbrev pub is_flag : (letter : ℕ) → List ℕ → Bool
+is_flag letter (dash ∷ own ∷ []) = eqb dash 45 && eqb own letter
+is_flag _ _ = false
+
+abbrev pub asks : (letter : ℕ) → List (List ℕ) → Bool
+asks _ [] = false
+asks letter (arg ∷ rest) = is_flag letter arg || asks letter rest
+
+abbrev pub is_known : List ℕ → Bool
+is_known arg = is_flag 108 arg || (is_flag 119 arg || is_flag 99 arg)
+
+-- The first argument that isn't `-l`, `-w` or `-c`.
+abbrev pub first_unknown : List (List ℕ) → Option (List ℕ)
+first_unknown [] = None
+first_unknown (arg ∷ rest) = cond (is_known arg) (first_unknown rest) (Some arg)
+
+-- With no argument it prints all three counts.
+abbrev pub shows : (letter : ℕ) → List (List ℕ) → Bool
+shows letter args = eqb (length args) 0 || asks letter args
+
+-- The number after what the line has so far, and after a space if that is something.
+abbrev pub then_count : (is_shown : Bool) (count : ℕ) (line : List ℕ) → List ℕ
+then_count false _ line = line
+then_count true count [] = of_natural count
+then_count true count (first ∷ rest) = (first ∷ rest) ++ (32 ∷ of_natural count)
+
+-- The counts of lines, words and bytes, in this order and in decimal, as far as they are asked for.
+abbrev pub line : List ℕ → List (List ℕ) → List ℕ
+line input args =
+    then_count (shows 99 args) (length input)
+      (then_count (shows 119 args) (words input)
+        (then_count (shows 108 args) (lines input) []))
+    ++ [ 10 ]
+
+-- "wc: unknown option "
+abbrev pub complaint : List ℕ
+complaint = [ 119, 99, 58, 32, 117, 110, 107, 110, 111, 119, 110, 32, 111, 112, 116, 105, 111, 110, 32 ]
+
+-- What the program prints, what it prints as errors, and its status.
+abbrev pub wc : List ℕ → List (List ℕ) → List ℕ × List ℕ × ℕ
+wc input args = elim (first_unknown args) [
+  | Some arg ↦ ([], complaint ++ (arg ++ [ 10 ]), 2)
+  | None ↦ (line input args, [], 0)
+]

@@ -664,13 +664,25 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         }));
 
         if v.is_program() {
-            match check::shell_check(v, &args.runner)? {
-                Some(s) => {
+            let unit = &v.manifest.unit;
+            match check::shell_check(v, &args.runner) {
+                Ok(Some(s)) => {
                     shell.0 &= s.passed();
+                    let what = if args.runner == PortRunner::Rattle {
+                        match crate::shell::proof(v) {
+                            p @ crate::shell::Proof::None(_) => {
+                                crate::shell::means(&p, crate::program::Shape::of(&sig))
+                            }
+                            p => format!(
+                                "Rattle proved it. {}",
+                                crate::shell::means(&p, crate::program::Shape::of(&sig))
+                            ),
+                        }
+                    } else {
+                        "only a build by Rattle proves how it reads and prints".into()
+                    };
                     shell.1.push(name(format!(
-                        "the built program (shell/src/{}.rs) matches {}/{} recorded cases end to end. \
-                         It reads and prints with std's IO, which has no proofs, so only what it calls is proved{}",
-                        v.manifest.unit,
+                        "the built program (shell/{unit}) matches {}/{} recorded cases end to end. {what}{}",
                         s.matched,
                         s.matched + s.mismatched,
                         if s.details.is_empty() {
@@ -680,12 +692,18 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
                         }
                     )));
                 }
-                None => {
+                Ok(None) => {
                     shell.0 = false;
                     shell.1.push(name(format!(
                         "not run: the runner is {}, which serves only the function",
                         args.runner.label()
                     )));
+                }
+                Err(e) => {
+                    shell.0 = false;
+                    shell
+                        .1
+                        .push(name(format!("shell/{unit} doesn't build: {e:#}")));
                 }
             }
         }

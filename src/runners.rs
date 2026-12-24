@@ -251,15 +251,22 @@ fn program_original(project: &Project, words: &[String]) -> Result<Harness> {
             _ => cmd.push(w.clone()),
         }
     }
-    let mut h = program_harness(&cmd)?;
+    let mut h = program_harness(&cmd, crate::program::Shape::of(&project.sig()?))?;
     h.cwd = Some(project.dir.clone());
     Ok(h)
 }
 
 /// `rattle-anything program-harness -- CMD...`, which speaks the wire format for a program.
-pub fn program_harness(cmd: &[String]) -> Result<Harness> {
+pub fn program_harness(cmd: &[String], shape: crate::program::Shape) -> Result<Harness> {
     let exe = std::env::current_exe().context("finding rattle-anything's own path")?;
-    let mut args = vec!["program-harness".to_string(), "--".to_string()];
+    let mut args = vec!["program-harness".to_string()];
+    if shape.bytes {
+        args.push("--bytes".into());
+    }
+    if shape.errors {
+        args.push("--errors".into());
+    }
+    args.push("--".into());
     args.extend(cmd.iter().cloned());
     let mut h = Harness::new(exe.display().to_string(), args);
     // A run may take up to program-harness's own limit, so allow a little more.
@@ -274,7 +281,7 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
     match runner {
         PortRunner::Cmd(_) => Ok(None),
         PortRunner::Rattle => {
-            let target = format!("//shell:{name}");
+            let target = format!("//shell/{name}:{name}");
             let out = Command::new("bazel")
                 .args(["build", &target])
                 .current_dir(&project.dir)
@@ -286,11 +293,18 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
                     crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
                 );
             }
-            let bin = project.dir.join("bazel-bin/shell").join(&name);
+            let bin = project.dir.join("bazel-bin/shell").join(&name).join(&name);
             Ok(Some(std::fs::canonicalize(&bin).unwrap_or(bin)))
         }
         PortRunner::Unproved => {
-            let root = project.dir.join("shell/src").join(format!("{name}.rs"));
+            let src = project.dir.join("shell").join(&name).join("src");
+            let root = ["main.rt", "main.rs"]
+                .iter()
+                .map(|f| src.join(f))
+                .find(|p| p.is_file())
+                .with_context(|| {
+                    format!("no shell/{name}/src: `rattle-anything bridge --refresh` writes it")
+                })?;
             Ok(Some(build_unproved(project, &name, &root)?))
         }
         PortRunner::Preview => {
@@ -299,7 +313,10 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
             let bin = out_dir.join(format!("shell-{name}"));
             if !bin.exists() {
                 let main = format!("shell-{name}.rs");
-                std::fs::write(out_dir.join(&main), crate::program::shell_source(&name))?;
+                std::fs::write(
+                    out_dir.join(&main),
+                    crate::shell::plain(&name, crate::program::Shape::of(&project.sig()?)),
+                )?;
                 let bin_name = format!("shell-{name}");
                 rustc(
                     &out_dir,

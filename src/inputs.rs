@@ -3,6 +3,7 @@
 //! Recording and held-out checks use different seeds, so a port that memorized the recording
 //! still meets inputs it has never seen.
 
+use crate::program::{self, Shape};
 use crate::sig::{IntKind, Signature, Ty};
 use crate::wire;
 use serde_json::{Number, Value};
@@ -974,15 +975,37 @@ pub fn random_text(rng: &mut Rng) -> String {
     s
 }
 
-fn program_case(text: &str, args: &[String]) -> Vec<Value> {
-    vec![
+fn program_case(shape: Shape, text: &str, args: &[String]) -> Vec<Value> {
+    let case = vec![
         Value::String(text.to_string()),
         Value::Array(args.iter().map(|a| Value::String(a.clone())).collect()),
+    ];
+    program::as_given(shape, case)
+}
+
+/// Inputs that aren't text: bytes that are never UTF-8, a character cut short, a mark of byte
+/// order, zeros, and every byte once.
+fn byte_edges() -> Vec<Vec<u8>> {
+    vec![
+        b"\0".to_vec(),
+        b"a\0b\n".to_vec(),
+        b"\xff".to_vec(),
+        b"\xff\xfe \x80\n".to_vec(),
+        b"caf\xe9 au lait\n".to_vec(),
+        "日本".as_bytes()[..5].to_vec(),
+        b"\xef\xbb\xbfa,b\n".to_vec(),
+        b"\xa0\x85\n".to_vec(),
+        (0..=255).collect(),
     ]
 }
 
 /// Inputs for a whole program: each edge text with each argument list, then random texts.
-pub fn program_inputs(arg_sets: &[Vec<String>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+pub fn program_inputs(
+    shape: Shape,
+    arg_sets: &[Vec<String>],
+    count: usize,
+    seed: u64,
+) -> Vec<Vec<Value>> {
     let no_args = [Vec::new()];
     let sets: &[Vec<String>] = if arg_sets.is_empty() {
         &no_args
@@ -1000,21 +1023,46 @@ pub fn program_inputs(arg_sets: &[Vec<String>], count: usize, seed: u64) -> Vec<
     // Edges outermost, so that even a short recording tries every argument list.
     for t in PROGRAM_EDGES {
         for set in sets {
-            push(program_case(t, set), &mut out);
+            push(program_case(shape, t, set), &mut out);
+        }
+    }
+    let raw = |bytes: Vec<u8>, set: &[String]| {
+        let mut case = program_case(shape, "", set);
+        case[0] = program::value_of(bytes, shape).unwrap_or_default();
+        case
+    };
+    if shape.bytes {
+        for b in byte_edges() {
+            for set in sets {
+                push(raw(b.clone(), set), &mut out);
+            }
         }
     }
     let mut attempts = 0;
     while out.len() < count && attempts < count * 20 {
         attempts += 1;
         let set = &sets[rng.below(sets.len() as u64) as usize];
-        push(program_case(&random_text(&mut rng), set), &mut out);
+        let mut text = random_text(&mut rng).into_bytes();
+        if shape.bytes && rng.below(2) == 0 {
+            // Any byte may turn up in the text.
+            for _ in 0..=rng.below(4) {
+                let at = rng.below(text.len() as u64 + 1) as usize;
+                text.insert(at, rng.below(256) as u8);
+            }
+        }
+        push(raw(text, set), &mut out);
     }
     out
 }
 
 /// Small changes to recorded program inputs: a line dropped, doubled, swapped or edited, the
 /// final newline toggled, or a character changed.
-pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+pub fn program_perturb(
+    shape: Shape,
+    base: &[Vec<Value>],
+    count: usize,
+    seed: u64,
+) -> Vec<Vec<Value>> {
     let mut rng = Rng::new(seed.wrapping_mul(31).wrapping_add(7));
     let mut seen: HashSet<String> = base
         .iter()
@@ -1028,7 +1076,13 @@ pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<
     while out.len() < count && attempts < count * 20 {
         attempts += 1;
         let case = &base[rng.below(base.len() as u64) as usize];
-        let text = case.first().and_then(|v| v.as_str()).unwrap_or("");
+        let given = case.first().map(program::bytes_of).unwrap_or_default();
+        // Bytes change as characters do, each standing for one.
+        let text: String = if shape.bytes {
+            given.iter().map(|b| *b as char).collect()
+        } else {
+            String::from_utf8(given).unwrap_or_default()
+        };
         let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
         match rng.below(7) {
             0 if !lines.is_empty() => {
@@ -1080,7 +1134,19 @@ pub fn program_perturb(base: &[Vec<Value>], count: usize, seed: u64) -> Vec<Vec<
             }
         }
         let mut new = case.clone();
-        new[0] = Value::String(lines.concat());
+        let text = lines.concat();
+        new[0] = if shape.bytes {
+            let mut bytes = Vec::new();
+            for c in text.chars() {
+                match u8::try_from(c) {
+                    Ok(b) => bytes.push(b),
+                    Err(_) => bytes.extend(c.to_string().into_bytes()),
+                }
+            }
+            program::value_of(bytes, shape).unwrap_or_default()
+        } else {
+            Value::String(text)
+        };
         if seen.insert(serde_json::to_string(&new).unwrap_or_default()) {
             out.push(new);
         }
@@ -1228,5 +1294,32 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         }
         let got = smaller(&Ty::Int(IntKind::I32), &Value::from(-5));
         assert_eq!(got, [0, -3, -4].map(Value::from));
+    }
+
+    #[test]
+    fn a_program_of_bytes_gets_more_than_text() {
+        let shape = Shape {
+            bytes: true,
+            errors: false,
+        };
+        let sets = [vec!["-l".to_string()], vec![]];
+        let text = |c: &Vec<Value>| String::from_utf8(program::bytes_of(&c[0])).is_ok();
+        let cases = program_inputs(shape, &sets, 200, 3);
+        assert_eq!(cases.len(), 200);
+        assert!(cases.iter().filter(|c| !text(c)).count() > 20);
+        assert!(cases.iter().any(|c| program::bytes_of(&c[0]).contains(&0)));
+        assert_eq!(cases[0][1], serde_json::json!([[45, 108]]));
+        let changed = program_perturb(shape, &cases, 100, 3);
+        assert_eq!(changed.len(), 100);
+        assert!(changed.iter().any(|c| !text(c)));
+        // A user may write a program's bytes as text.
+        let given = program::as_given(shape, vec!["a\n".into(), serde_json::json!(["-c"])]);
+        assert_eq!(
+            given,
+            [serde_json::json!([97, 10]), serde_json::json!([[45, 99]])]
+        );
+        // Text programs get the same inputs as ever.
+        let plain = program_inputs(Shape::default(), &sets, 200, 3);
+        assert!(plain.iter().all(|c| c[0].is_string()));
     }
 }

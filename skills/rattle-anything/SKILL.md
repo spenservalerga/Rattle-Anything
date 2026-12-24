@@ -52,7 +52,12 @@ rattle-anything status rattle/FN-rt            # at any point: where the port st
 To port a whole command-line program, `rattle-anything bridge FILE --program --args "-l"`:
 the original runs once per case with stdin and arguments, and stdout plus exit status are
 recorded. Port it as the function `fn NAME(input: &str, args: &[String]) -> (String, u8)`; the
-generated `shell/` binary does the reading and printing, and `diff` and the gate run it too.
+generated `shell/NAME/` binary does the reading and printing, and `diff` and the gate run it too.
+Add `--bytes` if the input, arguments or output needn't be UTF-8, and `--errors` if what it prints
+on stderr matters. From L1 up Rattle proves the shell with the port, unless the port has a `requires`.
+At L3, write the contract as `ensures { result ≡ specs.NAME input.now args.now }`: then the proof covers
+what the whole program prints. The shell follows the port's clauses, so run `bridge --refresh DIR` after
+you change them, and don't edit it: the lint refuses a shell that isn't the generated one.
 `record DIR --args "-c"` adds an argument list later. When `record` or `mutate` says the
 source names flags that no list uses, read what each does before adding it: recording runs the
 original, so leave out any that write, delete or reach the network.

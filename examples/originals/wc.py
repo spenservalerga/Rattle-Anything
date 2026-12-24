@@ -2,9 +2,10 @@
 
     wc.py [-l] [-w] [-c]
 
-With no flags it prints all three. An unknown flag prints usage to stderr and exits with 2.
+With no flags it prints all three. An unknown flag is named on stderr, and it exits with 2.
 """
 
+import os
 import sys
 
 
@@ -14,7 +15,7 @@ def main(argv: list[str]) -> int:
         if a in ("-l", "-w", "-c"):
             flags.add(a)
         else:
-            print(f"usage: wc.py [-l] [-w] [-c] (unknown {a!r})", file=sys.stderr)
+            sys.stderr.buffer.write(b"wc: unknown option " + os.fsencode(a) + b"\n")
             return 2
     data = sys.stdin.buffer.read()
     counts = {

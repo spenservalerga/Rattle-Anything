@@ -25,6 +25,7 @@ mod runners;
 mod scaffold;
 mod selftest;
 mod setup;
+mod shell;
 mod sig;
 mod sign;
 mod source;
@@ -122,9 +123,15 @@ enum Cmd {
         /// Repeat for several (default: no arguments).
         #[arg(long = "args", value_name = "ARGS", allow_hyphen_values = true)]
         program_args: Vec<String>,
+        /// The program takes and prints raw bytes, which needn't be UTF-8. Implies --program.
+        #[arg(long)]
+        bytes: bool,
+        /// Port and compare what the program prints on stderr too. Implies --program.
+        #[arg(long)]
+        errors: bool,
         /// Port every top-level function in FILE whose signature can be inferred, as units of
         /// one project (default folder: rattle/<file stem>-rt; with --into, that project).
-        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "original_cmd"])]
+        #[arg(long, conflicts_with_all = ["function", "refresh", "program", "program_cmd", "bytes", "errors", "original_cmd"])]
         all: bool,
     },
     /// Internal: run a program once for each case on stdin (wire format), for program units.
@@ -135,6 +142,12 @@ enum Cmd {
         timeout: f64,
         #[arg(long, default_value_t = 4)]
         jobs: usize,
+        /// Its input, arguments and output are bytes, not text.
+        #[arg(long)]
+        bytes: bool,
+        /// Its error output is part of the answer.
+        #[arg(long)]
+        errors: bool,
         #[arg(last = true, required = true)]
         cmd: Vec<String>,
     },
@@ -443,8 +456,20 @@ fn main() {
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
-        Cmd::ProgramHarness { timeout, jobs, cmd } => {
-            program::serve(&cmd, std::time::Duration::from_secs_f64(timeout), jobs)?;
+        Cmd::ProgramHarness {
+            timeout,
+            jobs,
+            bytes,
+            errors,
+            cmd,
+        } => {
+            let shape = program::Shape { bytes, errors };
+            program::serve(
+                &cmd,
+                shape,
+                std::time::Duration::from_secs_f64(timeout),
+                jobs,
+            )?;
             return Ok(None);
         }
         Cmd::Bridge {
@@ -465,8 +490,11 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             program,
             program_cmd,
             program_args,
+            bytes,
+            errors,
             all,
         } => {
+            let shape = program::Shape { bytes, errors };
             if all {
                 let args = scaffold::BridgeArgs {
                     original,
@@ -484,6 +512,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     program: false,
                     program_cmd: None,
                     program_args: vec![],
+                    shape,
                 };
                 return Ok(Some(scaffold::bridge_all(args, into, &sig)?));
             }
@@ -502,7 +531,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 }
                 return Ok(Some(scaffold::refresh(&p)?));
             }
-            let program = program || program_cmd.is_some();
+            let program = program || program_cmd.is_some() || bytes || errors;
             let program_cmd: Option<Vec<String>> =
                 program_cmd.map(|c| c.split_whitespace().map(String::from).collect());
             // A program's name is optional; with only --program-cmd, the positional is the name.
@@ -551,6 +580,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                     .iter()
                     .map(|a| a.split_whitespace().map(String::from).collect())
                     .collect(),
+                shape,
             };
             match into {
                 Some(dir) => scaffold::add_unit(&dir, args)?,
