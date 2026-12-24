@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">An AI made this function 2 million times as fast, and nobody has to read the new code.<br>
-One of the wrong versions that we planted passes every test. The proof refused it. <a href="examples/README.md#code-that-rewrites-itself">How it went.</a></p>
+One of the wrong versions planted to test it passes every test. The proof refused it. <a href="examples/README.md#code-that-rewrites-itself">How it went.</a></p>
 
 Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
 Go and C into
@@ -37,6 +37,10 @@ port, diff, gate) and of [REA](https://github.com/morluto/rea) and
 [Craft Anything](https://github.com/storytold/craft-anything) (one engine, driven from a CLI,
 an MCP server or an agent skill), rebuilt around the thing that makes Rattle different: a port
 can be proved, and the easiest way for an agent to get a proof to pass is to prove less.
+
+> [!NOTE]
+> Anthropic made Rattle. This tool is a hobby project, built with Claude to explore what Rattle can do. It isn't
+> made or endorsed by Anthropic.
 
 > [!WARNING]
 > Rattle is a research preview, not security audited, and its authors say not to use it to
