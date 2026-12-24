@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "unit": "fly",
+  "signature": "fn fly(cave: &[u8], width: u32, x: u32, y: u32, pushes: &[u8]) -> Option<Vec<(u32, u32)>>",
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/ship.py",
+    "function": "fly"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "36d85597e53b093481a9069bf8ca9b263fd74d5d4716e1382f9f02291dd1284f",
+    "contract": "#[total]\nfn fly(cave: &[u8], width: u32, x: u32, y: u32, pushes: &[u8]) -> Option<Vec<(u32, u32)>>\n    ensures never_crashes { elim result [ | Some path ↦ (length path ≡ length pushes.now) × specs.NeverHits cave.now width x y path × specs.Real x y x y path | None ↦ specs.is_open cave.now width x y x y ≡ false ] }\n    ensures steers { result ≡ specs.fly cave.now width x y pushes.now }\n\n#[total]\nfn steer(cave: &[u8], width: u32, was_x: u32, was_y: u32, x: u32, y: u32, push: u8) -> (u32, u32)\n    ensures steers { result ≡ specs.steer cave.now width was_x was_y x y push }\n    ensures safe { specs.can_stop cave.now width was_x was_y x y ≡ true → specs.Clear cave.now width x y result.0 result.1 × (specs.can_stop cave.now width x y result.0 result.1 ≡ true) × specs.Real was_x was_y x y (result ∷ []) }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nunfoldable pub open_row : (cave : List ℕ) (at count : ℕ) → Bool\nopen_row cave at zero = true\nopen_row cave at (suc count) = eqb (get_or cave at 1) 0 && open_row cave (at + 1) count\nunfoldable pub open_rows : (cave : List ℕ) (width x y count rows : ℕ) → Bool\nopen_rows cave width x y count zero = true\nopen_rows cave width x y count (suc rows) =\n    open_row cave (y * width + x) count && open_rows cave width x (y + 1) count rows\nabbrev pub is_open : (cave : List ℕ) (width ax ay bx by : ℕ) → Bool\nis_open cave width ax ay bx by =\n    leb 2 (min ax bx) && leb 2 (min ay by)\n        && ltb (max ax bx + 2) width && ltb (max ay by + 2) (length cave / width)\n        && ltb (max ay by + 2) (2 ^ 32)\n        && open_rows cave width (min ax bx - 2) (min ay by - 2)\n            (max ax bx - min ax bx + 5) (max ay by - min ay by + 5)\nunfoldable pub Clear : (cave : List ℕ) (width ax ay bx by : ℕ) → Type 0\nClear cave width ax ay bx by =\n    (2 ≤ min ax bx) × (2 ≤ min ay by)\n        × ((x y : ℕ) → min ax bx ≤ x + 2 → x ≤ max ax bx + 2 → min ay by ≤ y + 2 → y ≤ max ay by + 2\n            → (x < width) × (y * width + x < length cave) × (get_or cave (y * width + x) 1 ≡ 0))\nabbrev pub slower : (was now : ℕ) → ℕ\nslower was now = now + (now - (was + 1)) - (was - (now + 1))\nabbrev pub pushed : (was now push : ℕ) → ℕ\npushed was now push = now + now + push - (was + 1)\nabbrev pub speed : (ax ay bx by : ℕ) → ℕ\nspeed ax ay bx by = max (max ax bx - min ax bx) (max ay by - min ay by)\nunfoldable pub brakes : (ticks : ℕ) (cave : List ℕ) (width ax ay bx by : ℕ) → Bool\nbrakes zero cave width ax ay bx by = is_open cave width bx by bx by\nbrakes (suc ticks) cave width ax ay bx by =\n    is_open cave width bx by (slower ax bx) (slower ay by)\n        && brakes ticks cave width bx by (slower ax bx) (slower ay by)\nunfoldable pub can_stop : (cave : List ℕ) (width ax ay bx by : ℕ) → Bool\ncan_stop cave width ax ay bx by = brakes (speed ax ay bx by) cave width ax ay bx by\nunfoldable pub steer : (cave : List ℕ) (width ax ay bx by push : ℕ) → ℕ × ℕ\nsteer cave width ax ay bx by push =\n    let cx = pushed ax bx (push % 3) in\n    let cy = pushed ay by (push / 3 % 3) in\n    cond (is_open cave width bx by cx cy && can_stop cave width bx by cx cy)\n        (cx, cy)\n        (cond (is_open cave width bx by (slower ax bx) (slower ay by)) (slower ax bx, slower ay by) (bx, by))\nunfoldable pub path : (cave : List ℕ) (width ax ay bx by : ℕ) (pushes : List ℕ) → List (ℕ × ℕ)\npath cave width ax ay bx by [] = []\npath cave width ax ay bx by (push ∷ rest) =\n    let next = steer cave width ax ay bx by push in\n    next ∷ path cave width bx by next.0 next.1 rest\nunfoldable pub fly : (cave : List ℕ) (width x y : ℕ) (pushes : List ℕ) → Option (List (ℕ × ℕ))\nfly cave width x y pushes = cond (is_open cave width x y x y) (Some (path cave width x y x y pushes)) None\nunfoldable pub NeverHits : (cave : List ℕ) (width x y : ℕ) (path : List (ℕ × ℕ)) → Type 0\nNeverHits cave width x y [] = Clear cave width x y x y\nNeverHits cave width x y (next ∷ rest) =\n    Clear cave width x y next.0 next.1 × NeverHits cave width next.0 next.1 rest\nunfoldable pub Real : (ax ay bx by : ℕ) (path : List (ℕ × ℕ)) → Type 0\nReal ax ay bx by [] = ⊤\nReal ax ay bx by (c ∷ rest) =\n    (bx + bx ≤ ax + c.0 + 1) × (ax + c.0 ≤ bx + bx + 1)\n        × (by + by ≤ ay + c.1 + 1) × (ay + c.1 ≤ by + by + 1)\n        × Real bx by c.0 c.1 rest\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn fly(cave: &[u8], width: u32, x: u32, y: u32, pushes: &[u8]) -> Option<Vec<(u32, u32)>>\n  original: python `fly`\n  file: ship.py, sha256 17ffd902d84a545cf64be705eb08dbcf5f8ef7f520274eba2fd84ce181e7cfaa\nfn steer(cave: &[u8], width: u32, was_x: u32, was_y: u32, x: u32, y: u32, push: u8) -> (u32, u32)\n  original: python `steer`\n  file: ship.py, sha256 17ffd902d84a545cf64be705eb08dbcf5f8ef7f520274eba2fd84ce181e7cfaa\n",
+    "seal": "ac2e1bc8f784b2266e18c26ecad11150946eb5fe9545e0a49e266c6073dfea0b"
+  },
+  "units": [
+    {
+      "unit": "steer",
+      "signature": "fn steer(cave: &[u8], width: u32, was_x: u32, was_y: u32, x: u32, y: u32, push: u8) -> (u32, u32)",
+      "original": {
+        "lang": "python",
+        "path": "../../originals/ship.py",
+        "function": "steer"
+      }
+    }
+  ]
+}

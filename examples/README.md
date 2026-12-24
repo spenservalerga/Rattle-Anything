@@ -8,6 +8,7 @@
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
 | [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
+| [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, and a thousand pilots who want to crash | the guard **yes**; the pilots and the drawing **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -318,6 +319,52 @@ What isn't proved:
 
 - The speed. It was measured on one machine, on one input.
 - That a version is the fastest there can be. Yours may be faster.
+
+## A ship that nobody can crash
+
+![A thousand ships whose pilots steer at the rock of a cave. Without a guard all of them crash. With a proved guard none does](media/ship.gif)
+
+```sh
+rattle-anything run --release examples/ship/main.rs      # 10 million moves, and counts the crashes
+```
+
+```text
+without the guard: 1000 of 1000 ships crashed in 43 ticks
+with it: 0 of 1000 ships crashed in 10,000 ticks, at 208 ns for each ship and tick
+```
+
+A ship keeps its speed, and a pilot can change it by 1 cell a tick at most. So a fast ship needs a long way to stop, and
+most pilots notice too late. [`steer`](ports/ship-rt/src/lib.rt) stands in between: it lets a push through if the ship
+could still stop after it without touching rock, and brakes if not. The pilots here want to crash. They might as well be
+an AI that nobody trusts: only the guard needs to be right.
+
+Rattle proved, **for every cave, every pilot and every length of flight**, if the ship starts at rest and in the open:
+
+- **No move touches rock.** Not only where the ship is after a tick: the smallest box around it before and after has no
+  rock in it, so nothing on its way does.
+- **It is still a ship.** It never stops at once or jumps, since its speed changes by 1 cell a tick at most, to the sides
+  and up and down. Without that a guard could cheat.
+- **It does what the pilot wants whenever it can.** Without that, a guard that never lets anybody move would do.
+
+Tests can't say this. There are more caves and flights than anybody can try, and 10 million moves without a crash
+are only that.
+
+What it took:
+
+- **The idea fits in a line:** a ship that could stop before a tick can brake in this one, and can still stop after it.
+  The rest, some 600 lines of [proofs](ports/ship-rt/proofs), says that the code does that.
+- **The proof found a mistake in the first version.** In a cave of more than 4,294,967,296 rows, the ship's row wouldn't
+  have fit in its 32 bits. Such a cave takes over 20 GB, so no test had one. The rules now say where a cave ends.
+- **Of 120 small bugs planted in it, the proof refuses 119,** 13 of which every recorded flight misses. The last one isn't
+  a bug: it computes the same.
+
+What isn't proved:
+
+- **The ships fly through one another.** The guard knows about rock that stays where it is, not about other ships.
+- **The world is made of cells and ticks.** A real drone has wind, late sensors and a map that may be wrong. A guard for
+  one would have to say in its contract what it takes for granted about them.
+- [The program](ship/main.rs) that digs the cave, plays the pilots and draws. It looks for crashes with a check of its
+  own.
 
 ## A museum of famous bugs
 

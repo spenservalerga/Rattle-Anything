@@ -1,0 +1,106 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The cave. Outside it, everything counts as rock, and it has at most 2 ^ 32 rows.
+
+-- Whether the `count` cells from `at` on are open.
+unfoldable pub open_row : (cave : List ℕ) (at count : ℕ) → Bool
+open_row cave at zero = true
+open_row cave at (suc count) = eqb (get_or cave at 1) 0 && open_row cave (at + 1) count
+
+-- Whether that is so in each of `rows` rows from row `y` on, from column `x` on.
+unfoldable pub open_rows : (cave : List ℕ) (width x y count rows : ℕ) → Bool
+open_rows cave width x y count zero = true
+open_rows cave width x y count (suc rows) =
+    open_row cave (y * width + x) count && open_rows cave width x (y + 1) count rows
+
+-- Whether the ship can go from `(ax, ay)` to `(bx, by)`. It reaches 2 cells from its middle to each side, and the
+-- smallest box around it in both places has to be in the cave, with no rock in it.
+abbrev pub is_open : (cave : List ℕ) (width ax ay bx by : ℕ) → Bool
+is_open cave width ax ay bx by =
+    leb 2 (min ax bx) && leb 2 (min ay by)
+        && ltb (max ax bx + 2) width && ltb (max ay by + 2) (length cave / width)
+        && ltb (max ay by + 2) (2 ^ 32)
+        && open_rows cave width (min ax bx - 2) (min ay by - 2)
+            (max ax bx - min ax bx + 5) (max ay by - min ay by + 5)
+
+-- The same, said of every cell that the ship can touch on its way: it is in the cave, and it is open.
+unfoldable pub Clear : (cave : List ℕ) (width ax ay bx by : ℕ) → Type 0
+Clear cave width ax ay bx by =
+    (2 ≤ min ax bx) × (2 ≤ min ay by)
+        × ((x y : ℕ) → min ax bx ≤ x + 2 → x ≤ max ax bx + 2 → min ay by ≤ y + 2 → y ≤ max ay by + 2
+            → (x < width) × (y * width + x < length cave) × (get_or cave (y * width + x) 1 ≡ 0))
+
+-- The ship. `a - b` is 0 if `b` is larger, and at 0 the ship is too close to the edge for `is_open`.
+
+-- Where full brakes take it: as far as it came from `was`, less 1.
+abbrev pub slower : (was now : ℕ) → ℕ
+slower was now = now + (now - (was + 1)) - (was - (now + 1))
+
+-- Where a push takes it: as far as it came from `was`, and 1 less for a push of 0 and 1 more for one of 2.
+abbrev pub pushed : (was now push : ℕ) → ℕ
+pushed was now push = now + now + push - (was + 1)
+
+-- How far it came in the last tick, to the sides or up and down, whichever is more. As many ticks take it to rest.
+abbrev pub speed : (ax ay bx by : ℕ) → ℕ
+speed ax ay bx by = max (max ax bx - min ax bx) (max ay by - min ay by)
+
+-- Whether it touches no rock in the next `ticks` ticks if it brakes, nor where it is then.
+unfoldable pub brakes : (ticks : ℕ) (cave : List ℕ) (width ax ay bx by : ℕ) → Bool
+brakes zero cave width ax ay bx by = is_open cave width bx by bx by
+brakes (suc ticks) cave width ax ay bx by =
+    is_open cave width bx by (slower ax bx) (slower ay by)
+        && brakes ticks cave width bx by (slower ax bx) (slower ay by)
+
+-- Whether it can come to rest without touching rock.
+unfoldable pub can_stop : (cave : List ℕ) (width ax ay bx by : ℕ) → Bool
+can_stop cave width ax ay bx by = brakes (speed ax ay bx by) cave width ax ay bx by
+
+-- What the ship does: what the pilot wants, if it could still stop after that. Else it brakes. If even that is no
+-- longer possible, this is where it crashes.
+unfoldable pub steer : (cave : List ℕ) (width ax ay bx by push : ℕ) → ℕ × ℕ
+steer cave width ax ay bx by push =
+    let cx = pushed ax bx (push % 3) in
+    let cy = pushed ay by (push / 3 % 3) in
+    cond (is_open cave width bx by cx cy && can_stop cave width bx by cx cy)
+        (cx, cy)
+        (cond (is_open cave width bx by (slower ax bx) (slower ay by)) (slower ax bx, slower ay by) (bx, by))
+
+-- Where it is after each push.
+unfoldable pub path : (cave : List ℕ) (width ax ay bx by : ℕ) (pushes : List ℕ) → List (ℕ × ℕ)
+path cave width ax ay bx by [] = []
+path cave width ax ay bx by (push ∷ rest) =
+    let next = steer cave width ax ay bx by push in
+    next ∷ path cave width bx by next.0 next.1 rest
+
+-- A flight from rest, if there is room for the ship where it starts.
+unfoldable pub fly : (cave : List ℕ) (width x y : ℕ) (pushes : List ℕ) → Option (List (ℕ × ℕ))
+fly cave width x y pushes = cond (is_open cave width x y x y) (Some (path cave width x y x y pushes)) None
+
+-- What makes a flight a good one, whoever steers.
+
+-- No move of it touches rock.
+unfoldable pub NeverHits : (cave : List ℕ) (width x y : ℕ) (path : List (ℕ × ℕ)) → Type 0
+NeverHits cave width x y [] = Clear cave width x y x y
+NeverHits cave width x y (next ∷ rest) =
+    Clear cave width x y next.0 next.1 × NeverHits cave width next.0 next.1 rest
+
+-- The ship moves as far as in the last tick, or 1 cell more or less, to the sides and up and down.
+unfoldable pub Real : (ax ay bx by : ℕ) (path : List (ℕ × ℕ)) → Type 0
+Real ax ay bx by [] = ⊤
+Real ax ay bx by (c ∷ rest) =
+    (bx + bx ≤ ax + c.0 + 1) × (ax + c.0 ≤ bx + bx + 1)
+        × (by + by ≤ ay + c.1 + 1) × (ay + c.1 ≤ by + by + 1)
+        × Real bx by c.0 c.1 rest

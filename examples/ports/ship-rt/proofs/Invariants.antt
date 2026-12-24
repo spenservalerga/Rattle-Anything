@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use can_stop-given, fly-given, is_open-given
+use Rattle.port.specs as specs
+
+-- The cells before `y`, and before `x` in this row, are open: what is left to look at decides.
+abbrev pub is_open {𝓁} : is_open-given {𝓁, _}
+is_open = record {
+  loop-y = λ now. (now.top ≤ now.y + 2) × (now.y ≤ now.bottom + 3)
+    × (specs.open_rows now.cave.now now.width (now.left - 2) (now.top - 2)
+            (now.right - now.left + 5) (now.bottom - now.top + 5)
+        ≡ specs.open_rows now.cave.now now.width (now.left - 2) now.y
+            (now.right - now.left + 5) (now.bottom + 3 - now.y));
+  loop-y-measure = λ now. now.bottom + 3 - now.y;
+  loop-x = λ now. (now.left ≤ now.x + 2) × (now.x ≤ now.right + 3)
+    × (specs.open_row now.cave.now (now.y * now.width + (now.left - 2)) (now.right - now.left + 5)
+        ≡ specs.open_row now.cave.now (now.y * now.width + now.x) (now.right + 3 - now.x));
+  loop-x-measure = λ now. now.right + 3 - now.x;
+}
+
+abbrev pub can_stop {𝓁} : can_stop-given {𝓁, _}
+can_stop = record {
+  loop-was_x = λ now. (now.was_x < 2 ^ 38) × (now.was_y < 2 ^ 38) × (now.x < 2 ^ 38) × (now.y < 2 ^ 38)
+    × (specs.can_stop now.cave.now now.width now.args.was_x now.args.was_y now.args.x now.args.y
+        ≡ specs.can_stop now.cave.now now.width now.was_x now.was_y now.x now.y);
+  loop-was_x-measure = λ now. specs.speed now.was_x now.was_y now.x now.y;
+}
+
+-- The ship can still stop, and what is flown and what is left is the whole flight.
+abbrev pub fly {𝓁} : fly-given {𝓁, _}
+fly = record {
+  loop-push = λ now. (specs.can_stop now.cave.now now.width now.was_x now.was_y now.x now.y ≡ true)
+    × (now.path ++ specs.path now.cave.now now.width now.was_x now.was_y now.x now.y now.push-iterator
+        ≡ specs.path now.cave.now now.width now.args.x now.args.y now.args.x now.args.y now.pushes.now);
+}

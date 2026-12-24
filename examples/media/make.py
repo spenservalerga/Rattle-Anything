@@ -479,6 +479,53 @@ def primes(tool, work):
     print(f"primes.png: {(HERE / 'primes.png').stat().st_size // 1024} KB")
 
 
+def ship_frames(tool, work, before, after):
+    """A thousand ships whose pilots want to crash: `before` ticks without the guard and `after` with it."""
+    program = work / "ship"
+    run(tool, "build", "--release", EXAMPLES / "ship/main.rs", "-o", program)
+    p = subprocess.Popen(
+        [program, "--ppm", str(before), str(after)], stdout=subprocess.PIPE, stderr=open(work / "crashes", "w")
+    )
+    w, h, bar = 1280, 720, 150
+    title, label, count = font(40, bold=True), font(27), font(56, bold=True)
+    for n in range(2 * (before + after)):
+        head = b"".join(p.stdout.readline() for _ in range(3))
+        assert head == b"P6\n1280 720\n255\n", head
+        f = Image.new("RGB", (w, h + bar), BACK)
+        f.paste(Image.frombytes("RGB", (w, h), p.stdout.read(w * h * 3)), (0, bar))
+        d = ImageDraw.Draw(f)
+        guarded = n >= 2 * before
+        crashes = int((work / "crashes").read_text().split()[n])
+        if guarded:
+            d.text((32, 30), "The same pilots, with a proved guard", INK, title)
+            d.text((32, 90), "It lets a push through only if the ship could still stop.", DIM, label)
+        else:
+            d.text((32, 30), "1,000 pilots who want to crash", INK, title)
+            d.text((32, 90), "Nothing holds them back.", DIM, label)
+        colour = GREEN if guarded else RED
+        text = f"{crashes:,}"
+        d.text((w - 32 - count.getlength(text), 24), text, colour, count)
+        d.text((w - 32 - label.getlength("crashed"), 94), "crashed", DIM, label)
+        yield f
+    assert p.wait() == 0
+
+
+def ship(tool, work):
+    # One picture for each tick, small enough for a page.
+    frames = [f.resize((480, 326), Image.Resampling.LANCZOS) for f in ship_frames(tool, work, 45, 36)][1::2]
+    times = [70] * 44 + [1000] + [70] * 35 + [1500]
+    # The cave, and each light in steps from its dark, so that the red of a crash isn't lost among the ships.
+    colours = [(24, 21, 34), (34, 29, 48), (44, 36, 62), (59, 48, 80), (69, 56, 92), (110, 90, 134), (148, 122, 176)]
+    for light in ((255, 110, 60), (255, 220, 90), (172, 205, 172), (90, 190, 255)):
+        colours += [tuple(b + (c - b) * k // 6 for c, b in zip(light, (11, 13, 24))) for k in range(7)]
+    for ink in (INK, DIM, GREEN, RED):
+        ink, back = ImageColor.getrgb(ink), ImageColor.getrgb(BACK)
+        colours += [tuple(b + (c - b) * k // 4 for c, b in zip(ink, back)) for k in range(5)]
+    palette = Image.new("P", (1, 1))
+    palette.putpalette([c for colour in colours for c in colour])
+    save_gif(HERE / "ship.gif", frames, times, palette)
+
+
 def human(seconds):
     for unit, size in (("s", 1), ("ms", 1e-3), ("µs", 1e-6)):
         if seconds >= size:
@@ -507,6 +554,7 @@ PICTURES = {
     "torn": torn,
     "primes": primes,
     "snake": snake,
+    "ship": ship,
 }
 
 
