@@ -1989,6 +1989,16 @@ fn bugs_in_go_that_no_answer_shows() {
     assert_eq!((kinds[0].0.as_str(), kinds[0].1), ("wraps", 6), "{said}");
     assert!(said.contains("as int32"), "{said}");
 
+    // Only the largest number does it, in a list.
+    let next =
+        "package shop\n\nfunc Next(xs []int32) {\n\tfor i := range xs {\n\t\txs[i]++\n\t}\n}\n";
+    let (json, said) = bugs_of("next.go", next, "Next");
+    assert_eq!(
+        self::kinds(&json),
+        [found("wraps", 5, "next([2147483647])")],
+        "{said}"
+    );
+
     // A panic of its own, and arithmetic that means to wrap around, over two lines.
     let pick = "package shop\n\nfunc Pick(k uint8) uint8 {\n\tif k == 9 {\n\t\tpanic(\"nine\")\n\t}\n\treturn (k + 1) *\n\t\t2\n}\n";
     let (json, said) = bugs_of("pick.go", pick, "Pick");

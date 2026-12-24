@@ -177,6 +177,7 @@ pub fn bugs(project: &Project, count: usize, seed: u64, given: Option<&Path>) ->
         ));
     } else {
         let opts = check::gen_options(project);
+        all.extend(inputs::edges_in_lists(&sig, &opts));
         // Other inputs than the recording's, which started from the same edges.
         all.extend(inputs::generate(&sig, count, seed, &opts));
         all.extend(inputs::generate(&sig, count, seed.wrapping_add(1), &opts));

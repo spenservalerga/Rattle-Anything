@@ -588,6 +588,34 @@ pub fn generate(sig: &Signature, count: usize, seed: u64, opts: &Options) -> Vec
     out
 }
 
+/// Lists with each edge of their elements inside, which `generate` leaves to chance: alone, twice, and before
+/// and after a plain one. Every other argument is as plain as it gets.
+pub fn edges_in_lists(sig: &Signature, opts: &Options) -> Vec<Vec<Value>> {
+    let plain: Vec<Value> = sig
+        .params
+        .iter()
+        .map(|p| edge_values(&p.ty, opts).swap_remove(0))
+        .collect();
+    let mut out = Vec::new();
+    for (i, p) in sig.params.iter().enumerate() {
+        let mut ty = &p.ty;
+        while let Ty::Ref(t) | Ty::Option(t) = ty {
+            ty = t;
+        }
+        let Ty::List { elem, .. } = ty else { continue };
+        let edges = edge_values(elem, opts);
+        for x in &edges {
+            let one = &edges[1.min(edges.len() - 1)];
+            for list in [vec![x], vec![x, x], vec![x, one], vec![one, x]] {
+                let mut args = plain.clone();
+                args[i] = Value::Array(list.into_iter().cloned().collect());
+                out.push(args);
+            }
+        }
+    }
+    out
+}
+
 /// Small changes to recorded inputs: one argument nudged at a time.
 pub fn perturb(
     sig: &Signature,
