@@ -94,6 +94,10 @@ grep -q 'proved, but not faster' "$work/improve.log" || fail "improve refused it
 cmp "$port/src/lib.rt" "$port/versions/4/src/lib.rt" || fail "improve didn't put version 4 back"
 (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 
+# A row that is cut to 32 bits, which no cave under 20 GB shows. The first version made much the same mistake.
+check ship-rt 's/^    if left < 2 /    let bottom = bottom as u32 as u64;\n&/' 'the other has `known.bottom.result` (found)'
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # The contract of the search lets it return any of several equal places, and the gate finds that by itself.

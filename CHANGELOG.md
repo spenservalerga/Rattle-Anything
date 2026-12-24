@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A ship that nobody can crash, proved.** `examples/ports/ship-rt` stands between a pilot and a ship, and Rattle checked
+  that the ship never touches rock, whatever the cave and whatever the pilot does. In `examples/ship` a thousand
+  pilots try.
+
 ## 0.9.0 (2026-12-24)
 
 ### Added

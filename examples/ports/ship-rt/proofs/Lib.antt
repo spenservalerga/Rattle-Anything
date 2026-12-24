@@ -1,0 +1,275 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.needs use
+    can_stop-loop-was_x-preserved-goal, can_stop-returns-goal, can_stop-returns-then-not-is_open-goal,
+    fly-loop-push-init-goal, fly-loop-push-preserved-goal, 
+    fly-returns-clause-never_crashes-goal, fly-returns-clause-steers-goal, fly-returns-then-not-is_open-clause-steers-goal,
+    is_open-loop-x-preserved-goal, is_open-loop-y-preserved-goal, is_open-returns-goal,
+    is_open-returns-then-cave-ne0-goal, steer-cast-result-then-can_stop-goal, steer-cast-result-then-is_open-2-goal,
+    steer-returns-clause-safe-goal, steer-returns-then-can_stop-clause-safe-goal,
+    steer-returns-clause-steers-goal,
+    steer-returns-then-can_stop-clause-steers-goal
+from Rattle.port.crate.proofs.Ship use
+    Good, at-rest, box-is, cell-is, one-tick, open-edges, path-good, path-next, row-done, row-next, rows-done, rows-next,
+    steer-brakes, steer-goes, steer-good, stop-rest
+from Rattle.port.specs use NeverHits, Real, can_stop, fly, is_open, open_row, open_rows, path, speed, steer
+
+pub mod Ship
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- `is_open`: what the loops have seen is open, so what is left decides.
+
+pub is_open-returns-then-cave-ne0 {𝓁} : is_open-returns-then-cave-ne0-goal {𝓁}
+is_open-returns-then-cave-ne0 known =
+    let cave = known.args.cave.now in
+    let width = known.args.width in
+    let left = known.min-left.result in
+    let right = known.max-right.result in
+    let bottom = known.max-bottom.result in
+    let y = known.loop-y.y in
+    let x = known.loop-x.x in
+    let box = box-is cave width known.args.ax known.args.ay known.args.bx known.args.by left right known.min-top.result
+            bottom known.min-left.ensures.value known.max-right.ensures.value known.min-top.ensures.value
+            known.max-bottom.ensures.value known.if-left-lt2.is known.if-top-lt2.is known.if-right-width.is
+            (subst (λ n. bottom + 2 < n / width) known.len.ensures.value known.if-bottom-len.is) known.if-bottom-ge4294967296.is in
+    let row = rows-next cave width (left - 2) y (right - left + 5) (bottom + 3) (omega (known.loop-y-test.is)) in
+    let next = row-next cave (y * width) x (right + 3) (omega (known.loop-x-test.is)) in
+    let cell = cell-is cave (known.row.result + x) known.element-cave.value known.element-cave.is in
+    let there : get_or cave (y * width + x) 1 ≡ known.element-cave.value =
+        ap (λ row. get_or cave (row + x) 1) (sym known.row.is) ∙ cell in
+    let shut : open_row cave (y * width + x) (right + 3 - x) ≡ false = grind (next, there, known.if-cave-ne0.is) in
+    let row_shut = known.loop-x.invariant.2 ∙ shut in
+    let rows_shut : open_rows cave width (left - 2) y (right - left + 5) (bottom + 3 - y) ≡ false =
+        row ∙ ap (λ open_. open_ && open_rows cave width (left - 2) (y + 1) (right - left + 5) (bottom + 3 - (y + 1)))
+          row_shut in
+    sym (box ∙ known.loop-y.invariant.2 ∙ rows_shut)
+
+pub is_open-loop-x-preserved {𝓁} : is_open-loop-x-preserved-goal {𝓁}
+is_open-loop-x-preserved known =
+    let cave = known.args.cave.now in
+    let width = known.args.width in
+    let right = known.max-right.result in
+    let y = known.loop-y.y in
+    let x = known.loop-x.x in
+    let next = row-next cave (y * width) x (right + 3) (omega (known.loop-x-test.is)) in
+    let cell = cell-is cave (known.row.result + x) known.element-cave.value known.element-cave.is in
+    let there : get_or cave (y * width + x) 1 ≡ 0 =
+        ap (λ row. get_or cave (row + x) 1) (sym known.row.is) ∙ cell ∙ known.if-cave-ne0.is in
+    let on : open_row cave (y * width + x) (right + 3 - x)
+            ≡ open_row cave (y * width + (x + 1)) (right + 3 - (x + 1)) = grind (next, there) in
+    (omega (known.loop-x.invariant.0, known.x-2.is), omega (known.loop-x-test.is, known.x-2.is),
+      known.loop-x.invariant.2 ∙ on
+        ∙ ap (λ x. open_row cave (y * width + x) (right + 3 - x)) (sym known.x-2.is))
+
+pub is_open-loop-y-preserved {𝓁} : is_open-loop-y-preserved-goal {𝓁}
+is_open-loop-y-preserved known =
+    let cave = known.args.cave.now in
+    let width = known.args.width in
+    let left = known.min-left.result in
+    let right = known.max-right.result in
+    let bottom = known.max-bottom.result in
+    let y = known.loop-y.y in
+    let x = known.loop-x.x in
+    let row = rows-next cave width (left - 2) y (right - left + 5) (bottom + 3) (omega (known.loop-y-test.is)) in
+    let whole = known.loop-x.invariant.2
+        ∙ row-done cave (y * width + x) (right + 3 - x) (omega (known.loop-x-test.is)) in
+    let on : open_rows cave width (left - 2) y (right - left + 5) (bottom + 3 - y)
+            ≡ open_rows cave width (left - 2) (y + 1) (right - left + 5) (bottom + 3 - (y + 1)) =
+        row ∙ ap (λ open_. open_ && open_rows cave width (left - 2) (y + 1) (right - left + 5) (bottom + 3 - (y + 1)))
+          whole in
+    (omega (known.loop-y.invariant.0, known.y-2.is), omega (known.loop-y-test.is, known.y-2.is),
+      known.loop-y.invariant.2 ∙ on
+        ∙ ap (λ y. open_rows cave width (left - 2) y (right - left + 5) (bottom + 3 - y)) (sym known.y-2.is))
+
+pub is_open-returns {𝓁} : is_open-returns-goal {𝓁}
+is_open-returns known =
+    let cave = known.args.cave.now in
+    let width = known.args.width in
+    let left = known.min-left.result in
+    let right = known.max-right.result in
+    let bottom = known.max-bottom.result in
+    let y = known.loop-y.y in
+    let box = box-is cave width known.args.ax known.args.ay known.args.bx known.args.by left right known.min-top.result
+            bottom known.min-left.ensures.value known.max-right.ensures.value known.min-top.ensures.value
+            known.max-bottom.ensures.value known.if-left-lt2.is known.if-top-lt2.is known.if-right-width.is
+            (subst (λ n. bottom + 2 < n / width) known.len.ensures.value known.if-bottom-len.is) known.if-bottom-ge4294967296.is in
+    sym (box ∙ known.loop-y.invariant.2
+      ∙ rows-done cave width (left - 2) y (right - left + 5) (bottom + 3 - y) (omega (known.loop-y-test.is)))
+
+-- `can_stop`: each turn of the loop is one tick.
+
+moves : (ax ay bx by : ℕ) → (ax ≢ bx) ⊎ (ay ≢ by) → 1 ≤ speed ax ay bx by
+moves ax ay bx by (inl x) = omega (x)
+moves ax ay bx by (inr y) = omega (y)
+
+pub can_stop-returns-then-not-is_open {𝓁} : can_stop-returns-then-not-is_open-goal {𝓁}
+can_stop-returns-then-not-is_open known =
+    let cave = known.args.cave.now in
+    let ship = known.loop-was_x in
+    let moving : 1 ≤ speed ship.was_x ship.was_y ship.x ship.y = elim known.after-if-was_x-x-2.branch [
+        | inl way ↦ moves _ _ _ _ (inl way.if-was_x-x.is)
+        | inr way ↦ moves _ _ _ _ (inr way.if-was_y-y.is)
+      ] in
+    let tick = one-tick cave known.args.width ship.was_x ship.was_y ship.x ship.y known.slower-next_x.result
+            known.slower-next_y.result moving known.slower-next_x.ensures.value known.slower-next_y.ensures.value in
+    let shut = sym known.is_open.ensures.value ∙ known.if-not-is_open.is in
+    sym (ship.invariant.4 ∙ tick
+      ∙ ap (λ open_. open_ && can_stop cave known.args.width ship.x ship.y known.slower-next_x.result
+          known.slower-next_y.result) shut)
+
+pub can_stop-loop-was_x-preserved {𝓁} : can_stop-loop-was_x-preserved-goal {𝓁}
+can_stop-loop-was_x-preserved known =
+    let cave = known.args.cave.now in
+    let ship = known.loop-was_x in
+    let moving : 1 ≤ speed ship.was_x ship.was_y ship.x ship.y = elim known.after-if-was_x-x-2.branch [
+        | inl way ↦ moves _ _ _ _ (inl way.if-was_x-x.is)
+        | inr way ↦ moves _ _ _ _ (inr way.if-was_y-y.is)
+      ] in
+    let tick = one-tick cave known.args.width ship.was_x ship.was_y ship.x ship.y known.slower-next_x.result
+            known.slower-next_y.result moving known.slower-next_x.ensures.value known.slower-next_y.ensures.value in
+    let room = sym known.is_open.ensures.value ∙ known.if-not-is_open.is in
+    let inside = open-edges cave known.args.width ship.x ship.y known.slower-next_x.result
+            known.slower-next_y.result room in
+    (ship.invariant.2, ship.invariant.3, omega (inside.2, known.requires.4), omega (inside.4),
+      ship.invariant.4 ∙ tick
+        ∙ ap (λ open_. open_ && can_stop cave known.args.width ship.x ship.y known.slower-next_x.result
+            known.slower-next_y.result) room)
+
+pub can_stop-returns {𝓁} : can_stop-returns-goal {𝓁}
+can_stop-returns known =
+    let ship = known.loop-was_x in
+    let still : speed ship.was_x ship.was_y ship.x ship.y ≡ 0 = omega (known.if-was_x-x.is, known.if-was_y-y.is) in
+    known.is_open-2.ensures.value
+      ∙ sym (ship.invariant.4 ∙ stop-rest known.args.cave.now known.args.width ship.was_x ship.was_y ship.x ship.y still)
+
+-- `steer`: what the code returns is what the contract says, and `steer-good` is about that.
+
+pub steer-cast-result-then-can_stop {𝓁} : steer-cast-result-then-can_stop-goal {𝓁}
+steer-cast-result-then-can_stop known =
+    omega ((open-edges known.args.cave.now known.width.result known.x.result known.y.result known.pushed-next_x.result
+      known.pushed-next_y.result (sym known.is_open.ensures.value ∙ known.if-is_open.is)).4)
+
+pub steer-cast-result-then-is_open-2 {𝓁} : steer-cast-result-then-is_open-2-goal {𝓁}
+steer-cast-result-then-is_open-2 known =
+    omega ((open-edges known.args.cave.now known.width.result known.x.result known.y.result known.slower-next_x.result
+      known.slower-next_y.result (sym known.is_open-2.ensures.value ∙ known.if-is_open-2.is)).4)
+
+pub steer-returns-then-can_stop-clause-steers {𝓁} : steer-returns-then-can_stop-clause-steers-goal {𝓁}
+steer-returns-then-can_stop-clause-steers known =
+    let cave = known.args.cave.now in
+    let room = sym known.is_open.ensures.value ∙ known.if-is_open.is in
+    let stops = sym known.can_stop.ensures.value ∙ known.if-can_stop.is in
+    sym (steer-goes cave known.width.result known.was_x.result known.was_y.result known.x.result known.y.result
+        known.push.result known.pushed-next_x.result known.pushed-next_y.result known.pushed-next_x.ensures.value
+        known.pushed-next_y.ensures.value (ap (λ a. a && can_stop cave known.width.result known.x.result known.y.result
+          known.pushed-next_x.result known.pushed-next_y.result) room ∙ stops))
+      ∙ (λ t. steer cave (known.width.is t) (known.was_x.is t) (known.was_y.is t) (known.x.is t) (known.y.is t)
+        (known.push.is t))
+
+pub steer-returns-clause-steers {𝓁} : steer-returns-clause-steers-goal {𝓁}
+steer-returns-clause-steers known =
+    let cave = known.args.cave.now in
+    let blocked : (is_open cave known.width.result known.x.result known.y.result known.pushed-next_x.result
+            known.pushed-next_y.result
+          && can_stop cave known.width.result known.x.result known.y.result known.pushed-next_x.result
+            known.pushed-next_y.result) ≡ false = elim known.not-then-is_open.branch [
+        | inl way ↦ ap (λ a. a && can_stop cave known.width.result known.x.result known.y.result
+            known.pushed-next_x.result known.pushed-next_y.result)
+            (sym known.is_open.ensures.value ∙ way.if-is_open.is)
+        | inr way ↦ ap (λ a. a && can_stop cave known.width.result known.x.result known.y.result
+            known.pushed-next_x.result known.pushed-next_y.result)
+            (sym known.is_open.ensures.value ∙ way.if-is_open.is)
+              ∙ sym way.can_stop.ensures.value ∙ way.if-can_stop.is
+      ] in
+    let goes : known.if-is_open-2.value ≡ cond known.is_open-2.result (known.slower-next_x.result, known.slower-next_y.result)
+            (known.x.result, known.y.result) = elim known.if-is_open-2.branch [
+        | inl way ↦ way.value-is ∙ sym (ap (λ room. cond room (known.slower-next_x.result, known.slower-next_y.result)
+            (known.x.result, known.y.result)) way.if-is_open-2.is)
+        | inr way ↦ way.value-is ∙ sym (ap (λ room. cond room (known.slower-next_x.result, known.slower-next_y.result)
+            (known.x.result, known.y.result)) way.if-is_open-2.is)
+      ] in
+    goes
+      ∙ sym (steer-brakes cave known.width.result known.was_x.result known.was_y.result known.x.result known.y.result
+        known.push.result known.pushed-next_x.result known.pushed-next_y.result known.slower-next_x.result
+        known.slower-next_y.result known.is_open-2.result known.pushed-next_x.ensures.value
+        known.pushed-next_y.ensures.value blocked known.slower-next_x.ensures.value known.slower-next_y.ensures.value
+        known.is_open-2.ensures.value)
+      ∙ (λ t. steer cave (known.width.is t) (known.was_x.is t) (known.was_y.is t) (known.x.is t) (known.y.is t)
+        (known.push.is t))
+
+pub steer-returns-then-can_stop-clause-safe {𝓁} : steer-returns-then-can_stop-clause-safe-goal {𝓁}
+steer-returns-then-can_stop-clause-safe known = λ can.
+    subst (Good known.args.cave.now known.args.width known.args.was_x known.args.was_y known.args.x known.args.y)
+      (sym (steer-returns-then-can_stop-clause-steers known))
+      (steer-good known.args.cave.now known.args.width known.args.was_x known.args.was_y known.args.x known.args.y
+        known.args.push can)
+
+pub steer-returns-clause-safe {𝓁} : steer-returns-clause-safe-goal {𝓁}
+steer-returns-clause-safe known = λ can.
+    subst (Good known.args.cave.now known.args.width known.args.was_x known.args.was_y known.args.x known.args.y)
+      (sym (steer-returns-clause-steers known))
+      (steer-good known.args.cave.now known.args.width known.args.was_x known.args.was_y known.args.x known.args.y
+        known.args.push can)
+
+-- `fly`.
+
+pub fly-returns-then-not-is_open-clause-steers {𝓁} : fly-returns-then-not-is_open-clause-steers-goal {𝓁}
+unfolding fly
+fly-returns-then-not-is_open-clause-steers known =
+    sym (ap (λ room. cond room (Some (path known.args.cave.now known.args.width known.args.x known.args.y known.args.x
+        known.args.y known.args.pushes.now)) None) (sym known.is_open.ensures.value ∙ known.if-not-is_open.is))
+
+pub fly-loop-push-init {𝓁} : fly-loop-push-init-goal {𝓁}
+fly-loop-push-init known =
+    let can = at-rest known.args.cave.now known.args.width known.args.x known.args.y
+            (sym known.is_open.ensures.value ∙ known.if-not-is_open.is) in
+    (can, grind (known.with_capacity-path.ensures.value, known.into_iter.ensures.value))
+
+pub fly-loop-push-preserved {𝓁} : fly-loop-push-preserved-goal {𝓁}
+fly-loop-push-preserved known =
+    let cave = known.args.cave.now in
+    let ship = known.loop-push in
+    let good = known.steer-next.ensures.safe ship.invariant.0 in
+    let on = path-next cave known.args.width ship.was_x ship.was_y ship.x ship.y known.in-Some.field-0.now
+            known.borrow-next.new known.steer-next.result known.steer-next.ensures.steers in
+    (good.1,
+      grind (ship.invariant.1, on, known.push.ensures.value, known.next.ensures.value, known.in-Some.is, append_assoc))
+
+-- When no push is left, all of the flight is flown.
+
+pub fly-returns-clause-steers {𝓁} : fly-returns-clause-steers-goal {𝓁}
+unfolding fly path
+fly-returns-clause-steers known =
+    let args = known.args in
+    let whole : known.loop-push.path ≡ path args.cave.now args.width args.x args.y args.x args.y args.pushes.now =
+        grind (known.loop-push.invariant.1, known.next.ensures.value, known.in-None.is, append-nil) in
+    ap Some whole
+      ∙ sym (ap (λ room. cond room (Some (path args.cave.now args.width args.x args.y args.x args.y args.pushes.now)) None)
+        (sym known.is_open.ensures.value ∙ known.if-not-is_open.is))
+
+pub fly-returns-clause-never_crashes {𝓁} : fly-returns-clause-never_crashes-goal {𝓁}
+unfolding path
+fly-returns-clause-never_crashes known =
+    let args = known.args in
+    let whole : known.loop-push.path ≡ path args.cave.now args.width args.x args.y args.x args.y args.pushes.now =
+        grind (known.loop-push.invariant.1, known.next.ensures.value, known.in-None.is, append-nil) in
+    subst (λ (list : List (ℕ × ℕ)). (length list ≡ length args.pushes.now)
+        × NeverHits args.cave.now args.width args.x args.y list × Real args.x args.y args.x args.y list) (sym whole)
+      (path-good args.cave.now args.width args.x args.y args.x args.y args.pushes.now
+        (at-rest args.cave.now args.width args.x args.y (sym known.is_open.ensures.value ∙ known.if-not-is_open.is)))

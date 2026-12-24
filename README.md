@@ -3,11 +3,11 @@
 <p align="center"><b>Port code to Rattle, and prove it.</b></p>
 
 <p align="center">
-  <img src="examples/media/primes.png" width="840" alt="Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test.">
+  <img src="examples/media/ship.gif" width="720" alt="A thousand ships whose pilots steer at the rock of a cave. Without a guard all of them crash. With a proved guard none does.">
 </p>
 
-<p align="center">An AI made this function 2 million times as fast, and nobody has to read the new code.<br>
-One of the wrong versions planted to test it passes every test. The proof refused it. <a href="examples/README.md#code-that-rewrites-itself">How it went.</a></p>
+<p align="center">1,000 pilots who want to crash. Without the guard they all do, within seconds. With it nobody can,<br>
+in any cave, however they steer: that is proved. <a href="examples/README.md#a-ship-that-nobody-can-crash">How it works.</a></p>
 
 Rattle Anything moves functions and whole programs from Python, TypeScript/JavaScript, Rust,
 Go and C into
@@ -19,7 +19,9 @@ reviewed.
 
 Some of [the examples](examples/README.md), each proved for every input and not only the ones tried:
 
-- [Code that rewrites itself](examples/README.md#code-that-rewrites-itself), the chart above.
+- [A ship that nobody can crash](examples/README.md#a-ship-that-nobody-can-crash), above.
+- [Code that rewrites itself](examples/README.md#code-that-rewrites-itself): an AI made a function 2 million times as fast,
+  and nobody has to read the new code.
 - [A QR code maker](examples/README.md#a-qr-code-maker), and a reader that still gets the text back when part of the code
   is torn out.
 - [A museum of famous bugs](examples/README.md#a-museum-of-famous-bugs), such as Heartbleed, each refused by the proof.
@@ -562,6 +564,9 @@ Version 0.9. What has been run:
   - `count_primes`, shipped as `examples/ports/primes-rt` with each of its four versions, which `improve` kept, and the
     three tries that it refused. `mutate --runner rattle --proofs --max 40` plants 40 of 50 mutants in the fastest.
     The proofs refuse them all, 8 of which the cases miss.
+  - `steer` and `fly`, shipped as `examples/ports/ship-rt`: no ship that `steer` guides touches rock, for every cave,
+    pilot and length of flight. The proof is some 600 lines. `mutate --runner rattle --proofs --max 60` plants 60 of some 70
+    mutants in each. The proofs refuse 119 of the 120, 13 of which the cases miss, and the last is the same function.
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
