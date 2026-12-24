@@ -266,6 +266,9 @@ pub fn program_harness(cmd: &[String], shape: crate::program::Shape) -> Result<H
     if shape.errors {
         args.push("--errors".into());
     }
+    if shape.files {
+        args.push("--files".into());
+    }
     args.push("--".into());
     args.extend(cmd.iter().cloned());
     let mut h = Harness::new(exe.display().to_string(), args);

@@ -459,7 +459,26 @@ calls that Rattle's standard library describes, with a contract and a proof that
 
 If a read or a write fails, it exits with 74, as it does when a program of text gets bytes that aren't UTF-8.
 The proof doesn't say that the program ends, since its input may never end. What the system calls do is taken
-on trust. [`wc`, proved this way.](examples/README.md#a-whole-program)
+on trust. [`wc` and `grep`, proved this way.](examples/README.md#a-whole-program)
+
+**A program that reads files** takes `--files`. Name them in the argument lists, and each case has a folder with files of
+those names in it, some of them missing or folders themselves:
+
+```sh
+rattle-anything bridge grep.py --files --args "the a.txt b.txt" --args "-v the -" --level correct
+```
+
+The port has two functions. The first says which files the program reads, by its arguments alone, and the second gets
+them, in that order, each with what it holds or with Linux's number for why it can't be read:
+
+```rust
+fn grep_files(args: &[Vec<u8>]) -> Vec<Vec<u8>>
+fn grep(files: &[(Vec<u8>, Result<Vec<u8>, u16>)], args: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, u8)
+```
+
+`-` is stdin. The shell opens, reads and closes the files, and at L3 Rattle proves that it reads just those, whole and in
+order, for reading only. It reads them all before it prints anything, holds them in memory, and doesn't write to files.
+Neither function takes a `requires`: anyone can run a program on any file.
 
 ### Several functions in one crate
 
@@ -584,6 +603,10 @@ Version 0.9. What has been run:
     `i32`; they pass as `usize`, with a loop invariant that bounds them by the input's length.
   - `wc` again as a whole program at L3, shipped as `examples/ports/wc-rt`: Rattle proved it from the bytes that it
     reads to those that it prints, on stdout and stderr. All 400 recorded runs match, 97 of them on input that is not UTF-8.
+  - `grep -F` as a whole program at L3, shipped as `examples/ports/grep-rt`: Rattle proved that it reads the files that
+    its arguments name, just those and whole, and prints what the spec says of them. All 200 recorded runs match.
+    `mutate --runner rattle --proofs --max 60` plants all 60 mutants there are. Five don't compile, and the proofs refuse
+    the other 55, 6 of which the cases miss.
   - four functions of Go's `unicode/utf8`, ported as written, as one crate, shipped as
     `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against
     specs written from Unicode's rules rather than from the code. `AppendRune` copies a slice
@@ -649,9 +672,12 @@ What hasn't, yet:
 - **Larger proofs.** Twenty-four functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
   version of it, two that pack and unpack recordings of it, three
-  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and one whole program, a small `wc`. No library has been proved whole, nor a program longer than about a hundred lines.
+  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and two
+  whole programs, a small `wc` and a small `grep -F`. No library has been proved whole, nor a program longer
+  than about two hundred lines.
 
-Known limits: a whole program reads stdin and its arguments, and no files that they name, and it prints once it has read everything.
+Known limits: a whole program reads stdin and the files that its arguments name, not files that other files name. It writes no
+files, and prints once it has read everything.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
 generics) and `()`, for free functions and methods; `&mut` parameters are compared by their

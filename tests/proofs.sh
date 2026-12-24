@@ -122,6 +122,29 @@ grep -q 'shell/wc/src/main.rt.*not the generated file' "$work/lint.log" || fail 
 "$tool" bridge --refresh "$port"
 (cd "$port" && bazel build //shell/wc:wc && bazel clean --expunge) > /dev/null 2>&1 || fail "the shell doesn't build once it is as generated"
 
+# A limit on lines that no test comes near.
+check grep-rt 's/^    let mut at: usize = 0;$/    if line.len() > 65536 { return false; }\n&/' 'goal returns-then-len-gt65536'
+grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+grep -q '^pass  program .* Rattle proved it. The whole program: when it exits, it has read all of the files' "$work/right.log" || fail "the gate doesn't say that the whole program is proved"
+echo "== grep-rt with a bug in its shell: a file that can't be read to its end looks whole"
+"$tool" bridge --refresh "$port"
+shell=$port/shell/grep/src/main.rt
+cp "$shell" "$work/main.rt"
+sed -i 's/Err(Errno(error)) => return Err(error),/Err(Errno(_)) => return Ok(bytes),/' "$shell"
+! cmp -s "$shell" "$work/main.rt" || fail "the bug wasn't planted: has the shell changed?"
+! (cd "$port" && bazel build //shell/grep:grep) > "$work/shell.log" 2>&1 || fail "Rattle built the shell with a bug"
+cat "$work/shell.log"
+grep -q 'HasReadAll known.args.file' "$work/shell.log" || fail "the shell's build failed for another reason than the bug"
+echo "== grep-rt with a weaker contract: the shell is still proved, and says less"
+sed -i '/^    ensures { result ≡ specs.grep files.now args.now }$/d' "$port/src/lib.rt"
+sed -i 's/"level": "correct"/"level": "panic-free"/' "$port/rattle-anything.json"
+"$tool" bridge --refresh "$port"
+! grep -q 'proved = False' "$port/shell/grep/BUILD.bazel" || fail "the shell isn't proved"
+"$tool" diff "$port" --runner rattle | tee "$work/weak.log"
+grep -q 'through the built program (shell/grep): 200/200 match' "$work/weak.log" || fail "the shell doesn't build with a weaker contract"
+(cd "$port" && bazel clean --expunge) > /dev/null 2>&1
+
 check museum-rt 's/let middle = .*/let middle = (low + high) \/ 2;/' 'goal overflow_add-middle'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 # The contract of the search lets it return any of several equal places, and the gate finds that by itself.

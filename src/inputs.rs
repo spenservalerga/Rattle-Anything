@@ -1006,6 +1006,9 @@ pub fn program_inputs(
     count: usize,
     seed: u64,
 ) -> Vec<Vec<Value>> {
+    if shape.files {
+        return files_inputs(arg_sets, count, seed);
+    }
     let no_args = [Vec::new()];
     let sets: &[Vec<String>] = if arg_sets.is_empty() {
         &no_args
@@ -1055,6 +1058,243 @@ pub fn program_inputs(
     out
 }
 
+/// The arguments that may name a file in a case's folder: not options, `-` or a path that leaves it.
+fn file_names(args: &[String]) -> Vec<&String> {
+    let mut out: Vec<&String> = Vec::new();
+    for a in args {
+        let inside = std::path::Path::new(a)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if inside && !a.is_empty() && !a.starts_with('-') && !a.ends_with('/') && !out.contains(&a)
+        {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Inputs for a program that reads files: stdin, a file for each argument that can name one, and
+/// the arguments. Files are also missing, or folders.
+fn files_inputs(arg_sets: &[Vec<String>], count: usize, seed: u64) -> Vec<Vec<Value>> {
+    let shape = Shape::new(true, true, true);
+    let usual: Vec<Vec<String>> = ["", "a.txt", "a.txt b.txt", "a.txt - b.txt", "a.txt a.txt"]
+        .iter()
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .collect();
+    let sets = if arg_sets.is_empty() {
+        &usual
+    } else {
+        arg_sets
+    };
+    let edges: Vec<Vec<u8>> = PROGRAM_EDGES
+        .iter()
+        .map(|t| t.as_bytes().to_vec())
+        .chain(byte_edges())
+        .collect();
+    let mut rng = Rng::new(seed);
+    let mut seen = HashSet::new();
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    let bytes = |b: &[u8]| program::value_of(b.to_vec(), shape).unwrap_or_default();
+    let holds = |b: &[u8]| serde_json::json!({"ok": bytes(b)});
+    let mut push = |names: &[&String], first: Value, holds: Vec<Value>, args: &[String]| {
+        let mut files = vec![serde_json::json!([bytes(b"-"), first])];
+        for (n, h) in names.iter().zip(holds) {
+            files.push(serde_json::json!([bytes(n.as_bytes()), h]));
+        }
+        let args: Vec<Value> = args.iter().map(|a| bytes(a.as_bytes())).collect();
+        let case = vec![Value::Array(files), Value::Array(args)];
+        if out.len() < count && seen.insert(serde_json::to_string(&case).unwrap_or_default()) {
+            out.push(case);
+        }
+        out.len()
+    };
+    let edge = |k: usize| holds(&edges[k % edges.len()]);
+    // Each file missing, and each a folder.
+    for (k, set) in sets.iter().enumerate() {
+        let names = file_names(set);
+        for gone in 0..names.len() {
+            for error in [program::MISSING, program::FOLDER] {
+                let all = (0..names.len()).map(|i| {
+                    if i == gone {
+                        serde_json::json!({"err": error})
+                    } else {
+                        edge(k + i + 4)
+                    }
+                });
+                push(&names, edge(k), all.collect(), set);
+            }
+        }
+    }
+    for k in 0..edges.len() {
+        for set in sets {
+            let names = file_names(set);
+            let all = (0..names.len()).map(|i| edge(k + i * 7)).collect();
+            push(
+                &names,
+                edge(k + if names.is_empty() { 0 } else { 3 }),
+                all,
+                set,
+            );
+        }
+    }
+    let mut attempts = 0;
+    let mut have = 0;
+    while have < count && attempts < count * 20 {
+        attempts += 1;
+        let mut args = sets[rng.below(sets.len() as u64) as usize].clone();
+        if rng.below(4) == 0 {
+            args_edited(&mut args, "-".into(), &mut rng);
+        }
+        let words = args.clone();
+        let some = |rng: &mut Rng| {
+            let mut text = random_text(rng).into_bytes();
+            for _ in 0..rng.below(3) {
+                // What the arguments ask about turns up in the files.
+                if words.is_empty() {
+                    break;
+                }
+                let at = rng.below(text.len() as u64 + 1) as usize;
+                let word = &words[rng.below(words.len() as u64) as usize];
+                text.splice(at..at, word.bytes());
+            }
+            if rng.below(3) == 0 {
+                let at = rng.below(text.len() as u64 + 1) as usize;
+                text.insert(at, rng.below(256) as u8);
+            }
+            holds(&text)
+        };
+        let names = file_names(&args);
+        let first = some(&mut rng);
+        let all = names
+            .iter()
+            .map(|_| match rng.below(14) {
+                0 => serde_json::json!({"err": program::MISSING}),
+                1 => serde_json::json!({"err": program::FOLDER}),
+                _ => some(&mut rng),
+            })
+            .collect();
+        have = push(&names, first, all, &args);
+    }
+    out
+}
+
+/// Arguments with one dropped, doubled or moved, or with `new` among them.
+fn args_edited<T: Clone>(args: &mut Vec<T>, new: T, rng: &mut Rng) {
+    let at = rng.below(args.len() as u64 + 1) as usize;
+    if at == args.len() {
+        args.push(new);
+        return;
+    }
+    match rng.below(4) {
+        0 => {
+            args.remove(at);
+        }
+        1 => args.insert(at, args[at].clone()),
+        2 => {
+            let one = args.remove(at);
+            args.insert(rng.below(args.len() as u64 + 1) as usize, one);
+        }
+        _ => args.insert(at, new),
+    }
+}
+
+/// A case's files or arguments, with one changed.
+fn files_edited(case: &mut [Value], rng: &mut Rng) {
+    let shape = Shape::new(true, true, true);
+    let dash = Value::Array(vec![Value::from(45)]);
+    if let (0, Some(args)) = (rng.below(4), case[1].as_array_mut()) {
+        args_edited(args, dash, rng);
+        return;
+    }
+    let Some(files) = case[0].as_array_mut().filter(|f| !f.is_empty()) else {
+        return;
+    };
+    let at = rng.below(files.len() as u64) as usize;
+    let file = &mut files[at];
+    let is_stdin = file[0] == dash;
+    file[1] = match (rng.below(8), file[1].get("ok")) {
+        (0, _) if !is_stdin => serde_json::json!({"err": program::MISSING}),
+        (1, _) if !is_stdin => serde_json::json!({"err": program::FOLDER}),
+        (_, Some(bytes)) => {
+            serde_json::json!({"ok": edited(program::bytes_of(bytes), shape, rng)})
+        }
+        _ => serde_json::json!({"ok": edited(b"a line\n".to_vec(), shape, rng)}),
+    };
+}
+
+/// A small change to a text: a line dropped, doubled, swapped or edited.
+fn edited(given: Vec<u8>, shape: Shape, rng: &mut Rng) -> Value {
+    // Bytes change as characters do, each standing for one.
+    let text: String = if shape.bytes {
+        given.iter().map(|b| *b as char).collect()
+    } else {
+        String::from_utf8(given).unwrap_or_default()
+    };
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
+    match rng.below(7) {
+        0 if !lines.is_empty() => {
+            lines.remove(rng.below(lines.len() as u64) as usize);
+        }
+        1 if !lines.is_empty() => {
+            let i = rng.below(lines.len() as u64) as usize;
+            let l = lines[i].clone();
+            let l = if l.ends_with('\n') {
+                l
+            } else {
+                format!("{l}\n")
+            };
+            lines.insert(i, l);
+        }
+        2 if lines.len() > 1 => {
+            let i = rng.below(lines.len() as u64 - 1) as usize;
+            let (a, b) = (lines[i].clone(), lines[i + 1].clone());
+            let a_nl = a.ends_with('\n');
+            lines[i] = if b.ends_with('\n') {
+                b
+            } else {
+                format!("{b}\n")
+            };
+            lines[i + 1] = if a_nl {
+                a
+            } else {
+                a.trim_end_matches('\n').to_string()
+            };
+        }
+        3 => {
+            let joined: String = lines.concat();
+            lines = vec![match joined.strip_suffix('\n') {
+                Some(s) => s.to_string(),
+                None => format!("{joined}\n"),
+            }];
+        }
+        4 => {
+            let w = WORDS[rng.below(WORDS.len() as u64) as usize];
+            lines.push(format!("{w}\n"));
+        }
+        _ => {
+            let mut chars: Vec<char> = lines.concat().chars().collect();
+            if !chars.is_empty() {
+                let i = rng.below(chars.len() as u64) as usize;
+                chars[i] = ['x', '0', ' ', '\n', 'é', '9'][rng.below(6) as usize];
+            }
+            lines = vec![chars.into_iter().collect()];
+        }
+    }
+    let text = lines.concat();
+    if shape.bytes {
+        let mut bytes = Vec::new();
+        for c in text.chars() {
+            match u8::try_from(c) {
+                Ok(b) => bytes.push(b),
+                Err(_) => bytes.extend(c.to_string().into_bytes()),
+            }
+        }
+        program::value_of(bytes, shape).unwrap_or_default()
+    } else {
+        Value::String(text)
+    }
+}
+
 /// Small changes to recorded program inputs: a line dropped, doubled, swapped or edited, the
 /// final newline toggled, or a character changed.
 pub fn program_perturb(
@@ -1076,77 +1316,13 @@ pub fn program_perturb(
     while out.len() < count && attempts < count * 20 {
         attempts += 1;
         let case = &base[rng.below(base.len() as u64) as usize];
-        let given = case.first().map(program::bytes_of).unwrap_or_default();
-        // Bytes change as characters do, each standing for one.
-        let text: String = if shape.bytes {
-            given.iter().map(|b| *b as char).collect()
-        } else {
-            String::from_utf8(given).unwrap_or_default()
-        };
-        let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
-        match rng.below(7) {
-            0 if !lines.is_empty() => {
-                lines.remove(rng.below(lines.len() as u64) as usize);
-            }
-            1 if !lines.is_empty() => {
-                let i = rng.below(lines.len() as u64) as usize;
-                let l = lines[i].clone();
-                let l = if l.ends_with('\n') {
-                    l
-                } else {
-                    format!("{l}\n")
-                };
-                lines.insert(i, l);
-            }
-            2 if lines.len() > 1 => {
-                let i = rng.below(lines.len() as u64 - 1) as usize;
-                let (a, b) = (lines[i].clone(), lines[i + 1].clone());
-                let a_nl = a.ends_with('\n');
-                lines[i] = if b.ends_with('\n') {
-                    b
-                } else {
-                    format!("{b}\n")
-                };
-                lines[i + 1] = if a_nl {
-                    a
-                } else {
-                    a.trim_end_matches('\n').to_string()
-                };
-            }
-            3 => {
-                let joined: String = lines.concat();
-                lines = vec![match joined.strip_suffix('\n') {
-                    Some(s) => s.to_string(),
-                    None => format!("{joined}\n"),
-                }];
-            }
-            4 => {
-                let w = WORDS[rng.below(WORDS.len() as u64) as usize];
-                lines.push(format!("{w}\n"));
-            }
-            _ => {
-                let mut chars: Vec<char> = lines.concat().chars().collect();
-                if !chars.is_empty() {
-                    let i = rng.below(chars.len() as u64) as usize;
-                    chars[i] = ['x', '0', ' ', '\n', 'é', '9'][rng.below(6) as usize];
-                }
-                lines = vec![chars.into_iter().collect()];
-            }
-        }
         let mut new = case.clone();
-        let text = lines.concat();
-        new[0] = if shape.bytes {
-            let mut bytes = Vec::new();
-            for c in text.chars() {
-                match u8::try_from(c) {
-                    Ok(b) => bytes.push(b),
-                    Err(_) => bytes.extend(c.to_string().into_bytes()),
-                }
-            }
-            program::value_of(bytes, shape).unwrap_or_default()
+        if shape.files {
+            files_edited(&mut new, &mut rng);
         } else {
-            Value::String(text)
-        };
+            let given = case.first().map(program::bytes_of).unwrap_or_default();
+            new[0] = edited(given, shape, &mut rng);
+        }
         if seen.insert(serde_json::to_string(&new).unwrap_or_default()) {
             out.push(new);
         }
@@ -1300,7 +1476,7 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
     fn a_program_of_bytes_gets_more_than_text() {
         let shape = Shape {
             bytes: true,
-            errors: false,
+            ..Shape::default()
         };
         let sets = [vec!["-l".to_string()], vec![]];
         let text = |c: &Vec<Value>| String::from_utf8(program::bytes_of(&c[0])).is_ok();
@@ -1321,5 +1497,39 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         // Text programs get the same inputs as ever.
         let plain = program_inputs(Shape::default(), &sets, 200, 3);
         assert!(plain.iter().all(|c| c[0].is_string()));
+    }
+
+    #[test]
+    fn a_program_of_files_gets_files() {
+        let shape = Shape::new(false, false, true);
+        assert!(shape.bytes && shape.errors);
+        let sets = [vec![
+            "the".to_string(),
+            "a.txt".into(),
+            "../b".into(),
+            "-n".into(),
+        ]];
+        assert_eq!(file_names(&sets[0]), ["the", "a.txt"]);
+        let cases = program_inputs(shape, &sets, 200, 3);
+        assert_eq!(cases.len(), 200);
+        let sig = crate::sig::Signature::parse(&shape.signature("tool")).unwrap();
+        assert_eq!(Shape::of(&sig), shape);
+        let changed = program_perturb(shape, &cases, 100, 3);
+        assert_eq!(changed.len(), 100);
+        let has = |what: &str| cases.iter().any(|c| c[0].to_string().contains(what));
+        assert!(has(r#"{"err":2}"#) && has(r#"{"err":21}"#));
+        for case in cases.iter().chain(&changed) {
+            for (p, v) in sig.params.iter().zip(case) {
+                crate::wire::encode(&p.ty, v).unwrap();
+            }
+        }
+        // A user may write the files as an object of texts, or stdin alone.
+        let given = |v| program::as_given(shape, vec![v, serde_json::json!([])]).remove(0);
+        let dash = serde_json::json!([[45], {"ok": [97]}]);
+        assert_eq!(given(serde_json::json!("a")), serde_json::json!([dash]));
+        assert_eq!(
+            given(serde_json::json!({"-": "a", "d": {"err": 21}, "e": {"ok": "b"}})),
+            serde_json::json!([dash, [[100], {"err": 21}], [[101], {"ok": [98]}]])
+        );
     }
 }

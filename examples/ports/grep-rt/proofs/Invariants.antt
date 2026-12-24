@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from RattleLanguage.Options use all
+from Rattle.port.crate.given use grep-given, grep_files-given, has-given, is_at-given, search-given
+use Rattle.port.specs as specs
+
+abbrev pub grep_files {𝓁} : grep_files-given {𝓁, _}
+grep_files = record {
+  loop-arg = λ now. now.names ++ now.arg-iterator ≡ specs.names now.own.now;
+}
+
+abbrev pub is_at {𝓁} : is_at-given {𝓁, _}
+is_at = record {
+  loop-i = λ now.
+      (specs.starts_with (drop now.i now.text.now) (drop (now.at + now.i) now.line.now)
+        ≡ specs.starts_with now.text.now (drop now.at now.line.now))
+      × (now.at + now.i ≤ length now.line.now) × (now.i ≤ length now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub has {𝓁} : has-given {𝓁, _}
+has = record {
+  loop-at = λ now.
+      (specs.has now.text.now (drop now.at now.line.now) ≡ specs.has now.text.now now.line.now)
+      × (now.at ≤ length now.line.now);
+  loop-at-measure = λ now. length now.line - now.at;
+}
+
+-- The line so far has no newline, and with what is left it makes the lines that are still to print.
+abbrev pub search {𝓁} : search-given {𝓁, _}
+search = record {
+  loop-byte = λ now.
+      (now.output.old
+          ++ specs.all_shown now.inverted now.text.now now.before.now (specs.lines (now.line ++ now.byte-iterator))
+        ≡ now.args.output.old
+          ++ specs.all_shown now.inverted now.text.now now.before.now (specs.lines now.bytes.now))
+      × (all (λ byte. not (eqb byte 10)) now.line ≡ true);
+}
+
+abbrev pub grep {𝓁} : grep-given {𝓁, _}
+grep = record {
+  loop-file = λ now.
+      (now.output ++ specs.output now.inverted now.text.now now.several now.file-iterator
+        ≡ specs.output now.inverted now.text.now now.several now.files.now)
+      × (now.errors ++ specs.complaints now.file-iterator ≡ specs.complaints now.files.now)
+      × ((now.failed || specs.fails now.file-iterator) ≡ specs.fails now.files.now);
+}

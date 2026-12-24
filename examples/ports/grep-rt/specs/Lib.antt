@@ -1,0 +1,143 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+
+-- ---- The arguments
+
+-- `-v`
+abbrev pub is_v : List ℕ → Bool
+is_v (dash ∷ letter ∷ []) = eqb dash 45 && eqb letter 118
+is_v _ = false
+
+-- Whether the first argument is `-v`.
+abbrev pub has_v : List (List ℕ) → Bool
+has_v [] = false
+has_v (first ∷ _) = is_v first
+
+-- The arguments after `-v`, if they start with it: the text to look for, and the files' names.
+abbrev pub after_v : List (List ℕ) → List (List ℕ)
+after_v args = cond (has_v args) (drop 1 args) args
+
+-- The names after the text, or `-`, which is stdin, if there are none.
+abbrev pub names : List (List ℕ) → List (List ℕ)
+names [] = []
+names (_ ∷ []) = [ [ 45 ] ]
+names (_ ∷ (first ∷ rest)) = first ∷ rest
+
+-- Which files it reads, in order.
+abbrev pub grep_files : List (List ℕ) → List (List ℕ)
+grep_files args = names (after_v args)
+
+-- ---- Lines
+
+-- The lines with this byte before the first of them.
+abbrev pub onto_first : (byte : ℕ) → List (List ℕ) → List (List ℕ)
+onto_first byte [] = [ [ byte ] ]
+onto_first byte (line ∷ rest) = (byte ∷ line) ∷ rest
+
+-- A file's lines, without the newlines that end them. The last may have none.
+abbrev pub lines : List ℕ → List (List ℕ)
+lines [] = []
+lines (byte ∷ rest) = cond (eqb byte 10) ([] ∷ lines rest) (onto_first byte (lines rest))
+
+-- Whether the second starts with the first.
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with [] _ = true
+starts_with (_ ∷ _) [] = false
+starts_with (one ∷ text) (other ∷ line) = eqb other one && starts_with text line
+
+-- Whether the line has the text anywhere in it.
+abbrev pub has : (text line : List ℕ) → Bool
+has text [] = starts_with text []
+has text (byte ∷ rest) = starts_with text (byte ∷ rest) || has text rest
+
+-- ---- What it prints
+
+-- A line, after `before` and with a newline, if it has the text in it. `inverted` prints the others instead.
+abbrev pub shown : (inverted : Bool) (text before line : List ℕ) → List ℕ
+shown inverted text before line =
+    cond (cond inverted (not (has text line)) (has text line)) (before ++ (line ++ [ 10 ])) []
+
+-- All of these lines that are to print, in order.
+abbrev pub all_shown : (inverted : Bool) (text before : List ℕ) → List (List ℕ) → List ℕ
+all_shown _ _ _ [] = []
+all_shown inverted text before (line ∷ rest) =
+    shown inverted text before line ++ all_shown inverted text before rest
+
+-- With several files, each line follows its file's name and a colon.
+abbrev pub label : (several : Bool) (name : List ℕ) → List ℕ
+label several name = cond several (name ++ [ 58 ]) []
+
+-- What it prints of all the files that it can read, in order.
+abbrev pub output : (inverted : Bool) (text : List ℕ) (several : Bool) → List (List ℕ × Result (List ℕ) ℕ) → List ℕ
+output _ _ _ [] = []
+output inverted text several ((name, Ok bytes) ∷ rest) =
+    all_shown inverted text (label several name) (lines bytes) ++ output inverted text several rest
+output inverted text several ((_, Err _) ∷ rest) = output inverted text several rest
+
+-- Linux's words for an error: "No such file or directory", "Permission denied" and "Is a directory". Of any other,
+-- "error " and its number in decimal.
+abbrev pub reason : (error : ℕ) → List ℕ
+reason error =
+    cond (eqb error 2)
+      [
+        78, 111, 32, 115, 117, 99, 104, 32, 102, 105, 108, 101, 32, 111, 114, 32, 100, 105, 114, 101, 99, 116, 111,
+        114, 121
+      ]
+      (cond (eqb error 13) [ 80, 101, 114, 109, 105, 115, 115, 105, 111, 110, 32, 100, 101, 110, 105, 101, 100 ]
+        (cond (eqb error 21) [ 73, 115, 32, 97, 32, 100, 105, 114, 101, 99, 116, 111, 114, 121 ]
+          ([ 101, 114, 114, 111, 114, 32 ] ++ of_natural error)))
+
+-- "grep: ", the file's name, ": ", the reason, and a newline.
+abbrev pub complaint : (name : List ℕ) (error : ℕ) → List ℕ
+complaint name error = [ 103, 114, 101, 112, 58, 32 ] ++ (name ++ ([ 58, 32 ] ++ (reason error ++ [ 10 ])))
+
+-- What it says of all the files that it can't read, in order.
+abbrev pub complaints : List (List ℕ × Result (List ℕ) ℕ) → List ℕ
+complaints [] = []
+complaints ((_, Ok _) ∷ rest) = complaints rest
+complaints ((name, Err error) ∷ rest) = complaint name error ++ complaints rest
+
+-- ---- The program
+
+-- Whether there is a file that it can't read.
+abbrev pub fails : List (List ℕ × Result (List ℕ) ℕ) → Bool
+fails [] = false
+fails ((_, Ok _) ∷ rest) = fails rest
+fails ((_, Err _) ∷ _) = true
+
+-- 2 if a file couldn't be read, or else 0 if it printed something and 1 if not.
+abbrev pub status : (failed : Bool) (printed : List ℕ) → ℕ
+status failed printed = cond failed 2 (cond (eqb (length printed) 0) 1 0)
+
+-- "usage: grep [-v] TEXT [FILE...]" and a newline.
+abbrev pub usage : List ℕ
+usage = [
+    117, 115, 97, 103, 101, 58, 32, 103, 114, 101, 112, 32, 91, 45, 118, 93, 32, 84, 69, 88, 84, 32, 91, 70, 73, 76,
+    69, 46, 46, 46, 93, 10
+  ]
+
+-- `own` is the text and the names. Without them it says how to use it. A line goes after its file's name if at least
+-- two are named.
+abbrev pub answer : (inverted : Bool) (own : List (List ℕ)) → List (List ℕ × Result (List ℕ) ℕ)
+    → List ℕ × List ℕ × ℕ
+answer _ [] _ = ([], usage, 2)
+answer inverted (text ∷ named) files =
+    (output inverted text (leb 2 (length named)) files, complaints files,
+      status (fails files) (output inverted text (leb 2 (length named)) files))
+
+-- What the program prints, what it prints as errors, and its status.
+abbrev pub grep : List (List ℕ × Result (List ℕ) ℕ) → List (List ℕ) → List ℕ × List ℕ × ℕ
+grep files args = answer (has_v args) (after_v args) files

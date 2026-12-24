@@ -1,0 +1,315 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The tactic that tries every goal that has no answer below.
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.port.crate.needs use
+    complain-returns-goal, grep_files-loop-arg-preserved-goal, has-loop-at-preserved-goal,
+    is_at-loop-i-preserved-goal, is_at-returns-then-line-text-goal, search-loop-byte-preserved-goal,
+    search-returns-goal, show-returns-goal, show-returns-then-has-inverted-goal
+use Rattle.port.specs as specs
+from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstRef
+from RattleLanguage.Options use all
+from RattleOwnership.References use RefValue
+from std.Bool use beq
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+gave_one {𝓁} : {now rest : List (List ℕ)} {one : RefValue (List ℕ)} (given : Option (RefValue (List ℕ)))
+    → Lifted {𝓁} YieldsFirstRef now given rest
+    → given ≡ Some one
+    → now ≡ one.now ∷ rest
+gave_one (Some _) step is = grind only (step.lower, is)
+gave_one None _ is = absurd (cc only is)
+
+pub grep_files-loop-arg-preserved {𝓁} : grep_files-loop-arg-preserved-goal {𝓁}
+grep_files-loop-arg-preserved known =
+    let copied = equal_appends known.extend_from_slice.ensures.value in
+    let own_is : known.borrow-extend_from_slice.new ≡ known.in-Some.field-0.now = cc in
+    let all_is : known.borrow-push-2.new ≡ known.loop-arg.names ++ [ known.in-Some.field-0.now ] =
+      known.push-2.ensures.value ∙ ap (λ it. known.loop-arg.names ++ [ it ]) own_is in
+    ap (◌++ known.borrow-next.new) all_is
+    ∙ append_assoc known.loop-arg.names [ known.in-Some.field-0.now ] known.borrow-next.new
+    ∙ ap (known.loop-arg.names ++◌) (sym (gave_one _ known.next.ensures.value known.in-Some.is))
+    ∙ known.loop-arg.invariant
+
+-- ---- Whether a line has the text
+
+mod _ {A : Type 0} where
+  drop_here : (list : List A) (i : ℕ) → i < length list → (one : A) × (drop i list ≡ one ∷ drop (suc i) list)
+  drop_here [] _ inside = absurd (omega only inside)
+  drop_here (one ∷ _) zero _ = (one, refl)
+  drop_here (_ ∷ rest) (suc i) inside = drop_here rest i (omega only inside)
+
+  drop_all : (list : List A) (i : ℕ) → length list ≤ i → drop i list ≡ []
+  drop_all [] zero _ = refl
+  drop_all [] (suc _) _ = refl
+  drop_all (_ ∷ _) zero few = absurd (omega only few)
+  drop_all (_ ∷ rest) (suc i) few = drop_all rest i (omega only few)
+
+no_room : (text : List ℕ) (i : ℕ) → i < length text → specs.starts_with (drop i text) [] ≡ false
+no_room [] _ inside = absurd (omega only inside)
+no_room (_ ∷ _) zero _ = refl
+no_room (_ ∷ rest) (suc i) inside = no_room rest i (omega only inside)
+
+differ : (one other : ℕ) → ¬ (one ≡ other) → eqb one other ≡ false
+differ one other apart = grind only apart
+
+pub is_at-returns-then-line-text {𝓁} : is_at-returns-then-line-text-goal {𝓁}
+is_at-returns-then-line-text known =
+    let text = known.args.text.now in
+    let line = known.args.line.now in
+    let i = known.loop-i.i in
+    let j = known.args.at + i in
+    let inside : i < length text = omega only (known.loop-i-test.is, known.len.ensures.value) in
+    let nothing : specs.starts_with (drop i text) (drop j line) ≡ false =
+      elim known.after-if-at-len-2.branch [
+        | inl way ↦
+            ap (specs.starts_with (drop i text))
+              (drop_all line j (omega only (way.if-at-len.is, known.len-2.ensures.value)))
+            ∙ no_room text i inside
+        | inr way ↦
+            (λ k.
+              specs.starts_with (drop_next text i way.element-text.is k) (drop_next line j way.element-line.is k))
+            ∙ ap (λ (b : Bool). b && specs.starts_with (drop (i + 1) text) (drop (j + 1) line))
+                (differ _ _ way.if-line-text.is)
+      ] in
+    sym nothing ∙ known.loop-i.invariant.0
+
+pub is_at-loop-i-preserved {𝓁} : is_at-loop-i-preserved-goal {𝓁}
+is_at-loop-i-preserved known =
+    let text = known.args.text.now in
+    let line = known.args.line.now in
+    let i = known.loop-i.i in
+    let j = known.args.at + i in
+    let same : eqb known.element-line.value known.element-text.value ≡ true = grind only known.if-line-text.is in
+    let here : specs.starts_with (drop i text) (drop j line)
+        ≡ specs.starts_with (drop (i + 1) text) (drop (j + 1) line) =
+      (λ k.
+        specs.starts_with (drop_next text i known.element-text.is k) (drop_next line j known.element-line.is k))
+      ∙ ap (λ (b : Bool). b && specs.starts_with (drop (i + 1) text) (drop (j + 1) line)) same in
+    let further : j + 1 ≡ known.args.at + known.i.result = omega only known.i.is in
+    ((λ k. specs.starts_with (drop (known.i.is k) text) (drop (sym further k) line))
+        ∙ sym here ∙ known.loop-i.invariant.0,
+      omega only (known.i.is, known.if-at-len.is, known.len-2.ensures.value),
+      omega only (known.i.is, known.loop-i-test.is, known.len.ensures.value))
+
+pub has-loop-at-preserved {𝓁} : has-loop-at-preserved-goal {𝓁}
+has-loop-at-preserved known =
+    let text = known.args.text.now in
+    let line = known.args.line.now in
+    let at = known.loop-at.at in
+    let (one, here) = drop_here line at (omega only (known.loop-at-test.is, known.len.ensures.value)) in
+    let not_here : specs.starts_with text (one ∷ drop (suc at) line) ≡ false =
+      ap (specs.starts_with text) (sym here) ∙ sym known.is_at.ensures.value ∙ known.if-is_at.is in
+    let next : known.at.result ≡ suc at = omega only known.at.is in
+    (ap (λ n. specs.has text (drop n line)) next
+        ∙ sym (ap (λ (b : Bool). b || specs.has text (drop (suc at) line)) not_here)
+        ∙ ap (specs.has text) (sym here) ∙ known.loop-at.invariant.0,
+      omega only (known.at.is, known.loop-at-test.is, known.len.ensures.value))
+
+-- ---- What it prints
+
+is_shown : (has inverted : Bool) → beq has inverted ≡ false → cond inverted (not has) has ≡ true
+is_shown true true is = absurd (cc only is)
+is_shown false true _ = refl
+is_shown true false _ = refl
+is_shown false false is = absurd (cc only is)
+
+is_hidden : (has inverted : Bool) → beq has inverted ≡ true → cond inverted (not has) has ≡ false
+is_hidden true true _ = refl
+is_hidden false true is = absurd (cc only is)
+is_hidden true false is = absurd (cc only is)
+is_hidden false false _ = refl
+
+pub show-returns-then-has-inverted {𝓁} : show-returns-then-has-inverted-goal {𝓁}
+show-returns-then-has-inverted known =
+    let before = known.args.before.now in
+    let line = known.args.line.now in
+    let hidden =
+      is_hidden (specs.has known.args.text.now line) known.args.inverted
+        (ap (λ it. beq it known.args.inverted) (sym known.has.ensures.value) ∙ known.if-has-inverted.is) in
+    known.end-output ∙ sym (append-nil known.args.output.old)
+    ∙ ap (λ (b : Bool). known.args.output.old ++ cond b (before ++ (line ++ [ 10 ])) []) (sym hidden)
+
+pub show-returns {𝓁} : show-returns-goal {𝓁}
+show-returns known =
+    let old = known.args.output.old in
+    let before = known.args.before.now in
+    let line = known.args.line.now in
+    let shows =
+      is_shown (specs.has known.args.text.now line) known.args.inverted
+        (ap (λ it. beq it known.args.inverted) (sym known.has.ensures.value) ∙ known.if-has-inverted.is) in
+    let one = equal_appends known.extend_from_slice.ensures.value in
+    let two = equal_appends known.extend_from_slice-2.ensures.value in
+    let all_is : known.args.output.new ≡ ((old ++ before) ++ line) ++ [ 10 ] = cc in
+    all_is ∙ append_assoc (old ++ before) line [ 10 ] ∙ append_assoc old before (line ++ [ 10 ])
+    ∙ ap (λ (b : Bool). old ++ cond b (before ++ (line ++ [ 10 ])) []) (sym shows)
+
+-- ---- Splitting a file into lines
+
+-- What `all` says of a line with no newline, for its first byte and for the rest.
+first_and_rest : (ends later : Bool) → (not ends && later) ≡ true → (ends ≡ false) × (later ≡ true)
+first_and_rest false _ is = (refl, is)
+first_and_rest true _ is = absurd (cc only is)
+
+abbrev no_newline : List ℕ → Type 0
+no_newline line = all (λ byte. not (eqb byte 10)) line ≡ true
+
+line_ends : (line rest : List ℕ) → no_newline line → specs.lines (line ++ (10 ∷ rest)) ≡ line ∷ specs.lines rest
+line_ends [] _ _ = refl
+line_ends (first ∷ line) rest none =
+    let (other, later) = first_and_rest (eqb first 10) _ none in
+    ap (λ (b : Bool). cond b ([] ∷ specs.lines (line ++ (10 ∷ rest)))
+      (specs.onto_first first (specs.lines (line ++ (10 ∷ rest))))) other
+    ∙ ap (specs.onto_first first) (line_ends line rest later)
+
+last_line : (first : ℕ) (line : List ℕ) → no_newline (first ∷ line) → specs.lines (first ∷ line) ≡ [ first ∷ line ]
+last_line first [] none =
+    ap (λ (b : Bool). cond b [ [] ] [ [ first ] ]) (first_and_rest (eqb first 10) _ none).0
+last_line first (second ∷ line) none =
+    let (other, later) = first_and_rest (eqb first 10) _ none in
+    ap (λ (b : Bool). cond b ([] ∷ specs.lines (second ∷ line))
+      (specs.onto_first first (specs.lines (second ∷ line)))) other
+    ∙ ap (specs.onto_first first) (last_line second line later)
+
+longer : (line : List ℕ) (byte : ℕ) → no_newline line → ¬ (byte ≡ 10) → no_newline (line ++ [ byte ])
+longer [] byte _ other = ap (λ (b : Bool). not b && true) (differ byte 10 other)
+longer (first ∷ line) byte none other =
+    let (is_other, later) = first_and_rest (eqb first 10) _ none in
+    ap (λ (b : Bool). not b && all (λ byte. not (eqb byte 10)) (line ++ [ byte ])) is_other
+    ∙ longer line byte later other
+
+gave_byte {𝓁} : {now rest : List ℕ} {one : RefValue ℕ} (given : Option (RefValue ℕ))
+    → Lifted {𝓁} YieldsFirstRef now given rest
+    → given ≡ Some one
+    → now ≡ one.now ∷ rest
+gave_byte (Some _) step is = grind only (step.lower, is)
+gave_byte None _ is = absurd (cc only is)
+
+gave_nothing {𝓁} : {now rest : List ℕ} (given : Option (RefValue ℕ))
+    → Lifted {𝓁} YieldsFirstRef now given rest
+    → given ≡ None
+    → now ≡ []
+gave_nothing (Some _) _ is = absurd (cc only is)
+gave_nothing None step _ = step.lower.0
+
+pub search-loop-byte-preserved {𝓁} : search-loop-byte-preserved-goal {𝓁}
+search-loop-byte-preserved known =
+    let now = known.loop-byte in
+    let byte = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let took : now.byte-iterator ≡ byte ∷ rest = gave_byte _ known.next.ensures.value known.in-Some.is in
+    let text = known.args.text.now in
+    let before = known.args.before.now in
+    let show_all = specs.all_shown known.args.inverted text before in
+    let so_far : now.output ++ show_all (specs.lines (now.line ++ (byte ∷ rest)))
+        ≡ known.args.output.old ++ show_all (specs.lines known.args.bytes.now) =
+      ap (λ it. now.output ++ show_all (specs.lines (now.line ++ it))) (sym took) ∙ now.invariant.0 in
+    elim known.if-byte-eq10.branch [
+      | inl way ↦
+          let one = specs.shown known.args.inverted text before now.line in
+          let printed : way.borrow-show.new ≡ now.output ++ one =
+            way.show.ensures.value
+              ∙ ap (λ line. now.output ++ specs.shown known.args.inverted text before line)
+                  way.as_slice.ensures.value in
+          let split : specs.lines (now.line ++ (byte ∷ rest)) ≡ now.line ∷ specs.lines rest =
+            ap (λ it. specs.lines (now.line ++ (it ∷ rest))) way.if-byte-eq10.is
+              ∙ line_ends now.line rest now.invariant.1 in
+          let empty = way.line-is ∙ way.new-line-then-byte-eq10.ensures.value in
+          ((λ i. (way.output-is ∙ printed) i ++ show_all (specs.lines (empty i ++ rest)))
+              ∙ append_assoc now.output one (show_all (specs.lines rest))
+              ∙ ap (λ it. now.output ++ show_all it) (sym split) ∙ so_far,
+            ap (all (λ byte. not (eqb byte 10))) empty)
+      | inr way ↦
+          let grew = way.line-is ∙ way.push.ensures.value in
+          ((λ i. way.output-is i ++ show_all (specs.lines (grew i ++ rest)))
+              ∙ ap (λ it. now.output ++ show_all (specs.lines it)) (append_assoc now.line [ byte ] rest)
+              ∙ so_far,
+            ap (all (λ byte. not (eqb byte 10))) grew
+            ∙ longer now.line byte now.invariant.1 way.if-byte-eq10.is)
+    ]
+
+one_left : (line : List ℕ) → 0 < length line → no_newline line → specs.lines line ≡ [ line ]
+one_left [] some _ = absurd (omega only some)
+one_left (first ∷ line) _ none = last_line first line none
+
+none_left : (line : List ℕ) → length line ≤ 0 → line ≡ []
+none_left [] _ = refl
+none_left (_ ∷ _) none = absurd (omega only none)
+
+pub search-returns {𝓁} : search-returns-goal {𝓁}
+search-returns known =
+    let now = known.loop-byte in
+    let ended : now.byte-iterator ≡ [] = gave_nothing _ known.next.ensures.value known.in-None.is in
+    let text = known.args.text.now in
+    let before = known.args.before.now in
+    let show_all = specs.all_shown known.args.inverted text before in
+    let left : now.output ++ show_all (specs.lines now.line)
+        ≡ known.args.output.old ++ show_all (specs.lines known.args.bytes.now) =
+      ap (λ it. now.output ++ show_all (specs.lines it)) (sym (append-nil now.line))
+      ∙ ap (λ it. now.output ++ show_all (specs.lines (now.line ++ it))) (sym ended)
+      ∙ now.invariant.0 in
+    elim known.if-len-gt0.branch [
+      | inl way ↦
+          let some : 0 < length now.line = omega only (way.if-len-gt0.is, known.len.ensures.value) in
+          let one = specs.shown known.args.inverted text before now.line in
+          way.show-then-len-gt0.ensures.value
+          ∙ ap (λ line. now.output ++ specs.shown known.args.inverted text before line)
+              way.as_slice-then-len-gt0.ensures.value
+          ∙ ap (now.output ++◌) (sym (append-nil one))
+          ∙ ap (λ it. now.output ++ show_all it) (sym (one_left now.line some now.invariant.1))
+          ∙ left
+      | inr way ↦
+          let none = none_left now.line (omega only (way.if-len-gt0.is, known.len.ensures.value)) in
+          way.end-output ∙ sym (append-nil now.output)
+          ∙ ap (λ it. now.output ++ show_all (specs.lines it)) (sym none) ∙ left
+    ]
+
+-- ---- What it says of a file
+
+five : (old a b c d : List ℕ)
+    → (((old ++ a) ++ b) ++ c) ++ (d ++ [ 10 ]) ≡ old ++ (a ++ (b ++ (c ++ (d ++ [ 10 ]))))
+five old a b c d =
+    append_assoc ((old ++ a) ++ b) c _ ∙ append_assoc (old ++ a) b _ ∙ append_assoc old a _
+
+pub complain-returns {𝓁} : complain-returns-goal {𝓁}
+complain-returns known =
+    let old = known.args.errors.old in
+    let name = known.args.name.now in
+    let why = known.as_slice.ensures.value ∙ known.reason-why.ensures.value in
+    let one : known.borrow-extend_from_slice.new ≡ old ++ [ 103, 114, 101, 112, 58, 32 ] =
+      equal_appends {originals = [ 103, 114, 101, 112, 58, 32 ]} known.extend_from_slice.ensures.value in
+    let two : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ name =
+      equal_appends {originals = name} known.extend_from_slice-2.ensures.value in
+    let three : known.borrow-extend_from_slice-3.new ≡ known.borrow-extend_from_slice-2.new ++ [ 58, 32 ] =
+      equal_appends {originals = [ 58, 32 ]} known.extend_from_slice-3.ensures.value in
+    let four : known.borrow-extend_from_slice-4.new
+        ≡ known.borrow-extend_from_slice-3.new ++ specs.reason known.args.error =
+      equal_appends known.extend_from_slice-4.ensures.value ∙ ap (known.borrow-extend_from_slice-3.new ++◌) why in
+    let grew : known.args.errors.new
+        ≡ ((((old ++ [ 103, 114, 101, 112, 58, 32 ]) ++ name) ++ [ 58, 32 ]) ++ specs.reason known.args.error)
+          ++ [ 10 ] =
+      known.push.ensures.value
+      ∙ ap (◌++ [ 10 ])
+          (four
+            ∙ ap (◌++ specs.reason known.args.error)
+                (three ∙ ap (◌++ [ 58, 32 ]) (two ∙ ap (◌++ name) one))) in
+    grew ∙ append_assoc _ (specs.reason known.args.error) [ 10 ]
+    ∙ five old [ 103, 114, 101, 112, 58, 32 ] name [ 58, 32 ] (specs.reason known.args.error)

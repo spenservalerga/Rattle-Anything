@@ -399,6 +399,13 @@ pub fn check(project: &Project, units: &[usize]) -> Result<BTreeMap<usize, Stren
         let view = project.view(unit);
         let sig = view.sig()?;
         let f = source::find_unit(&src, &view.manifest.unit)?;
+        if let Some(files) = sig.files()
+            && !result_fixed(&src, &files.name, &files)
+        {
+            let why = format!("no clause says outright which files `{}` gives", files.name);
+            out.insert(unit, Strength::Unknown { why });
+            continue;
+        }
         if result_fixed(&src, &view.manifest.unit, &sig) {
             out.insert(
                 unit,

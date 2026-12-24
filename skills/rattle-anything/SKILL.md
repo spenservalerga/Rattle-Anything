@@ -58,6 +58,10 @@ on stderr matters. From L1 up Rattle proves the shell with the port, unless the 
 At L3, write the contract as `ensures { result ≡ specs.NAME input.now args.now }`: then the proof covers
 what the whole program prints. The shell follows the port's clauses, so run `bridge --refresh DIR` after
 you change them, and don't edit it: the lint refuses a shell that isn't the generated one.
+If its arguments name files that it reads, add `--files` and name them there: `--args "the a.txt"`. Then port two functions:
+`NAME_files(args)` says which files it reads (`-` is stdin), and `NAME(files, args)` gets them with what each holds, or the
+number of the error, such as 2 for one that is missing. The proof of the program needs both clauses, `ensures { result ≡
+specs.NAME_files args.now }` and `ensures { result ≡ specs.NAME files.now args.now }`, and neither may have a `requires`.
 `record DIR --args "-c"` adds an argument list later. When `record` or `mutate` says the
 source names flags that no list uses, read what each does before adding it: recording runs the
 original, so leave out any that write, delete or reach the network.
