@@ -51,6 +51,14 @@ def scene_palette(frames):
     return sample.quantize(64, method=Image.Quantize.MEDIANCUT)
 
 
+def wide_palette(frames):
+    """The same, with as many colours as there can be, for pictures with many."""
+    sample = Image.new("RGB", (frames[0].width, frames[0].height * len(frames)))
+    for k, f in enumerate(frames):
+        sample.paste(f, (0, k * f.height))
+    return sample.quantize(200, method=Image.Quantize.MEDIANCUT)
+
+
 def text_palette():
     """Each colour of the terminal, in steps from the background, for smooth letters."""
     back = ImageColor.getrgb(BACK)
@@ -479,28 +487,28 @@ def primes(tool, work):
     print(f"primes.png: {(HERE / 'primes.png').stat().st_size // 1024} KB")
 
 
-def ship_frames(tool, work, before, after):
-    """A thousand ships whose pilots want to crash: `before` ticks without the guard and `after` with it."""
-    program = work / "ship"
-    run(tool, "build", "--release", EXAMPLES / "ship/main.rs", "-o", program)
+def ship_frames(tool, work, before, after, name="ship", pilots="1,000", each=2):
+    """Ships whose pilots want to crash: `before` ticks without the guard and `after` with it, `each` pictures a tick."""
+    program = work / name
+    run(tool, "build", "--release", EXAMPLES / name / "main.rs", "-o", program)
     p = subprocess.Popen(
         [program, "--ppm", str(before), str(after)], stdout=subprocess.PIPE, stderr=open(work / "crashes", "w")
     )
     w, h, bar = 1280, 720, 150
     title, label, count = font(40, bold=True), font(27), font(56, bold=True)
-    for n in range(2 * (before + after)):
+    for n in range(each * (before + after)):
         head = b"".join(p.stdout.readline() for _ in range(3))
         assert head == b"P6\n1280 720\n255\n", head
         f = Image.new("RGB", (w, h + bar), BACK)
         f.paste(Image.frombytes("RGB", (w, h), p.stdout.read(w * h * 3)), (0, bar))
         d = ImageDraw.Draw(f)
-        guarded = n >= 2 * before
+        guarded = n >= each * before
         crashes = int((work / "crashes").read_text().split()[n])
         if guarded:
             d.text((32, 30), "The same pilots, with a proved guard", INK, title)
             d.text((32, 90), "It lets a push through only if the ship could still stop.", DIM, label)
         else:
-            d.text((32, 30), "1,000 pilots who want to crash", INK, title)
+            d.text((32, 30), f"{pilots} pilots who want to crash", INK, title)
             d.text((32, 90), "Nothing holds them back.", DIM, label)
         colour = GREEN if guarded else RED
         text = f"{crashes:,}"
@@ -524,6 +532,12 @@ def ship(tool, work):
     palette = Image.new("P", (1, 1))
     palette.putpalette([c for colour in colours for c in colour])
     save_gif(HERE / "ship.gif", frames, times, palette)
+
+
+def ship_3d(tool, work):
+    frames = [f.resize((480, 326), Image.Resampling.LANCZOS) for f in ship_frames(tool, work, 20, 34, "ship-3d", "120", 4)][1::2]
+    times = [70] * 39 + [500] + [70] * 67 + [1200]
+    save_gif(HERE / "ship-3d.gif", frames, times, wide_palette([frames[k] for k in (0, 12, 20, 45, 70, -1)]))
 
 
 def human(seconds):
@@ -555,6 +569,7 @@ PICTURES = {
     "primes": primes,
     "snake": snake,
     "ship": ship,
+    "ship-3d": ship_3d,
 }
 
 

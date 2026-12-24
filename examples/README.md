@@ -8,7 +8,7 @@
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
 | [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
-| [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, and a thousand pilots who want to crash | the guard **yes**; the pilots and the drawing **no** |
+| [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, a thousand pilots who want to crash, and [a swarm in 3D](#the-same-in-3d) | the guard **yes**; the pilots and the drawing **no** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
@@ -365,6 +365,31 @@ What isn't proved:
   one would have to say in its contract what it takes for granted about them.
 - [The program](ship/main.rs) that digs the cave, plays the pilots and draws. It looks for crashes with a check of its
   own.
+
+### The same in 3D
+
+![A swarm of ships in a tunnel of cubes. Without a guard they burst against the walls. With one they turn green and slip past](media/ship-3d.gif)
+
+```sh
+rattle-anything run --release examples/ship-3d/main.rs   # 2 million moves, and counts the crashes
+```
+
+```text
+without the guard: 1000 of 1000 ships crashed in 14 ticks
+with it: 0 of 1000 ships crashed in 2,000 ticks, at 0.6 µs for each ship and tick
+```
+
+This isn't the flat one drawn with depth: [`ship-3d-rt`](ports/ship-3d-rt/src/lib.rt) is a port of its own, for caves and
+ships with three directions, and Rattle proved the same three promises about it. A ship lights up green while the guard
+holds its pilot back. Each cube of the walls is a cell, just as the guard sees it.
+
+- **Most of the proof carried over.** What is new is a third loop, for the layers of a cave, and that a cell's place in
+  memory is right. Why nobody can crash it is the same.
+- **A bug that no test here can find:** number the cells with 32 bits, and all goes well in any cave of under 4 GB. All
+  525 recorded and fresh runs pass with it. The proof refuses it, and says that the number may not fit.
+- MUTANTS
+
+The same goes for [this program](ship-3d/main.rs): it digs, plays the pilots and draws, and none of that is proved.
 
 ## A museum of famous bugs
 

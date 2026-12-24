@@ -7,6 +7,8 @@
 - **A ship that nobody can crash, proved.** `examples/ports/ship-rt` stands between a pilot and a ship, and Rattle checked
   that the ship never touches rock, whatever the cave and whatever the pilot does. In `examples/ship` a thousand
   pilots try.
+- **The same in 3D, proved.** `examples/ports/ship-3d-rt` does that for caves and ships with three directions, and
+  `examples/ship-3d` flies a swarm of them through a tunnel.
 
 ## 0.9.0 (2026-12-24)
 

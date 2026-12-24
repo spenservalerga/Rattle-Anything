@@ -19,7 +19,8 @@ reviewed.
 
 Some of [the examples](examples/README.md), each proved for every input and not only the ones tried:
 
-- [A ship that nobody can crash](examples/README.md#a-ship-that-nobody-can-crash), above.
+- [A ship that nobody can crash](examples/README.md#a-ship-that-nobody-can-crash), above, and
+  [a swarm of them in a tunnel](examples/README.md#the-same-in-3d).
 - [Code that rewrites itself](examples/README.md#code-that-rewrites-itself): an AI made a function 2 million times as fast,
   and nobody has to read the new code.
 - [A QR code maker](examples/README.md#a-qr-code-maker), and a reader that still gets the text back when part of the code
@@ -490,7 +491,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 Version 0.9. What has been run:
 
 - The CLI, all of its checks, and its unit and integration tests (135), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates five of the shipped
+  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates seven of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker and the prime counter) with the preview runner,
   where every step but proofs must pass.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
@@ -567,6 +568,7 @@ Version 0.9. What has been run:
   - `steer` and `fly`, shipped as `examples/ports/ship-rt`: a ship that starts at rest in the open and that `steer`
     guides never touches rock, for every cave, pilot and length of flight. The proof is some 600 lines. `mutate --runner rattle --proofs --max 60` plants 60 of some 70
     mutants in each. The proofs refuse 119 of the 120, 13 of which the cases miss, and the last is the same function.
+    `examples/ports/ship-3d-rt` is the same in three directions, with a proof of some 700 lines. MUTANTS
 
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.

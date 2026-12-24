@@ -1,0 +1,181 @@
+//! A ship in a cave with three directions, which nobody can crash, whoever steers it, at L3 correct.
+//! `../ship-rt` is the flat one.
+//!
+//! A cave is one byte for each cell: 0 is open, anything else is rock. It is kept row after row and layer after
+//! layer, with `width` cells in a row and `height` rows in a layer. The ship is a cube of 5 cells on each side, and
+//! its place is the cell in its middle, three numbers of 32 bits. So a cave ends at layer 4,294,967,295, if not before.
+//! Each tick the ship moves as far as in the last one, and the pilot can push that by 1 cell at most, in each direction.
+//!
+//! `steer` stands between the pilot and the ship. It lets a push through if the ship could still stop after it
+//! without touching rock, and brakes if not.
+
+/// Whether the ship can go from `a` to `b`: the smallest box around it in both places has no rock in it.
+#[total]
+fn is_open(cave: &[u8], width: u64, height: u64, a: (u64, u64, u64), b: (u64, u64, u64)) -> bool
+    requires {
+        (a.0 < 2 ^ 40) × (a.1 < 2 ^ 40) × (a.2 < 2 ^ 40)
+        × (b.0 < 2 ^ 40) × (b.1 < 2 ^ 40) × (b.2 < 2 ^ 40) × (width < 2 ^ 32) × (height < 2 ^ 32)
+    }
+    ensures { result ≡ specs.is_open cave.now width height a b }
+{
+    let left = a.0.min(b.0);
+    let right = a.0.max(b.0);
+    let top = a.1.min(b.1);
+    let bottom = a.1.max(b.1);
+    let front = a.2.min(b.2);
+    let back = a.2.max(b.2);
+    if left < 2 || top < 2 || front < 2 || right + 2 >= width || bottom + 2 >= height || back + 2 >= 0x1_0000_0000 {
+        return false;
+    }
+    if back + 2 >= cave.len() as u64 / width / height {
+        return false;
+    }
+    let mut z = front - 2;
+    while z <= back + 2 {
+        let mut y = top - 2;
+        while y <= bottom + 2 {
+            let row = (z * height + y) * width;
+            let mut x = left - 2;
+            while x <= right + 2 {
+                if cave[(row + x) as usize] != 0 {
+                    return false;
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    true
+}
+
+/// Where full brakes take the ship from `now`: as far as it came from `was`, less 1.
+#[total]
+#[inline]
+fn slower(was: u64, now: u64) -> u64
+    requires { (was < 2 ^ 40) × (now < 2 ^ 40) }
+    ensures { result ≡ specs.slower was now }
+{
+    if now > was {
+        now + (now - was - 1)
+    } else if was > now {
+        let back = was - now - 1;
+        if back < now { now - back } else { 0 }
+    } else {
+        now
+    }
+}
+
+/// The same in all three directions.
+#[total]
+#[inline]
+fn brake(was: (u64, u64, u64), now: (u64, u64, u64)) -> (u64, u64, u64)
+    requires {
+        (was.0 < 2 ^ 40) × (was.1 < 2 ^ 40) × (was.2 < 2 ^ 40) × (now.0 < 2 ^ 40) × (now.1 < 2 ^ 40) × (now.2 < 2 ^ 40)
+    }
+    ensures { result ≡ specs.brake was now }
+{
+    (slower(was.0, now.0), slower(was.1, now.1), slower(was.2, now.2))
+}
+
+/// Where a push of 0, 1 or 2 takes the ship from `now`: as far as it came from `was`, and 1 less, the same or 1 more.
+#[total]
+#[inline]
+fn pushed(was: u64, now: u64, push: u64) -> u64
+    requires { (was < 2 ^ 38) × (now < 2 ^ 38) × (push < 3) }
+    ensures { result ≡ specs.pushed was now push }
+{
+    let far = now + now + push;
+    if far > was { far - was - 1 } else { 0 }
+}
+
+/// Whether the ship can come to rest without touching rock, if it brakes from now on.
+#[total]
+fn can_stop(cave: &[u8], width: u64, height: u64, was: (u64, u64, u64), now: (u64, u64, u64)) -> bool
+    requires {
+        (was.0 < 2 ^ 38) × (was.1 < 2 ^ 38) × (was.2 < 2 ^ 38)
+        × (now.0 < 2 ^ 38) × (now.1 < 2 ^ 38) × (now.2 < 2 ^ 38) × (width < 2 ^ 32) × (height < 2 ^ 32)
+    }
+    ensures { result ≡ specs.can_stop cave.now width height was now }
+{
+    let mut was = was;
+    let mut now = now;
+    while was.0 != now.0 || was.1 != now.1 || was.2 != now.2 {
+        let next = brake(was, now);
+        if !is_open(cave, width, height, now, next) {
+            return false;
+        }
+        was = now;
+        now = next;
+    }
+    is_open(cave, width, height, now, now)
+}
+
+/// Where the ship goes next. The pilot's push counts only if the ship could still stop after it. Else it brakes.
+#[total]
+pub fn steer(cave: &[u8], width: u32, height: u32, was: (u32, u32, u32), now: (u32, u32, u32), push: u8) -> (u32, u32, u32)
+    // The ship does what the pilot wants if it could still stop after that. Else it brakes.
+    ensures steers { result ≡ specs.steer cave.now width height was now push }
+    // If the ship could stop before, this move touches no rock and is one that a ship can make, and the ship can
+    // still stop after it.
+    ensures safe {
+        specs.can_stop cave.now width height was now ≡ true
+            → specs.Clear cave.now width height now result
+            × (specs.can_stop cave.now width height now result ≡ true)
+            × specs.Real was now (result ∷ [])
+    }
+{
+    let width = width as u64;
+    let height = height as u64;
+    let a = wide(was);
+    let b = wide(now);
+    let push = push as u64;
+    let next = (pushed(a.0, b.0, push % 3), pushed(a.1, b.1, push / 3 % 3), pushed(a.2, b.2, push / 9 % 3));
+    if is_open(cave, width, height, b, next) && can_stop(cave, width, height, b, next) {
+        return (next.0 as u32, next.1 as u32, next.2 as u32);
+    }
+    let next = brake(a, b);
+    // A ship that could stop before can brake now. For one that couldn't, this is where it hits the rock.
+    if is_open(cave, width, height, b, next) { (next.0 as u32, next.1 as u32, next.2 as u32) } else { now }
+}
+
+/// The same place, in numbers with room to spare.
+#[total]
+#[inline]
+fn wide(at: (u32, u32, u32)) -> (u64, u64, u64)
+    ensures { result ≡ at }
+{
+    (at.0 as u64, at.1 as u64, at.2 as u64)
+}
+
+/// Where a ship is after each push, if it starts at rest. None if there is rock where it starts.
+#[total]
+pub fn fly(cave: &[u8], width: u32, height: u32, start: (u32, u32, u32), pushes: &[u8]) -> Option<Vec<(u32, u32, u32)>>
+    // Whatever the cave and whatever the pushes: there is a place for each push, no move touches rock, and the ship
+    // never does what a ship can't, such as stopping at once.
+    ensures never_crashes {
+        elim result [
+          | Some path ↦ (length path ≡ length pushes.now)
+            × specs.NeverHits cave.now width height start path
+            × specs.Real start start path
+          | None ↦ specs.is_open cave.now width height start start ≡ false
+        ]
+    }
+    // And each move is what `steer` says.
+    ensures steers { result ≡ specs.fly cave.now width height start pushes.now }
+{
+    let begin = wide(start);
+    if !is_open(cave, width as u64, height as u64, begin, begin) {
+        return None;
+    }
+    let mut path: Vec<(u32, u32, u32)> = Vec::with_capacity(pushes.len());
+    let mut was = start;
+    let mut now = start;
+    for &push in pushes {
+        let next = steer(cave, width, height, was, now, push);
+        was = now;
+        now = next;
+        path.push(next);
+    }
+    Some(path)
+}
