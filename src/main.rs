@@ -714,7 +714,10 @@ fn run(cli: Cli) -> Result<Option<Report>> {
         } => {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
-            check::each_unit(&p, unit.as_deref(), |v| mutate::run(v, &r, max, proofs))?
+            let looks = Default::default();
+            check::each_unit(&p, unit.as_deref(), |v| {
+                mutate::run(v, &r, max, proofs, &looks)
+            })?
         }
         Cmd::Improve {
             dir,

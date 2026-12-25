@@ -14,6 +14,7 @@ use crate::source::{self, is_ident_byte, mask};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -258,7 +259,15 @@ fn prove(project: &Project, quick: bool) -> Result<(bool, String)> {
     runners::bazel_build(&project.dir, &runners::port_label(&project.dir))
 }
 
-pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> Result<Report> {
+/// `looks` says whether Rattle's quick look passes on the port as it is, once that is known: it is the same for each of
+/// the port's functions.
+pub fn run(
+    project: &Project,
+    runner: &PortRunner,
+    max: usize,
+    proofs: bool,
+    looks: &Cell<Option<bool>>,
+) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
     let names: Vec<String> = project
@@ -286,7 +295,16 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     let root = copy.project.port_root()?;
     // Rattle's quick look keeps what hasn't changed, so it can refuse a mutant in a second where a build takes as long
     // as the whole proof. It has to pass on the port itself, or its no would say nothing.
-    let quick = check_proofs && !picked.is_empty() && goals::trial(&copy.project)?.0;
+    let quick = check_proofs
+        && !picked.is_empty()
+        && match looks.get() {
+            Some(quick) => quick,
+            None => {
+                let (passes, _) = goals::trial(&copy.project)?;
+                looks.set(Some(passes));
+                passes
+            }
+        };
     let mut results = Vec::new();
     for (k, m) in picked.iter().enumerate() {
         let start = std::time::Instant::now();

@@ -225,7 +225,10 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 .get("proofs")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            check::each_unit(&p, s(args, "unit"), |v| mutate::run(v, &r, max, proofs))
+            let looks = Default::default();
+            check::each_unit(&p, s(args, "unit"), |v| {
+                mutate::run(v, &r, max, proofs, &looks)
+            })
         }
         "prove" => crate::prove::prove(
             &project(args)?,
