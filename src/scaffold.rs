@@ -163,7 +163,11 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
                     }
                 }
             }
-            let sig = Signature::parse_with(s, &env)?;
+            let text = match src {
+                Some(src) => crate::objects::as_parameters(s, &lang, src, &mut env)?,
+                None => s.clone(),
+            };
+            let sig = Signature::parse_with(&text, &env)?;
             let types = sig.struct_decls();
             (sig, types)
         }
@@ -203,6 +207,15 @@ fn resolve(a: &BridgeArgs) -> Result<Resolved> {
     })
 }
 
+/// The signature with the bounds that a type parameter needs at a level.
+fn at_level(sig: Signature, level: Level) -> Signature {
+    if level > Level::Safe {
+        sig.with_rattle_bounds(level == Level::Correct)
+    } else {
+        sig
+    }
+}
+
 /// Adds a unit to the project in `dir`: its function goes into the same port file, at the
 /// project's level, and the harness is rewritten to serve every unit.
 pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
@@ -214,6 +227,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
         types,
         program,
     } = resolve(&a)?;
+    let sig = at_level(sig, project.manifest.level);
     if project.all_units().iter().any(|u| u.unit == sig.name) {
         bail!("`{}` is already a unit of {}", sig.name, dir.display());
     }
@@ -225,7 +239,9 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
             .flat_map(|u| u.types.clone())
             .collect::<Vec<_>>(),
     )?;
-    for d in sig::parse_decls(&types)? {
+    // What stands for a type parameter is a unit's own.
+    let own = sig::parse_decls(&types)?;
+    for d in own.into_iter().filter(|d| d.alias.is_none()) {
         if let Some(k) = known.iter().find(|k| k.name == d.name) {
             if k != &d {
                 bail!(
@@ -267,7 +283,12 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
         port.push('\n');
     }
     port.push('\n');
+    port = with_import(&port, exact_clone(&sig, &port));
     port.push_str(&struct_items(&sig, level, &port.clone()));
+    let traits = trait_items(&sig, &lang, source_text.as_deref(), level, &port);
+    port.push_str(&traits);
+    let mut sig = sig;
+    crate::objects::learn(&mut sig, &port);
     if project.view(project.manifest.units.len()).is_program() {
         if let Some(files) = sig.files() {
             port.push_str(&files_item(level, &files, &from));
@@ -276,11 +297,11 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     }
     port.push_str(&const_items(&sig, rust_original, &port.clone()));
     port.push_str(&unit_item(level, &sig, rust_original, &from));
-    std::fs::write(&root, port)?;
+    std::fs::write(&root, &port)?;
     let specs = dir.join("specs/Lib.antt");
     if level > Level::Safe && specs.exists() {
         let text = std::fs::read_to_string(&specs)?;
-        std::fs::write(&specs, extend_specs(&text, &sig.functions(), level))?;
+        std::fs::write(&specs, extend_specs(&text, &sig.functions(), level, &port))?;
     }
     project.save()?;
     write_generated(&project, &sig)?;
@@ -294,7 +315,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     );
     let _ = writeln!(text, "  signature  {sig}");
     let _ = writeln!(text, "  port       {}", root.display());
-    text.push_str(&type_notes(&a, &lang, &sig));
+    text.push_str(&type_notes(&a, &lang, &sig, source_text.as_deref()));
     if project.manifest.lock.is_some() {
         let _ = writeln!(
             text,
@@ -484,17 +505,27 @@ fn expected_unit(lang: &str, function: &str) -> String {
 }
 
 /// What the inferred signature can't say about the original's types, for bridge to tell.
-fn type_notes(a: &BridgeArgs, lang: &str, sig: &Signature) -> String {
+fn type_notes(a: &BridgeArgs, lang: &str, sig: &Signature, source: Option<&str>) -> String {
     let runes = lang == "go"
         && a.sig.is_none()
         && sig.params.iter().any(|p| {
             matches!(p.ty, Ty::Char) || matches!(&p.ty, Ty::Ref(t) if matches!(**t, Ty::Char))
         });
-    if runes {
-        "\nA Go `rune` parameter is typed `char`, so the recording tries only Unicode scalar values. A rune can be any int32: if the function handles negative values, surrogates (0xD800 to 0xDFFF) or values past 0x10FFFF, bridge it again with --sig and `i32` in place of `char`.\n".to_string()
-    } else {
-        String::new()
+    let mut out = String::new();
+    if let Some(note) = sig.stand_in_note() {
+        let _ = writeln!(
+            out,
+            "\nThis one is generic: {note}. For other cases, bridge it with --types \"type {} = ..\".",
+            sig.vars()[0].name
+        );
+        for note in crate::objects::left_out(sig, lang, source.unwrap_or("")) {
+            let _ = writeln!(out, "{note}.");
+        }
     }
+    if runes {
+        out.push_str("\nA Go `rune` parameter is typed `char`, so the recording tries only Unicode scalar values. A rune can be any int32: if the function handles negative values, surrogates (0xD800 to 0xDFFF) or values past 0x10FFFF, bridge it again with --sig and `i32` in place of `char`.\n");
+    }
+    out
 }
 
 /// `fn NAME(..) -> ..` → NAME.
@@ -527,6 +558,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         types,
         program,
     } = resolve(&a)?;
+    let sig = at_level(sig, a.level);
     let dir = a
         .out
         .clone()
@@ -579,7 +611,12 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     project.save()?;
 
     let rust_original = rust_original(&lang, &a.function, source_text.as_deref());
-    write_crate(&project, &sig, rust_original.as_deref())?;
+    write_crate(
+        &project,
+        &sig,
+        rust_original.as_deref(),
+        source_text.as_deref(),
+    )?;
 
     let mut text = String::new();
     let _ = writeln!(
@@ -593,7 +630,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     let _ = writeln!(text, "  claim      {}", a.level.claim());
     let _ = writeln!(text, "  port       {}", dir.join(a.level.file()).display());
     let _ = writeln!(text, "  task       {}", dir.join("TASK.md").display());
-    text.push_str(&type_notes(&a, &lang, &sig));
+    text.push_str(&type_notes(&a, &lang, &sig, source_text.as_deref()));
     if project.rattle_home().is_none() {
         let _ = writeln!(
             text,
@@ -622,7 +659,12 @@ pub fn refresh(project: &Project) -> Result<Report> {
     })
 }
 
-fn write_crate(project: &Project, sig: &Signature, rust_original: Option<&str>) -> Result<()> {
+fn write_crate(
+    project: &Project,
+    sig: &Signature,
+    rust_original: Option<&str>,
+    source_text: Option<&str>,
+) -> Result<()> {
     let dir = &project.dir;
     let level = project.manifest.level;
     write_generated(project, sig)?;
@@ -634,7 +676,7 @@ fn write_crate(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     )?;
     write_new(
         &dir.join(level.file()),
-        &port_source(project, sig, rust_original),
+        &port_source(project, sig, rust_original, source_text),
     )?;
     if level >= Level::PanicFree {
         write_proof_files(project, sig)?;
@@ -650,15 +692,16 @@ pub fn write_proof_files(project: &Project, sig: &Signature) -> Result<()> {
     std::fs::create_dir_all(dir.join("proofs"))?;
     let specs = dir.join("specs/Lib.antt");
     let sigs = project.functions()?;
+    let port = std::fs::read_to_string(project.port_root()?).unwrap_or_default();
     if specs.exists() {
         let text = std::fs::read_to_string(&specs)?;
-        let new = extend_specs(&text, &sigs, level);
+        let new = extend_specs(&text, &sigs, level, &port);
         if new != text {
             std::fs::write(&specs, new)?;
         }
     } else {
-        let mut text = specs_lib(sigs.first().unwrap_or(sig), level);
-        text = extend_specs(&text, &sigs[1.min(sigs.len())..], level);
+        let mut text = specs_lib(sigs.first().unwrap_or(sig), level, &port);
+        text = extend_specs(&text, &sigs[1.min(sigs.len())..], level, &port);
         std::fs::write(&specs, text)?;
     }
     write_new(&dir.join("proofs/Lib.antt"), &proofs_lib(project))?;
@@ -801,7 +844,12 @@ pub fn generated_files(project: &Project) -> Result<Vec<(String, String)>> {
     Ok(out)
 }
 
-fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) -> String {
+fn port_source(
+    project: &Project,
+    sig: &Signature,
+    rust_original: Option<&str>,
+    source_text: Option<&str>,
+) -> String {
     let level = project.manifest.level;
     let from = origin_label(project);
     let mut s = if level == Level::Safe {
@@ -818,7 +866,13 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
             level.claim()
         )
     };
+    s.push_str(exact_clone(sig, ""));
     s.push_str(&struct_items(sig, level, ""));
+    let traits = trait_items(sig, &project.manifest.original.lang, source_text, level, "");
+    s.push_str(&traits);
+    let mut sig = sig.clone();
+    crate::objects::learn(&mut sig, &traits);
+    let sig = &sig;
     if project.is_program() {
         if let Some(files) = sig.files() {
             s.push_str(&files_item(level, &files, &from));
@@ -828,6 +882,34 @@ fn port_source(project: &Project, sig: &Signature, rust_original: Option<&str>) 
     s.push_str(&const_items(sig, rust_original, ""));
     s.push_str(&unit_item(level, sig, rust_original, &from));
     s
+}
+
+/// The import that a signature's bounds need, unless `existing` has it.
+fn exact_clone(sig: &Signature, existing: &str) -> &'static str {
+    const IMPORT: &str = "use std::clone::ExactClone;\n\n";
+    let named = sig.angle().contains("ExactClone");
+    if named && !existing.contains(IMPORT.trim_end()) {
+        IMPORT
+    } else {
+        ""
+    }
+}
+
+/// A port with an import after its inner attributes and doc comments.
+fn with_import(port: &str, import: &str) -> String {
+    if import.is_empty() {
+        return port.to_string();
+    }
+    let mut at = 0;
+    for line in port.split_inclusive('\n') {
+        let t = line.trim();
+        if t.starts_with("//!") || t.starts_with("#![") || t.is_empty() {
+            at += line.len();
+        } else {
+            break;
+        }
+    }
+    format!("{}{import}{}", &port[..at], &port[at..])
 }
 
 /// The Rust original's top-level consts that the unit's copied function uses, directly or
@@ -943,6 +1025,36 @@ fn public(item: &str, name: &str) -> String {
     format!("{}pub {}", &item[..from], &item[start..])
 }
 
+/// The level's mark on a function.
+fn mark(level: Level) -> &'static str {
+    match level {
+        Level::Safe => "",
+        Level::PanicFree => "#[never_panics]",
+        _ => "#[total]",
+    }
+}
+
+/// The original's traits that the signature's type parameters have, with their impls.
+fn trait_items(
+    sig: &Signature,
+    lang: &str,
+    source_text: Option<&str>,
+    level: Level,
+    existing: &str,
+) -> String {
+    let env = sig::parse_decls(&sig.struct_decls()).unwrap_or_default();
+    let contracts = level == Level::Correct;
+    crate::objects::port_items(
+        sig,
+        lang,
+        source_text,
+        &env,
+        mark(level),
+        contracts,
+        existing,
+    )
+}
+
 /// One unit's function in the port: copied from a Rust original, or a `todo!` stub, with the
 /// level's mark and, at L3, an `ensures` that names the spec.
 fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &str) -> String {
@@ -957,6 +1069,10 @@ fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &
     let mut s = String::new();
     if level == Level::Safe {
         match original_item {
+            // One that takes trait objects is generic in the port.
+            Some((body, item)) if source::find_word(&item, "dyn", 0).is_some() => {
+                let _ = writeln!(s, "pub {sig} {body}");
+            }
             Some((_, item)) => {
                 s.push_str(&public(&item, &sig.name));
                 s.push('\n');
@@ -971,16 +1087,16 @@ fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &
         }
         return s;
     }
-    let mark = if level == Level::PanicFree {
-        "#[never_panics]"
-    } else {
-        "#[total]"
-    };
-    let _ = writeln!(s, "{mark}");
+    let _ = writeln!(s, "{}", mark(level));
     let _ = writeln!(s, "pub {sig}");
     let outs = outputs(sig);
     if level == Level::Correct && !outs.is_empty() {
-        let call = format!("specs.{} {}", sig.name, sig.clause_args().join(" "));
+        let of: Vec<String> = sig.members().into_iter().map(|m| m.clause).collect();
+        let call = format!(
+            "specs.{} {}",
+            sig.name,
+            [of, sig.clause_args()].concat().join(" ")
+        );
         if outs.len() == 1 {
             let _ = writeln!(s, "    ensures {{ {} ≡ {call} }}", outs[0].0);
         } else {
@@ -1003,15 +1119,15 @@ fn unit_item(level: Level, sig: &Signature, rust_original: Option<&str>, from: &
     s
 }
 
-/// What a call gives back, as clauses name it: `result` unless the function returns `()`,
-/// then `v.new` for each `&mut` parameter.
-fn outputs(sig: &Signature) -> Vec<(String, Ty)> {
+/// What a call gives back, as clauses name it, and its type there: `result` unless the function
+/// returns `()`, then `v.new` for each `&mut` parameter.
+fn outputs(sig: &Signature) -> Vec<(String, String)> {
     let mut outs = Vec::new();
     if sig.ret != Ty::Unit {
-        outs.push(("result".to_string(), sig.ret.clone()));
+        outs.push(("result".to_string(), sig.port_ret().antt()));
     }
-    for p in sig.mutables() {
-        outs.push((format!("{}.new", p.name), p.ty.owned()));
+    for p in sig.port_params().iter().filter(|p| p.mutable) {
+        outs.push((format!("{}.new", p.name), p.ty.antt()));
     }
     outs
 }
@@ -1076,12 +1192,12 @@ use std.List.Perm
 from std.Path use ap, subst, sym, ◌∙◌
 ";
 
-fn specs_lib(sig: &Signature, level: Level) -> String {
+fn specs_lib(sig: &Signature, level: Level, port: &str) -> String {
     let mut s = String::from(
         "-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.\n",
     );
     s.push_str(ANTT_IMPORTS);
-    let (imports, todo) = spec_todo(sig, level, "");
+    let (imports, todo) = spec_todo(sig, level, "", port);
     for line in imports {
         s.push_str(&line);
         s.push('\n');
@@ -1099,7 +1215,10 @@ const PRELUDE_NAMES: &[&str] = &[
 /// The `from` lines for a spec of `sig` that `existing` lacks (the port's structs, and the
 /// comparisons on ℤ that the prelude leaves out), and at L3 the commented-out spec to fill in.
 /// AnTT wants every `from` line above the first declaration: see [`insert_imports`].
-fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, String) {
+fn spec_todo(sig: &Signature, level: Level, existing: &str, port: &str) -> (Vec<String>, String) {
+    let mut sig = sig.clone();
+    crate::objects::learn(&mut sig, port);
+    let sig = &sig;
     let mut s = String::new();
     let mut imports = Vec::new();
     let outs = outputs(sig);
@@ -1130,21 +1249,45 @@ fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, Str
             structs.push((*v).clone());
         }
     }
+    // A variant that has its struct's name takes it, and the type is `Square-Type`.
+    let both: Vec<String> = all
+        .iter()
+        .filter(|v| structs.contains(**v) && !enums.iter().any(|(n, _)| n == **v))
+        .filter(|v| crate::objects::is_kind(sig, v))
+        .map(|v| format!("{v}-Type"))
+        .collect();
+    structs.extend(both);
     structs.sort();
+    structs.dedup();
     structs.retain(|n| !imported("Rattle.port.types", n));
     if !structs.is_empty() {
         imports.push(format!("from Rattle.port.types use {}", structs.join(", ")));
     }
     let signed = sig.ret.contains_signed() || sig.params.iter().any(|p| p.ty.contains_signed());
+    let ordered = sig.members().iter().any(|m| m.ty.contains("Ordering"));
+    if level == Level::Correct && ordered && !imported(ORDERINGS, "Ordering") {
+        imports.push(format!("from {ORDERINGS} use {ORDERING_NAMES}"));
+    }
     if level == Level::Correct && signed && !imported(INTEGERS, "ltb_ℤ") {
         imports.push(format!("from {INTEGERS} use {INTEGER_NAMES}"));
     }
+    if level == Level::Correct {
+        s.push_str(&crate::objects::spec_todos(sig, port, existing));
+    }
     if level == Level::Correct && !outs.is_empty() {
-        let mut tys: Vec<String> = sig.params.iter().map(|p| p.ty.antt()).collect();
+        let members = sig.members();
+        let mut tys: Vec<String> = sig
+            .vars()
+            .iter()
+            .map(|v| format!("{{{} : Type 𝓁}}", v.name))
+            .chain(members.iter().map(|m| format!("({})", m.ty)))
+            .chain(sig.port_params().iter().map(|p| p.ty.antt()))
+            .collect();
+        let level = if sig.vars().is_empty() { "" } else { " {𝓁}" };
         let out = outs
             .iter()
-            .map(|(_, t)| {
-                let a = t.antt();
+            .map(|(_, a)| {
+                let a = a.clone();
                 if outs.len() > 1 && a.contains(' ') {
                     format!("({a})")
                 } else {
@@ -1154,7 +1297,11 @@ fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, Str
             .collect::<Vec<_>>()
             .join(" × ");
         tys.push(out);
-        let args: Vec<String> = sig.params.iter().map(|p| p.name.clone()).collect();
+        let args: Vec<String> = members
+            .iter()
+            .map(|m| m.name.clone())
+            .chain(sig.params.iter().map(|p| p.name.clone()))
+            .collect();
         let _ = writeln!(
             s,
             "-- TODO: say what `{name}` returns, as plainly as the original does it. This is the claim\n\
@@ -1162,7 +1309,7 @@ fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, Str
              -- `abbrev pub` so that clauses can name it and tactics see inside, also when it recurs.\n\
              -- Uncomment once it has a body:\n\
              --\n\
-             -- abbrev pub {name} : {ty}\n\
+             -- abbrev pub {name}{level} : {ty}\n\
              -- {name} {args} = ?",
             name = sig.name,
             ty = tys.join(" → "),
@@ -1175,6 +1322,10 @@ fn spec_todo(sig: &Signature, level: Level, existing: &str) -> (Vec<String>, Str
     (imports, s)
 }
 
+/// How two values of an ordered type parameter compare.
+const ORDERINGS: &str = "Rattle.core.specs.cmp";
+const ORDERING_NAMES: &str = "Ordering, is_eq, is_le, is_lt";
+
 /// Where ℤ's Boolean comparisons, division and remainder live: the prelude has only `+ - *`
 /// and the comparisons that are types.
 const INTEGERS: &str = "RattleIntegers.Integer";
@@ -1182,10 +1333,10 @@ const INTEGER_NAMES: &str = "eqb_ℤ, leb_ℤ, ltb_ℤ, magnitude, neg_ℤ, ◌%
 
 /// `text` (a specs file) with what each of `sigs` needs at `level` and lacks: its imports in
 /// the header, and its commented-out spec at the end unless the file mentions one already.
-fn extend_specs(text: &str, sigs: &[Signature], level: Level) -> String {
+fn extend_specs(text: &str, sigs: &[Signature], level: Level, port: &str) -> String {
     let mut text = text.to_string();
     for sig in sigs {
-        let (imports, todo) = spec_todo(sig, level, &text);
+        let (imports, todo) = spec_todo(sig, level, &text, port);
         text = insert_imports(&text, &imports);
         let mentioned = text.contains(&format!("abbrev pub {} ", sig.name));
         if !todo.is_empty() && !mentioned {
@@ -1250,6 +1401,25 @@ fn proofs_lib(project: &Project) -> String {
 
 fn invariants(project: &Project) -> String {
     let unit = &project.manifest.unit;
+    let mut sig = project.sig().ok();
+    let port = project
+        .port_root()
+        .and_then(|p| Ok(std::fs::read_to_string(p)?));
+    if let (Some(sig), Ok(port)) = (&mut sig, port) {
+        crate::objects::learn(sig, &port);
+    }
+    let vars = sig.as_ref().is_some_and(|s| !s.vars().is_empty());
+    // A generic function takes its generics first, and a spec what the bounds give it.
+    let (of, given, g) = if vars {
+        ("(g : _) → ", "{𝓁, _} g", " g")
+    } else {
+        ("", "{𝓁, _}", "")
+    };
+    let members: String = sig
+        .iter()
+        .flat_map(|s| s.members())
+        .map(|m| format!(" g.{}", m.clause))
+        .collect();
     format!(
         "from RattleGenerated.Prelude use ThisTarget\nmod invariants ⦃this_target : ThisTarget⦄ where\n\n\
          {ANTT_IMPORTS}\n\
@@ -1261,11 +1431,11 @@ fn invariants(project: &Project) -> String {
          -- from Rattle.port.crate.given use {unit}-given\n\
          -- from Rattle.port.specs use {unit} as {unit}-spec\n\
          --\n\
-         -- abbrev pub {unit} {{𝓁}} : {unit}-given {{𝓁, _}}\n\
-         -- {unit} = record {{\n\
+         -- abbrev pub {unit} {{𝓁}} : {of}{unit}-given {given}\n\
+         -- {unit}{g} = record {{\n\
          --   -- `for x in xs`: what is done, with the spec of what is left, gives the whole. A\n\
          --   -- counter's bound lets the tactic see that its `+ 1` doesn't overflow.\n\
-         --   loop-x = λ now. (now.n + {unit}-spec now.x-iterator ≡ {unit}-spec now.xs.now)\n\
+         --   loop-x = λ now. (now.n + {unit}-spec{members} now.x-iterator ≡ {unit}-spec{members} now.xs.now)\n\
          --     × (now.n + length now.x-iterator ≤ length now.xs.now);\n\
          --   -- `while i < xs.len()`: a bound, and a measure that falls.\n\
          --   loop-i = λ now. now.i ≤ length now.xs.now;\n\
@@ -1307,6 +1477,14 @@ fn task(project: &Project, sig: &Signature) -> String {
                 "- `{}`: `{}`, from `{from}` ({})",
                 u.unit, u.signature, u.original.lang
             );
+            let note = project.functions().ok().and_then(|sigs| {
+                sigs.iter()
+                    .find(|g| g.name == u.unit)
+                    .and_then(|g| g.stand_in_note())
+            });
+            if let Some(note) = note {
+                let _ = writeln!(s, "  - Generic: {note}.");
+            }
         }
         s.push_str("\nEach command below works on every unit; add `--unit NAME` for one.\n\n");
     } else {
@@ -1332,6 +1510,9 @@ fn task(project: &Project, sig: &Signature) -> String {
             );
         }
         let _ = writeln!(s, "- Signature: `{sig}`");
+        if let Some(note) = sig.stand_in_note() {
+            let _ = writeln!(s, "- Generic: {note}.");
+        }
         let _ = writeln!(s, "- Claim when done: {}", level.claim());
         let _ = writeln!(
             s,
@@ -1438,7 +1619,7 @@ mod tests {
         ])
         .unwrap();
         let sig = Signature::parse_with("fn f(d: &Dir, p: &Pick) -> Dir", &env).unwrap();
-        let (imports, _) = spec_todo(&sig, Level::Correct, "");
+        let (imports, _) = spec_todo(&sig, Level::Correct, "", "");
         // `Up` is in both enums and `Some` is the prelude's, so neither comes in.
         assert_eq!(
             imports[0],
@@ -1474,11 +1655,11 @@ mod tests {
             sel: 0,
             base: None,
         };
-        let s = port_source(&project, &sig, None);
+        let s = port_source(&project, &sig, None, None);
         assert!(s.contains("#![targets(\"x86_64-linux\")]"));
         assert!(s.contains("#[total]\npub fn find(items: &[u32], key: u32) -> Option<usize>"));
         assert!(s.contains("ensures { result ≡ specs.find items.now key }"));
-        let spec = specs_lib(&sig, Level::Correct);
+        let spec = specs_lib(&sig, Level::Correct, "");
         assert!(spec.contains("abbrev pub find : List ℕ → ℕ → Option ℕ"));
     }
 
@@ -1491,9 +1672,9 @@ mod tests {
             "-- about\nfrom A use b,\n    c\nuse D\nfrom E use g\n\nabbrev pub f : ℕ\nf = 1\n"
         );
         let sig = Signature::parse("fn neg(x: i32) -> i32").unwrap();
-        let once = extend_specs(text, std::slice::from_ref(&sig), Level::Correct);
+        let once = extend_specs(text, std::slice::from_ref(&sig), Level::Correct, "");
         assert!(once.contains("from RattleIntegers.Integer use eqb_ℤ"));
         assert!(once.contains("-- abbrev pub neg : ℤ → ℤ"));
-        assert_eq!(extend_specs(&once, &[sig], Level::Correct), once);
+        assert_eq!(extend_specs(&once, &[sig], Level::Correct, ""), once);
     }
 }

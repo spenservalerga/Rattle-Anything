@@ -130,6 +130,12 @@ pub enum Ty {
     },
     /// `&T` for a type that isn't a string or a slice: `&Point`, `&(u8, u8)`, `&[u8; 4]`.
     Ref(Box<Ty>),
+    /// A type parameter, with the type that stands for it in the cases. Only a signature's
+    /// generic form has these (see `generics.rs`).
+    Var {
+        name: String,
+        stands: Box<Ty>,
+    },
     Unit,
 }
 
@@ -186,7 +192,7 @@ impl Ty {
     fn children(&self) -> Vec<&Ty> {
         match self {
             Ty::List { elem, .. } | Ty::Array { elem, .. } => vec![elem],
-            Ty::Option(t) | Ty::Ref(t) => vec![t],
+            Ty::Option(t) | Ty::Ref(t) | Ty::Var { stands: t, .. } => vec![t],
             Ty::Result(a, b) => vec![a, b],
             Ty::Tuple(ts) => ts.iter().collect(),
             Ty::Struct { fields, .. } => fields.iter().map(|(_, t)| t).collect(),
@@ -215,6 +221,7 @@ impl Ty {
             Ty::Result(a, b) => Ty::Result(Box::new(a.owned()), Box::new(b.owned())),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(Ty::owned).collect()),
             Ty::Ref(t) => t.owned(),
+            Ty::Var { stands, .. } => stands.owned(),
             t => t.clone(),
         }
     }
@@ -239,7 +246,7 @@ impl Ty {
             ),
             Ty::Struct { name, .. } => format!("st_{name}"),
             Ty::Enum { name, .. } => format!("en_{name}"),
-            Ty::Ref(t) => t.mangle(),
+            Ty::Ref(t) | Ty::Var { stands: t, .. } => t.mangle(),
             Ty::Unit => "unit".into(),
         }
     }
@@ -264,6 +271,7 @@ impl Ty {
                 .join(" × "),
             Ty::Struct { name, .. } | Ty::Enum { name, .. } => name.clone(),
             Ty::Ref(t) => t.antt(),
+            Ty::Var { name, .. } => name.clone(),
             Ty::Unit => "⊤".into(),
         }
     }
@@ -330,6 +338,8 @@ impl Ty {
             }),
             Ty::Enum { name, variants } => json!({
                 "k": "enum",
+                // Each value is an object of one of the original's classes.
+                "any": crate::objects::is_any(self),
                 "name": name,
                 "variants": variants.iter().map(|v| json!({
                     "name": v.name,
@@ -338,7 +348,7 @@ impl Ty {
                     "fields": v.fields.iter().map(|(n, t)| json!([n, t.descriptor()])).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             }),
-            Ty::Ref(t) => t.descriptor(),
+            Ty::Ref(t) | Ty::Var { stands: t, .. } => t.descriptor(),
             Ty::Unit => json!({"k": "unit"}),
         }
     }
@@ -357,7 +367,7 @@ impl Ty {
             Ty::Bool => Some(2),
             Ty::Unit => Some(1),
             Ty::Option(t) => t.cardinality()?.checked_add(1),
-            Ty::Ref(t) => t.cardinality(),
+            Ty::Ref(t) | Ty::Var { stands: t, .. } => t.cardinality(),
             Ty::Result(a, b) => a.cardinality()?.checked_add(b.cardinality()?),
             Ty::Tuple(ts) => product(ts.iter()),
             Ty::Struct { fields, .. } => product(fields.iter().map(|(_, t)| t)),
@@ -415,6 +425,7 @@ impl Ty {
             Ty::Struct { name, .. } | Ty::Enum { name, .. } if prefix.is_empty() => name.clone(),
             Ty::Struct { name, .. } | Ty::Enum { name, .. } => format!("{prefix}::{name}"),
             Ty::Ref(t) => format!("&{}", t.rust(prefix)),
+            Ty::Var { name, .. } => name.clone(),
             Ty::Unit => "()".into(),
         }
     }
@@ -513,12 +524,15 @@ pub struct Signature {
     /// It is a program that reads files, whose port says which in a second function
     /// ([`Signature::files`]).
     pub reads_files: bool,
+    /// The form with type parameters, if it has any: `params` and `ret` have a type in the
+    /// place of each.
+    pub generic: Option<Box<crate::generics::Generic>>,
 }
 
 impl fmt::Display for Signature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "fn {}(", self.name)?;
-        for (i, p) in self.params.iter().enumerate() {
+        write!(f, "fn {}{}(", self.name, self.angle())?;
+        for (i, p) in self.port_params().iter().enumerate() {
             if i > 0 {
                 write!(f, ", ")?;
             }
@@ -526,7 +540,7 @@ impl fmt::Display for Signature {
         }
         write!(f, ")")?;
         if self.ret != Ty::Unit {
-            write!(f, " -> {}", self.ret)?;
+            write!(f, " -> {}", self.port_ret())?;
         }
         Ok(())
     }
@@ -539,6 +553,8 @@ pub struct StructDecl {
     pub fields: Vec<(String, String)>,
     /// For an enum: its variants (and `fields` is empty).
     pub variants: Option<Vec<VariantDecl>>,
+    /// For `type T = u8`: the type that stands for a type parameter.
+    pub alias: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -555,10 +571,21 @@ impl StructDecl {
             name: name.to_string(),
             fields,
             variants: None,
+            alias: None,
+        }
+    }
+
+    pub fn alias(name: &str, stands: &str) -> StructDecl {
+        StructDecl {
+            alias: Some(stands.to_string()),
+            ..StructDecl::new(name, vec![])
         }
     }
 
     pub fn text(&self) -> String {
+        if let Some(t) = &self.alias {
+            return format!("type {} = {t}", self.name);
+        }
         if let Some(vs) = &self.variants {
             let vs: Vec<String> = vs
                 .iter()
@@ -609,11 +636,11 @@ impl Signature {
         let t = t
             .strip_prefix("fn ")
             .with_context(|| format!("a signature starts with `fn`: {text}"))?;
+        let (t, vars) = crate::generics::split(&collapse_ws(t))?;
+        let t = t.as_str();
+        let env = &crate::generics::stand_ins(&vars, env)?;
         let open = t.find('(').context("missing `(` in signature")?;
         let name = t[..open].trim().to_string();
-        if name.contains('<') {
-            bail!("generic functions can't be bridged yet: give a concrete signature with --sig");
-        }
         if !is_ident(&name) {
             bail!("`{name}` is not a function name");
         }
@@ -637,7 +664,6 @@ impl Signature {
             params.push(param);
         }
         let rest = t[close + 1..].trim();
-        let rest = rest.split(" where ").next().unwrap_or(rest);
         let rest = rest
             .trim_end_matches('{')
             .trim()
@@ -653,12 +679,17 @@ impl Signature {
         if ret.has_borrow() {
             bail!("a borrowed return type (`{ret}`) can't be bridged; return an owned value");
         }
-        Ok(Signature {
-            name,
-            params,
-            ret,
-            reads_files: false,
-        })
+        crate::generics::both_forms(
+            Signature {
+                name,
+                params,
+                ret,
+                reads_files: false,
+                generic: None,
+            },
+            vars,
+            env,
+        )
     }
 
     /// The same, as a program's.
@@ -724,14 +755,24 @@ impl Signature {
             .try_fold(1u128, |acc, p| acc.checked_mul(p.ty.cardinality()?))
     }
 
-    /// The declarations of every struct the signature uses, each after those it depends on.
+    /// The declarations of every struct the signature uses, each after those it depends on, and
+    /// then what stands for each type parameter.
     pub fn struct_decls(&self) -> Vec<String> {
         let mut found = Vec::new();
         for p in &self.params {
             p.ty.collect_structs(&mut found);
         }
         self.ret.collect_structs(&mut found);
-        found.iter().filter_map(Ty::decl_text).collect()
+        for v in self.vars() {
+            v.stands.collect_structs(&mut found);
+        }
+        let mut out: Vec<String> = found.iter().filter_map(Ty::decl_text).collect();
+        out.extend(
+            self.vars()
+                .iter()
+                .map(|v| StructDecl::alias(&v.name, &v.stands.to_string()).text()),
+        );
+        out
     }
 }
 
@@ -778,6 +819,10 @@ fn parse_param(pname: &str, ty_text: &str, env: &[StructDecl]) -> Result<Param> 
         bail!("`{ty}` holds a borrowed value, which can't be bridged; use owned values inside");
     }
     Ok(Param::new(pname, ty))
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn cut_at_clause(r: &str) -> &str {
@@ -971,6 +1016,16 @@ fn resolve(s: &str, env: &[StructDecl], depth: usize) -> Result<Ty> {
     // A struct, possibly named with a path: `crate::geo::Point`.
     let last = s.rsplit("::").next().unwrap_or(s);
     if is_ident(last) {
+        if let Some(t) = env
+            .iter()
+            .find(|d| d.name == last)
+            .and_then(|d| d.alias.as_ref())
+        {
+            return Ok(Ty::Var {
+                name: last.to_string(),
+                stands: Box::new(sub(t)?),
+            });
+        }
         if let Some(d) = env.iter().find(|d| d.name == last)
             && let Some(vs) = &d.variants
         {
@@ -1212,6 +1267,7 @@ fn parse_enums(text: &str, code: &str) -> Vec<StructDecl> {
                 name,
                 fields: vec![],
                 variants: Some(variants),
+                alias: None,
             });
         }
         from = close;
@@ -1244,10 +1300,19 @@ fn strip_attrs(body: &str) -> String {
 pub fn parse_decls(texts: &[String]) -> Result<Vec<StructDecl>> {
     let mut out = Vec::new();
     for t in texts {
+        if let Some((name, stands)) = t
+            .trim()
+            .strip_prefix("type ")
+            .and_then(|r| r.trim_end().trim_end_matches(';').split_once('='))
+            && is_ident(name.trim())
+        {
+            out.push(StructDecl::alias(name.trim(), stands.trim()));
+            continue;
+        }
         let found = parse_structs(t);
         if found.is_empty() {
             bail!(
-                "`{t}` isn't a struct or enum declaration like `struct Point {{ x: i32, y: i32 }}` or `enum Dir {{ Up, Down }}`"
+                "`{t}` isn't a declaration like `struct Point {{ x: i32, y: i32 }}`, `enum Dir {{ Up, Down }}` or `type T = u32`"
             );
         }
         out.extend(found);
@@ -1276,10 +1341,19 @@ pub fn infer(lang: &str, source: &str, function: &str, extra: &[StructDecl]) -> 
             infer_method(lang, source, ty, method, &env)?
         }
         "rust" => infer_rust(source, function, &env)?,
-        "python" => infer_python(source, function, &env, None)?,
-        "typescript" | "javascript" => infer_ts(source, function, &env, None)?,
+        "python" | "typescript" | "javascript" => {
+            // A base class among the types is a type parameter, as `S: Shape` in the port.
+            let (text, vars) =
+                crate::objects::classes_as_parameters(lang, source, function, &mut env)?;
+            let sig = if lang == "python" {
+                infer_python(&text, function, &env, None)?
+            } else {
+                infer_ts(&text, function, &env, None)?
+            };
+            crate::generics::both_forms(sig, vars, &env)?.with_clones()
+        }
         "c" => crate::native::infer_c(source, function)?,
-        "go" => crate::native::infer_go(source, function)?,
+        "go" => crate::native::infer_go(source, function, extra)?.with_clones(),
         other => {
             bail!("can't infer a signature from {other}: pass --sig \"fn {function}(..) -> ..\"")
         }
@@ -1302,7 +1376,10 @@ pub fn source_structs(lang: &str, source: &str) -> Vec<StructDecl> {
 fn infer_rust(source: &str, function: &str, env: &[StructDecl]) -> Result<Signature> {
     let header = crate::source::rust_fn_header(source, function)
         .with_context(|| format!("no `fn {function}` in the Rust source"))?;
-    Signature::parse_with(&expand_rust_aliases(source, &header), env)
+    let mut env = env.to_vec();
+    let header = expand_rust_aliases(source, &header);
+    let header = crate::objects::as_parameters(&header, "rust", source, &mut env)?;
+    Signature::parse_with(&header, &env)
 }
 
 /// The file's type aliases without parameters, `type NAME = TYPE;`, as (NAME, TYPE).
@@ -1503,6 +1580,7 @@ fn method_signature(
         params,
         ret,
         reads_files: false,
+        generic: None,
     }
 }
 
@@ -1556,7 +1634,7 @@ fn infer_method(
                 .with_context(|| format!("can't read the header of `{ty}::{method}`"))?;
             Signature::parse_with(&expand_rust_aliases(source, &header), env)
         }
-        "go" => crate::native::infer_go(source, &format!("{ty}.{method}")),
+        "go" => crate::native::infer_go(source, &format!("{ty}.{method}"), env),
         other => bail!(
             "methods are bridged from Python, TypeScript, Rust and Go; for {other}, wrap the method in a function, or use --original-cmd"
         ),
@@ -1774,7 +1852,7 @@ fn hoist_assoc_consts(source: &str, ty: &str, mut item: String) -> (String, Stri
     (consts, item)
 }
 
-fn replace_word(text: &str, word: &str, with: &str) -> String {
+pub fn replace_word(text: &str, word: &str, with: &str) -> String {
     let code = crate::source::mask(text);
     let mut out = String::new();
     let mut last = 0;
@@ -2237,6 +2315,7 @@ fn python_enums(source: &str) -> Vec<StructDecl> {
                 name,
                 fields: vec![],
                 variants: Some(variants),
+                alias: None,
             });
         }
     }
@@ -2527,6 +2606,7 @@ fn ts_enums(source: &str, code: &str) -> Vec<StructDecl> {
                 name,
                 fields: vec![],
                 variants: Some(variants),
+                alias: None,
             });
         }
         from = close;
@@ -2570,6 +2650,7 @@ fn ts_enums(source: &str, code: &str) -> Vec<StructDecl> {
                 name,
                 fields: vec![],
                 variants: Some(variants),
+                alias: None,
             });
         }
     }
@@ -2740,9 +2821,9 @@ mod tests {
     fn stops_at_clauses_and_lifetimes() {
         let s =
             Signature::parse("fn max<>(x: u8, y: u8) -> u8 ensures { result ≡ specs.larger x y }");
-        assert!(s.is_err()); // generics
-        let s = Signature::parse("fn first<'a>(x: &'a str) -> String");
-        assert!(s.is_err());
+        assert!(s.unwrap().vars().is_empty());
+        let s = Signature::parse("fn first<'a>(x: &'a str) -> String").unwrap();
+        assert_eq!(s.to_string(), "fn first(x: &str) -> String");
         let s = Signature::parse(
             "fn max(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }",
         )

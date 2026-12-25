@@ -24,6 +24,13 @@ parameters need `--sig`, which can also name `char`, `[T; N]` and `Result<T, E>`
   matches any `Err` the port returns. That is how a port that can't panic keeps the original's
   failures: return `Err` where Python raised.
 
+- **Type parameters** (`T = TypeVar("T")`, `def last[T](..)`) give a generic port. `T` starts as `PartialEq`, and `Clone`
+  if the result has one. If the function orders its items, say so: `--sig "fn best<T: Ord + Clone>(xs: &[T]) -> Option<T>"`.
+  `T` is `u8` in the cases unless `--types "type T = String"` says otherwise.
+- **A base class, `ABC` or `Protocol` as a type** gives a port that is generic over a trait with its methods. Each
+  dataclass in the file that names it as a base becomes a struct with an impl to fill in, and the harness makes real
+  instances of those. See "Trait objects" in `explain rust`.
+
 - **Python ints never overflow; Rattle's do.** Pick the narrowest type that holds every real
   value, and pass it with `--sig`. A result that doesn't fit is recorded as `range`, and a
   panic-free port must leave such inputs out with a `requires` (the user accepts how many).

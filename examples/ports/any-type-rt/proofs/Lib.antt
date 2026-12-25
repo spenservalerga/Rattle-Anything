@@ -1,0 +1,149 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, drop, false, inl, inr, length, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.cmp use Ordering, is_lt
+from Rattle.port.crate.invariants use largest_after
+from Rattle.port.crate.needs use
+    count_larger-count-preserved-goal, largest-returns-goal, largest-scan-preserved-goal, position-returns-then-eq-goal,
+    position-scan-preserved-goal
+from Rattle.port.specs use count_larger, larger, largest_from, position_from
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- The library's `at_bound` and `drop_next` are for the numbers' level. These are for any type.
+in_list {𝓁} : {T : Type 𝓁} (xs : List T) (i : ℕ) {x : T} → get_elem? xs i ≡ Some x → i < length xs
+in_list [] _ found = absurd (grind only found)
+in_list (_ ∷ _) zero _ = omega
+in_list (_ ∷ rest) (suc i) found = omega only (in_list rest i found)
+
+next_item {𝓁} : {T : Type 𝓁} (xs : List T) (i : ℕ) {x : T}
+    → get_elem? xs i ≡ Some x → drop i xs ≡ x ∷ drop (i + 1) xs
+next_item [] _ found = absurd (grind only found)
+next_item (x ∷ rest) zero found = grind only found
+next_item (first ∷ rest) (suc i) {x} found =
+    let step : suc (i + 1) ≡ suc i + 1 = omega in
+    next_item rest i found ∙ ap (λ n. x ∷ drop n (first ∷ rest)) step
+
+at_end {𝓁} : {T : Type 𝓁} (xs : List T) (i : ℕ) → length xs ≤ i → drop i xs ≡ []
+at_end [] zero _ = grind only
+at_end [] (suc _) _ = grind only
+at_end (_ ∷ _) zero never = absurd (omega only never)
+at_end (_ ∷ rest) (suc i) past = at_end rest i (omega only past)
+
+-- A search from `i` looks at the item there, and then goes on.
+search_step {𝓁} : {T : Type 𝓁} (eq : T → T → Bool) (xs : List T) (i : ℕ) (wanted : T) {x : T} {b : Bool}
+    → get_elem? xs i ≡ Some x → eq x wanted ≡ b
+    → position_from eq i (drop i xs) wanted
+      ≡ cond b (Some i) (position_from eq (i + 1) (drop (i + 1) xs) wanted)
+search_step eq xs i wanted at_i is =
+    ap (λ rest. position_from eq i rest wanted) (next_item xs i at_i)
+    ∙ ap (λ b. cond b (Some i) (position_from eq (i + 1) (drop (i + 1) xs) wanted)) is
+
+pub position-returns-then-eq {𝓁} : position-returns-then-eq-goal {𝓁}
+position-returns-then-eq g known =
+    let same = sym known.eq.ensures.value ∙ known.if-eq.is in
+    sym (search_step g.T-PartialEq.eq known.args.items.now known.scan.i known.args.wanted.now known.element-items.is same)
+    ∙ known.scan.invariant.1
+
+pub position-scan-preserved {𝓁} : position-scan-preserved-goal {𝓁}
+position-scan-preserved g known =
+    let xs = known.args.items.now in
+    let wanted = known.args.wanted.now in
+    let eq = g.T-PartialEq.eq in
+    let differs = sym known.eq.ensures.value ∙ known.if-eq.is in
+    ( omega (in_list xs known.scan.i known.element-items.is, known.i.is)
+    , ap (λ n. position_from eq n (drop n xs) wanted) known.i.is
+      ∙ sym (search_step eq xs known.scan.i wanted known.element-items.is differs)
+      ∙ known.scan.invariant.1
+    )
+
+-- The best so far meets the item at `i`: whichever wins goes on with the rest.
+best_step {𝓁} : {T : Type 𝓁} (cmp : T → T → Ordering) (xs : List T) (i : ℕ) {best : Option T} {x y : T} {b : Bool}
+    → best ≡ Some x → get_elem? xs i ≡ Some y → is_lt (Some (cmp x y)) ≡ b
+    → largest_after cmp best (drop i xs) ≡ largest_after cmp (Some (cond b y x)) (drop (i + 1) xs)
+best_step cmp xs i {x = x} {y = y} at_best at_i is =
+    ap (λ best. largest_after cmp best (drop i xs)) at_best
+    ∙ ap (λ rest. largest_after cmp (Some x) rest) (next_item xs i at_i)
+    ∙ ap (λ b. largest_after cmp (Some (cond b y x)) (drop (i + 1) xs)) is
+
+pub largest-returns {𝓁} : largest-returns-goal {𝓁}
+largest-returns g known =
+    let xs = known.args.items.now in
+    let cmp = g.T-Ord.cmp in
+    let copied = g.T-Clone-exact (Unit {𝓁}) known.element-items.value known.clone.result known.clone.ensures.value in
+    let all_seen = at_end xs known.scan.i (omega (known.scan-test.is, known.len.ensures.value)) in
+    ap Some copied
+    ∙ sym (ap (λ rest. largest_after cmp (Some known.element-items.value) rest) all_seen)
+    ∙ sym (ap (λ best. largest_after cmp best (drop known.scan.i xs)) known.element-items.is)
+    ∙ known.scan.invariant.2
+
+pub largest-scan-preserved {𝓁} : largest-scan-preserved-goal {𝓁}
+largest-scan-preserved g known =
+    let xs = known.args.items.now in
+    let cmp = g.T-Ord.cmp in
+    let x = known.element-items.value in
+    let y = known.element-items-2.value in
+    let i = known.scan.i in
+    let bound = in_list xs i known.element-items-2.is in
+    let compared = known.partial_cmp.ensures.value ∙ g.T-Ord.matches_partial_cmp x y in
+    let later = ap (λ n. largest_after cmp (get_elem? xs known.if.best) (drop n xs)) known.i.is in
+    elim known.if.branch [
+      | inl way ↦
+          let less : is_lt (Some (cmp x y)) ≡ true = grind only (compared, way.if.is, known.after-match-partial_cmp.branch) in
+          ( omega (bound, known.i.is)
+          , omega (way.best-is, known.i.is)
+          , later
+            ∙ ap (λ best. largest_after cmp best (drop (i + 1) xs)) (ap (λ n. get_elem? xs n) way.best-is ∙ known.element-items-2.is)
+            ∙ sym (best_step cmp xs i known.element-items.is known.element-items-2.is less)
+            ∙ known.scan.invariant.2
+          )
+      | inr way ↦
+          let not_less : is_lt (Some (cmp x y)) ≡ false = grind only (compared, way.if.is, known.after-match-partial_cmp.branch) in
+          ( omega (bound, known.i.is)
+          , omega (way.best-is, known.i.is, known.scan.invariant.1)
+          , later
+            ∙ ap (λ best. largest_after cmp best (drop (i + 1) xs)) (ap (λ n. get_elem? xs n) way.best-is ∙ known.element-items.is)
+            ∙ sym (best_step cmp xs i known.element-items.is known.element-items-2.is not_less)
+            ∙ known.scan.invariant.2
+          )
+    ]
+
+-- A shape is counted if its area is the larger one, and otherwise not.
+is_larger {𝓁} : {S : Type 𝓁} (area : S → ℕ) (x : S) (rest : List S) (than : S)
+    → area than < area x → count_larger area (x ∷ rest) than ≡ 1 + count_larger area rest than
+is_larger area x rest than is = grind only is
+
+not_larger {𝓁} : {S : Type 𝓁} (area : S → ℕ) (x : S) (rest : List S) (than : S)
+    → area x ≤ area than → count_larger area (x ∷ rest) than ≡ count_larger area rest than
+not_larger area x rest than is = grind only is
+
+pub count_larger-count-preserved {𝓁} : count_larger-count-preserved-goal {𝓁}
+count_larger-count-preserved g known =
+    let xs = known.args.shapes.now in
+    let than = known.args.than.now in
+    let area = g.S-Shape.area in
+    let at_i = known.element-shapes.is in
+    let x = known.element-shapes.value in
+    let bound = in_list xs known.count.i at_i in
+    let before = ap (λ l. count_larger area l than) (next_item xs known.count.i at_i) in
+    let after = ap (λ n. count_larger area (drop n xs) than) known.i.is in
+    elim known.if-area-area.branch [
+      | inl way ↦
+          let step = is_larger area x (drop (known.count.i + 1) xs) than
+            (omega (way.if-area-area.is, known.area.ensures.value, known.area-2.ensures.value)) in
+          ( omega (bound, known.i.is)
+          , omega (way.n-is, way.n.is, known.i.is, known.count.invariant.1)
+          , omega (way.n-is, way.n.is, before, after, step, known.count.invariant.2)
+          )
+      | inr way ↦
+          let step = not_larger area x (drop (known.count.i + 1) xs) than
+            (omega (way.if-area-area.is, known.area.ensures.value, known.area-2.ensures.value)) in
+          ( omega (bound, known.i.is)
+          , omega (way.n-is, known.i.is, known.count.invariant.1)
+          , omega (way.n-is, before, after, step, known.count.invariant.2)
+          )
+    ]

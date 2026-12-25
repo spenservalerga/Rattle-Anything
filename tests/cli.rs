@@ -79,7 +79,7 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
     }
     let tmp = tempfile::tempdir().unwrap();
     copy_dir(&repo().join("examples"), &tmp.path().join("examples"));
-    let mut ports = vec!["examples/ports/larger-rt"];
+    let mut ports = vec!["examples/ports/larger-rt", "examples/ports/any-type-rt"];
     // The Game of Life, the QR code maker, the prime counter and the ships' guards, which Rattle proved too.
     if has("python3") {
         ports.push("examples/ports/life-rt");
@@ -2055,6 +2055,148 @@ fn enums_round_trip() {
         assert!(
             cases.contains(r#""args":["Down","Fast"],"expect":{"ok":["UpLeft",20]}"#),
             "{cases}"
+        );
+    }
+}
+
+/// A port of a generic function is generic too, and a type stands in for it in the cases. One that
+/// takes trait objects is generic over the trait, while the original gets real objects.
+#[test]
+fn generic_functions_and_trait_objects_round_trip() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let ok = |args: &[&str]| {
+        let o = run(args, dir);
+        assert!(o.status.success(), "{args:?}: {}", text(&o));
+        text(&o)
+    };
+    let write = |name: &str, body: &str| std::fs::write(dir.join(name), body).unwrap();
+    if has("rustc") {
+        let orig = repo().join("examples/originals/any_type.rs");
+        let orig = orig.to_str().unwrap();
+        // At L0, the port is the original, but for the trait objects.
+        ok(&["bridge", orig, "--all", "--out", "r"]);
+        let port = std::fs::read_to_string(dir.join("r/src/lib.rs")).unwrap();
+        for part in [
+            "pub fn position<T: PartialEq>(items: &[T], wanted: &T) -> Option<usize>",
+            "pub fn count_larger<S: Shape>(shapes: &[S], than: &S) -> usize",
+            "            AnyShape::Rect(it) => it.area(),",
+        ] {
+            assert!(port.contains(part), "{part}\n{port}");
+        }
+        ok(&["record", "r", "--cases", "60"]);
+        ok(&["diff", "r", "--runner", "preview"]);
+        // The original tells a square from a rectangle, and so do the cases.
+        let broken = port.replace(
+            "self.w as u32 * self.h as u32",
+            "self.w as u32 + self.h as u32",
+        );
+        assert_ne!(port, broken);
+        std::fs::write(dir.join("r/src/lib.rs"), broken).unwrap();
+        let o = run(&["diff", "r", "--runner", "preview"], dir);
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        // The type that stands in can be another.
+        let said = ok(&[
+            "bridge",
+            orig,
+            "largest",
+            "--out",
+            "o",
+            "--types",
+            "type T = (i8, String)",
+        ]);
+        assert!(said.contains("`T` is `(i8, String)`"), "{said}");
+        ok(&["record", "o", "--cases", "60"]);
+        ok(&["diff", "o", "--runner", "preview"]);
+        // A mutable object can't be bridged, and it says so.
+        write(
+            "m.rs",
+            "pub trait Pen { fn up(&mut self); }\npub struct Ink { n: u8 }\nimpl Pen for Ink { fn up(&mut self) {} }\n\
+             pub fn lift(pen: &mut dyn Pen) -> u8 { pen.up(); 1 }\n",
+        );
+        let o = run(&["bridge", "m.rs", "lift", "--out", "m"], dir);
+        assert!(
+            !o.status.success() && text(&o).contains("`&mut dyn Pen`"),
+            "{}",
+            text(&o)
+        );
+    }
+    if has("python3") {
+        write(
+            "shapes.py",
+            "from abc import ABC, abstractmethod\nfrom dataclasses import dataclass\n\n\
+             class Shape(ABC):\n    @abstractmethod\n    def area(self) -> int: ...\n\n\
+             @dataclass\nclass Square(Shape):\n    side: int\n\n    def area(self) -> int:\n        return min(max(self.side, 0), 1000)\n\n\
+             @dataclass\nclass Rect(Shape):\n    w: int\n    h: int\n\n    def area(self) -> int:\n        return min(max(self.w, 0), 1000) + (self.h == 1)\n\n\
+             def larger(a: Shape, b: Shape) -> bool:\n    return a.area() > b.area()\n",
+        );
+        ok(&["bridge", "shapes.py", "larger", "--out", "p"]);
+        let port = std::fs::read_to_string(dir.join("p/src/lib.rs")).unwrap();
+        assert!(
+            port.contains("todo!(\"port Square.area from the original\")"),
+            "{port}"
+        );
+        // The original's own objects: a plain tuple has no `area`.
+        let said = ok(&["record", "p", "--cases", "60"]);
+        assert!(said.contains("60 returned a value, 0 failed"), "{said}");
+        if has("rustc") {
+            let port = port
+                .replace(
+                    "todo!(\"port Square.area from the original\")",
+                    "self.side.clamp(0, 1000)",
+                )
+                .replace(
+                    "todo!(\"port Rect.area from the original\")",
+                    "self.w.clamp(0, 1000) + (self.h == 1) as i64",
+                )
+                .replace(
+                    "todo!(\"port larger from ../shapes.py\")",
+                    "a.area() > b.area()",
+                );
+            assert!(!port.contains("todo!"), "{port}");
+            std::fs::write(dir.join("p/src/lib.rs"), port).unwrap();
+            ok(&["diff", "p", "--runner", "preview"]);
+        }
+    }
+    if has("node") {
+        write(
+            "shapes.ts",
+            "export interface Shape { area(): number; }\n\
+             export class Square implements Shape {\n  side: number;\n  constructor(side: number) { this.side = side; }\n  area(): number { return this.side * 2; }\n}\n\
+             export function twice(s: Shape): number { return s.area(); }\n\
+             export function indexOf<T>(xs: T[], y: T): number { return xs.indexOf(y); }\n",
+        );
+        for f in ["twice", "indexOf"] {
+            ok(&["bridge", "shapes.ts", f, "--out", f]);
+            let said = ok(&["record", f, "--cases", "40"]);
+            assert!(said.contains("40 returned a value, 0 failed"), "{said}");
+        }
+    }
+    if has("go") {
+        write(
+            "g.go",
+            "package g\n\nimport \"cmp\"\n\ntype Shape interface{ Area() int }\n\nfunc Total(s []Shape) int { return len(s) }\n\n\
+             func Larger[T cmp.Ordered](a, b T) T {\n\tif b > a {\n\t\treturn b\n\t}\n\treturn a\n}\n",
+        );
+        let said = ok(&[
+            "bridge",
+            "g.go",
+            "Larger",
+            "--out",
+            "g",
+            "--types",
+            "type T = String",
+        ]);
+        assert!(
+            said.contains("fn larger<T: Ord + Clone>(a: &T, b: &T) -> T"),
+            "{said}"
+        );
+        ok(&["record", "g", "--cases", "40"]);
+        let o = run(&["bridge", "g.go", "Total", "--out", "t"], dir);
+        assert!(
+            !o.status.success() && text(&o).contains("`Shape` is a Go interface"),
+            "{}",
+            text(&o)
         );
     }
 }

@@ -681,6 +681,10 @@ Version 0.9. What has been run:
     command plants 54 of 134 mutants there that compile. The proofs refuse 53, 4 of which the cases miss, and the last
     is the same function.
 
+  - `position`, `largest` and `count_larger`, shipped as `examples/ports/any-type-rt`, each proved once for every type that
+    has an equality, an order or an area. `mutate --runner rattle --proofs` plants all 15 mutants there are, and the
+    proofs refuse them all, one of which the cases miss.
+
   Bazel also loads and analyzes the generated modules of a program with its shell, an enum
   port and a multi-unit port.
 - `run` and `build`, with the installed compiler: 19 small programs, which also check what
@@ -694,10 +698,11 @@ Version 0.9. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Twenty-four functions have been proved end to end at L3, four of them from
+- **Larger proofs.** Twenty-seven functions have been proved end to end at L3, four of them from
   Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
   version of it, two that pack and unpack recordings of it, three
-  that keep a world as its seed and changes, four famous for their bugs, and one over strings, and two
+  that keep a world as its seed and changes, four famous for their bugs, one over strings, and three that
+  work for any type, and two
   whole programs, a small `wc` and a small `grep -F`. No library has been proved whole, nor a program longer
   than about two hundred lines.
 
@@ -706,7 +711,9 @@ files, and prints once it has read everything.
 The wire format covers integers, `bool`, `f64`, `char`, `String`/`&str`,
 `Vec<T>`/`&[T]`, `[T; N]`, tuples, `Option<T>`, `Result<T, E>`, plain structs, enums (no
 generics) and `()`, for free functions and methods; `&mut` parameters are compared by their
-final value. Generics, trait objects and IO need a wrapper. The preview can't compile code that
+final value. A generic function's port is generic too, and one that takes trait objects is generic over the trait: the
+cases try one type, and the proof is for all. Objects that a function returns or changes, traits with type parameters
+of their own, Go interfaces and IO need a wrapper. The preview can't compile code that
 only Rattle has, such as `std::slot`, `&pin` or vectors (`std::simd`).
 
 ## License

@@ -161,7 +161,7 @@ fn enc(ty: &Ty, v: &Value, out: &mut String) -> Result<()> {
                 out.push('}');
             }
         }
-        Ty::Ref(t) => enc(t, v, out)?,
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => enc(t, v, out)?,
     }
     Ok(())
 }
@@ -464,7 +464,7 @@ impl Parser<'_> {
                 }
                 enum_value(var, fields)
             }
-            Ty::Ref(t) => self.value(t)?,
+            Ty::Ref(t) | Ty::Var { stands: t, .. } => self.value(t)?,
         })
     }
 }

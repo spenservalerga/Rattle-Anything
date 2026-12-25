@@ -1,0 +1,57 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.cmp use Ordering, is_eq, is_le, is_lt
+from Rattle.port.types use AnyShape, Rect, Rect-Type, Square, Square-Type
+
+-- The place of the first item that equals the wanted one, counting from `i`. None if there is none.
+abbrev pub position_from {𝓁} : {T : Type 𝓁} → (T → T → Bool) → ℕ → List T → T → Option ℕ
+position_from eq i [] wanted = None
+position_from eq i (item ∷ rest) wanted = cond (eq item wanted) (Some i) (position_from eq (i + 1) rest wanted)
+
+-- The place of the first item that equals the wanted one, by the type's own `==`. The first place is 0.
+abbrev pub position {𝓁} : {T : Type 𝓁} → (T → T → Bool) → List T → T → Option ℕ
+position eq items wanted = position_from eq 0 items wanted
+
+-- The larger of two, by the type's own order. The one that came first, if neither is.
+abbrev pub larger {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → T → T → T
+larger cmp best item = cond (is_lt (Some (cmp best item))) item best
+
+-- The largest of one item and the rest, taking them in turn.
+abbrev pub largest_from {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → T → List T → T
+largest_from cmp best [] = best
+largest_from cmp best (item ∷ rest) = largest_from cmp (larger cmp best item) rest
+
+-- The largest item, and the first of several that are equal. None for an empty list.
+abbrev pub largest {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → List T → Option T
+largest cmp [] = None
+largest cmp (item ∷ rest) = Some (largest_from cmp item rest)
+
+-- A square's area: its side times itself.
+abbrev pub square_area : Square-Type → ℕ
+square_area it = it.side * it.side
+
+-- A rectangle's area: its width times its height.
+abbrev pub rect_area : Rect-Type → ℕ
+rect_area it = it.w * it.h
+
+-- The area of a shape, whichever it is.
+abbrev pub any_shape_area : AnyShape → ℕ
+any_shape_area (Square it) = square_area it
+any_shape_area (Rect it) = rect_area it
+
+-- How many shapes have a larger area than the given one.
+abbrev pub count_larger {𝓁} : {S : Type 𝓁} → (S → ℕ) → List S → S → ℕ
+count_larger area [] than = 0
+count_larger area (x ∷ rest) than = cond (ltb (area than) (area x)) (1 + count_larger area rest than) (count_larger area rest than)

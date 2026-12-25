@@ -24,6 +24,12 @@ shrink, else `&mut [T]`), and its value after the call is compared too.
   instance is made with the class's prototype, so the method may call others. Getters and
   setters need a wrapper. TypeScript files run with `--experimental-transform-types`, which
   Node 22.7 and later have.
+- **Type parameters** (`function indexOf<T>(..)`) give a generic port. `T` starts as `PartialEq`, and `Clone` if the
+  result has one; give other bounds with `--sig`. `T` is `u8` in the cases unless `--types "type T = String"` says
+  otherwise. `===` on two objects asks whether they are the same one, which no port can tell.
+- **An interface or base class that the file's classes `implement` or `extend`** gives a port that is generic over a
+  trait with its methods. Each such class becomes a struct with an impl to fill in, and the harness makes real
+  instances of those. See "Trait objects" in `explain rust`.
 - **A JS `number` is a double.** It is exact for integers up to 2^53, so parameters default to
   `i32`, where every value is exact and `|`, `&`, `>>` behave as in JS. If the original works
   on fractions, pass `--sig` with `f64`.

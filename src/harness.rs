@@ -30,7 +30,11 @@ pub fn rust_calling(sig: &Signature, callee: &str, call_prefix: &str, preamble: 
 /// A harness for several functions of one crate. It calls the first until a line
 /// `#unit NAME` names another, so one binary serves every unit of a project.
 pub fn rust_units(sigs: &[Signature], call_prefix: &str, preamble: &str) -> String {
-    let callees: Vec<String> = sigs.iter().map(|s| s.name.clone()).collect();
+    // The types that stand for its parameters are said, since a call may not show them.
+    let callees: Vec<String> = sigs
+        .iter()
+        .map(|s| format!("{}{}", s.name, s.turbofish(call_prefix)))
+        .collect();
     rust_units_calling(sigs, &callees, call_prefix, preamble)
 }
 
@@ -597,7 +601,7 @@ fn decoder(ty: &Ty, prefix: &str, out: &mut BTreeMap<String, String>) {
             b.push_str("    bad(p)\n}\n\n");
             b
         }
-        Ty::Ref(t) => return decoder(t, prefix, out),
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => return decoder(t, prefix, out),
         // In the runtime.
         Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Char | Ty::Unit => String::new(),
     };
@@ -704,7 +708,7 @@ fn encoder(ty: &Ty, prefix: &str, out: &mut BTreeMap<String, String>) {
             b.push_str("    }\n}\n\n");
             b
         }
-        Ty::Ref(t) => return encoder(t, prefix, out),
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => return encoder(t, prefix, out),
         Ty::Str { .. } | Ty::Bool | Ty::F64 | Ty::Char | Ty::Unit => String::new(),
     };
     out.insert(name, body);
@@ -782,6 +786,8 @@ def parse(t, s, i):
                 v, i = parse(e, s, i)
                 vals.append(v)
             i += 1
+        if t.get("any") and isinstance(getattr(MOD, var["name"], None), type):
+            return vals[0], i
         if vals:
             return (var["name"],) + tuple(vals), i
         if var.get("lit") is not None:
@@ -1114,6 +1120,7 @@ function parse(t, s, i) {
         });
         i++;
       }
+      if (t.any && typeof (mod[v.name] ?? mod.default?.[v.name]) === "function") return [vals[0], i];
       if (vals.length) return [[v.name, ...vals], i];
       if (v.lit !== null && v.lit !== undefined) return [v.lit, i];
       const E = mod[t.name] ?? mod.default?.[t.name];

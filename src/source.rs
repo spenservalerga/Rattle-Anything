@@ -264,7 +264,13 @@ pub fn find_fn(src: &str, name: &str) -> Option<FnItem> {
         if after_name < b.len() && is_ident_byte(b[after_name]) {
             continue;
         }
-        let open = code[after_name..].find('(')? + after_name;
+        // Past the type parameters, whose bounds may have parentheses: `<F: Fn(u8) -> u8>`.
+        let params_from = if b.get(after_name) == Some(&b'<') {
+            crate::generics::angle_end(&code, after_name)?
+        } else {
+            after_name
+        };
+        let open = code[params_from..].find('(')? + params_from;
         let close = matching(&code, open)?;
         let mut i = close + 1;
         skip_ws(b, &mut i);
@@ -322,6 +328,8 @@ pub fn find_fn(src: &str, name: &str) -> Option<FnItem> {
                         i += 1;
                     }
                 }
+                // Bounds are part of the header: they say for which types it is.
+                header_end = trim_back(b, i);
             } else if word_end > i {
                 // A clause: a word, then perhaps `*`, a name or a string, then braces. A word
                 // that isn't known is taken as one too, so that no clause is mistaken for the
@@ -487,7 +495,7 @@ pub fn find_unit(src: &str, name: &str) -> anyhow::Result<FnItem> {
 /// The top-level items of masked `code`: each runs from its first attribute or word through its
 /// `;` or closing brace. A function's braces are its clauses' and then its body's, so it ends
 /// at the last one of the run.
-fn top_items(code: &str) -> Vec<(usize, usize)> {
+pub fn top_items(code: &str) -> Vec<(usize, usize)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -795,6 +803,16 @@ fn other() {}
 "#;
 
     #[test]
+    fn a_header_has_its_bounds() {
+        let src = "fn f<F: Fn(u8) -> u8, T>(f: F, x: T) -> T\nwhere\n    T: Ord,\n    ensures { result ≡ x }\n{ x }";
+        assert_eq!(
+            rust_fn_header(src, "f").unwrap(),
+            "fn f<F: Fn(u8) -> u8, T>(f: F, x: T) -> T where T: Ord,"
+        );
+        assert_eq!(find_fn(src, "f").unwrap().clauses.len(), 1);
+    }
+
+    #[test]
     fn finds_clauses_and_body() {
         let f = find_fn(SRC, "max").unwrap();
         assert_eq!(f.clauses.len(), 2);
@@ -889,7 +907,7 @@ fn other() {}
         let f = find_fn(src, "f").unwrap();
         assert_eq!(
             &src[f.fn_start..f.header_end],
-            "fn f(a: &[u8]) -> Option<Vec<u8>>"
+            "fn f(a: &[u8]) -> Option<Vec<u8>> where u8: Copy"
         );
         assert_eq!(&src[f.body_open..=f.body_close], "{ None }");
     }

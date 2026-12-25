@@ -189,4 +189,21 @@ goto-fail returns-clause-safe
 END
 "$tool" goals "$port"
 
+# A largest item that is the last of several equal ones. No case can show it, since equal strings are the same string,
+# but the contract is for every type that has an order.
+check any-type-rt 's/if items\[best\] < items\[i\]/if items[best] <= items[i]/' 'check the values shown by hand'
+grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+"$tool" bridge --refresh "$port"
+sed -i 's/if items\[best\] < items\[i\]/if items[best] <= items[i]/' "$port/src/lib.rt"
+! "$tool" goals "$port" > "$work/goals.log" || fail "no goal is open with the bug"
+grep -q '= `Equal`' "$work/goals.log" || fail "Rattle doesn't name the case that the bug gets wrong"
+echo "== any-type-rt with a wrong area for one shape: that shape's impl is refused"
+cp "$examples/ports/any-type-rt/src/lib.rt" "$port/src/lib.rt"
+sed -i 's/self.w as u32 \* self.h as u32/self.w as u32 + self.h as u32/' "$port/src/lib.rt"
+! "$tool" goals "$port" > "$work/goals.log" || fail "no goal is open with a wrong area"
+cat "$work/goals.log"
+grep -q 'impl-Shape-for-Rect-area' "$work/goals.log" || fail "the open goal isn't about the shape"
+(cd "$port" && bazel clean --expunge) > /dev/null 2>&1
+
 echo "== All are as they should be."

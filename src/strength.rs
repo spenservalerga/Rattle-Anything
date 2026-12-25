@@ -142,16 +142,29 @@ fn rename(text: &str, from: &str, to: &str) -> String {
     out
 }
 
-/// What a call gives back, as parameters of the question: the word a clause uses, and the type.
-fn answers(sig: &Signature) -> Vec<(String, Ty)> {
+/// What a call gives back, as parameters of the question: the word a clause uses, the type, and the type
+/// as the port writes it, which may name a type parameter.
+fn answers(sig: &Signature) -> Vec<(String, Ty, String)> {
     let mut out = Vec::new();
     if sig.ret != Ty::Unit {
-        out.push(("result".to_string(), sig.ret.clone()));
+        let text = sig.port_ret().rust("");
+        out.push(("result".to_string(), sig.ret.clone(), text));
     }
-    for p in sig.mutables() {
-        out.push((format!("{}.new", p.name), p.ty.owned()));
+    for (p, q) in sig.params.iter().zip(sig.port_params()) {
+        if p.mutable {
+            out.push((format!("{}.new", p.name), p.ty.owned(), owned_text(&q.ty)));
+        }
     }
     out
+}
+
+/// The owned form of a type, with its type parameters kept.
+fn owned_text(ty: &Ty) -> String {
+    match ty {
+        Ty::List { elem, .. } => format!("Vec<{}>", elem.rust("")),
+        Ty::Str { .. } => "String".into(),
+        t => t.rust(""),
+    }
 }
 
 /// The question about one unit: `accepts_N(arguments, answer)`, and `one_N`, which holds if two answers
@@ -189,14 +202,14 @@ impl Question {
             name
         };
         let params: Vec<String> = sig
-            .params
+            .port_params()
             .iter()
             .map(|p| {
                 if p.mutable {
                     format!(
                         "{}: {}",
                         fresh(&format!("{}_old", p.name)),
-                        p.ty.owned().rust("")
+                        owned_text(&p.ty)
                     )
                 } else {
                     format!("{}: {}", p.name, p.ty.rust(""))
@@ -206,7 +219,7 @@ impl Question {
         let named = |base: &str| -> Vec<(String, String, String)> {
             outs.iter()
                 .enumerate()
-                .map(|(i, (word, ty))| (word.clone(), fresh(&format!("{base}{i}")), ty.rust("")))
+                .map(|(i, (word, _, ty))| (word.clone(), fresh(&format!("{base}{i}")), ty.clone()))
                 .collect()
         };
         // Clauses of the contract, about an answer by these names.
@@ -240,9 +253,10 @@ impl Question {
         let one = [params.clone(), list(&a)].concat().join(", ");
         let two = [params, list(&a), list(&b)].concat().join(", ");
         let given = about(&[], "requires");
+        let angle = droppable(&sig);
         let code = format!(
-            "#[total]\npub fn accepts_{unit}({one})\n{given}{}{{\n}}\n\n\
-             #[total]\npub fn one_{unit}({two})\n{given}{}{}{}{{\n}}\n",
+            "#[total]\npub fn accepts_{unit}{angle}({one})\n{given}{}{{\n}}\n\n\
+             #[total]\npub fn one_{unit}{angle}({two})\n{given}{}{}{}{{\n}}\n",
             about(&a, "ensures"),
             about(&a, "ensures"),
             about(&b, "ensures"),
@@ -269,16 +283,30 @@ impl Question {
             // The return value, then each `&mut` parameter's last value.
             let parts = answer.as_array().context("an answer with its parameters")?;
             let skip = usize::from(self.sig.ret == Ty::Unit);
-            for ((_, ty), v) in outs.iter().zip(&parts[skip..]) {
+            for ((_, ty, _), v) in outs.iter().zip(&parts[skip..]) {
                 out.push(literal(ty, v, "")?);
             }
         }
         Ok(format!(
-            "pub fn {name}() {{ accepts_{}({}); }}",
+            "pub fn {name}() {{ accepts_{}{}({}); }}",
             self.unit,
+            self.sig.turbofish(""),
             out.join(", ")
         ))
     }
+}
+
+/// The signature's type parameters, each with `Drop`: a question lets go of all that it is given.
+fn droppable(sig: &Signature) -> String {
+    let mut sig = sig.clone();
+    if let Some(g) = &mut sig.generic {
+        for v in &mut g.vars {
+            if !v.bounds.iter().any(|b| b == "Drop" || b == "Copy") {
+                v.bounds.push("Drop".into());
+            }
+        }
+    }
+    sig.angle()
 }
 
 fn without_comments(body: &str) -> String {
@@ -602,7 +630,7 @@ fn build(
     let mut code = String::new();
     for q in questions {
         // `one_N` is dropped once it fails, and `accepts_N` stays for the calls.
-        let end = q.code.find(&format!("\n#[total]\npub fn one_{}(", q.unit));
+        let end = q.code.find(&format!("\n#[total]\npub fn one_{}", q.unit));
         let keep = open.contains(&format!("one_{}", q.unit));
         code.push_str(match end {
             Some(end) if !keep => &q.code[..end],
