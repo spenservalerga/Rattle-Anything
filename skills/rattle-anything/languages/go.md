@@ -36,8 +36,13 @@ A method is bridged as `Type.Method`: `bridge tally.go Tally.Bump` gives
 parameter, `&mut` for a pointer receiver (compared after the call) and `&` for a value one.
 
 A panic is recovered and recorded as a failure, like an exception. Maps, pointers to anything
-but the file's structs, interfaces, generic functions and generic types need a wrapper
+but the file's structs, interfaces and generic types need a wrapper
 function with one of these shapes, or `--original-cmd`.
+
+A generic function gets a generic port: `any` is no bound, `comparable` is `PartialEq` and `cmp.Ordered` is `Ord`
+(so not floats, which have no total order). Where the result has a `T`, the port also asks for `Clone`, since Go copies
+values with no word of it. The harness calls the original with the type that stands in for `T` in the cases,
+`u8` unless `--types "type T = String"` says otherwise. For another constraint, give `--sig "fn f<T: ..>(..)"`.
 
 ## Semantics that make recorded cases differ
 

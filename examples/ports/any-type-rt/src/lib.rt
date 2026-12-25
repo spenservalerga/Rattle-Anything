@@ -1,0 +1,110 @@
+//! Port of `position` from ../../originals/any_type.rs, at L3 correct: always returns, and its result meets the spec.
+
+#![targets("x86_64-linux")]
+
+use std::clone::ExactClone;
+
+#[total]
+pub fn position<T: PartialEq>(items: &[T], wanted: &T) -> Option<usize>
+    // The place of the first item that equals the wanted one, or None.
+    ensures { result ≡ specs.position T-PartialEq.eq items.now wanted.now }
+{
+    let mut i: usize = 0;
+    'scan: while i < items.len() {
+        if items[i] == *wanted {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[total]
+pub fn largest<T: Ord + Clone + ExactClone + Drop>(items: &[T]) -> Option<T>
+    // The largest item, and the first of several that are equal. None for an empty list.
+    ensures { result ≡ specs.largest T-Ord.cmp items.now }
+{
+    if items.is_empty() {
+        return None;
+    }
+    let mut best: usize = 0;
+    let mut i: usize = 1;
+    'scan: while i < items.len() {
+        if items[best] < items[i] {
+            best = i;
+        }
+        i += 1;
+    }
+    Some(items[best].clone())
+}
+
+#[derive(Drop)]
+pub struct Square {
+    pub side: u16,
+}
+
+#[derive(Drop)]
+pub struct Rect {
+    pub w: u16,
+    pub h: u8,
+}
+
+#[derive(Drop)]
+pub enum AnyShape {
+    Square(Square),
+    Rect(Rect),
+}
+
+pub trait Shape {
+    /// What `area` returns.
+    ghost area: { Self → ℕ };
+
+    fn area(&self) -> u32
+        ensures { result ≡ area self.now };
+}
+
+impl Shape for Square {
+    ghost area = { specs.square_area };
+
+    #[total]
+    fn area(&self) -> u32 {
+        self.side as u32 * self.side as u32
+    }
+}
+
+impl Shape for Rect {
+    ghost area = { specs.rect_area };
+
+    #[total]
+    fn area(&self) -> u32 {
+        self.w as u32 * self.h as u32
+    }
+}
+
+impl Shape for AnyShape {
+    ghost area = { specs.any_shape_area };
+
+    #[total]
+    fn area(&self) -> u32 {
+        match self {
+            AnyShape::Square(it) => it.area(),
+            AnyShape::Rect(it) => it.area(),
+        }
+    }
+}
+
+#[total]
+pub fn count_larger<S: Shape>(shapes: &[S], than: &S) -> usize
+    // How many of the shapes have a larger area than the given one.
+    ensures { result ≡ specs.count_larger S-Shape.area shapes.now than.now }
+{
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    'count: while i < shapes.len() {
+        if shapes[i].area() > than.area() {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}

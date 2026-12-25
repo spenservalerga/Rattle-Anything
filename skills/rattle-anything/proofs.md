@@ -96,6 +96,26 @@ top_two b =
     omega (s1, s2, s3, s4, s5, s6, low)
 ```
 
+## Generic functions
+
+An invariant and an answer get the type's operations first: `g.T-PartialEq.eq`, `g.T-Ord.cmp`, `g.S-Shape.area`.
+
+```text
+abbrev pub position {𝓁} : (g : _) → position-given {𝓁, _} g
+position g = record { scan = λ now. .. g.T-PartialEq.eq ..; .. }
+
+position-returns-then-eq g known = ..
+```
+
+- Lemmas about lists of `T` need `{𝓁}` and `{T : Type 𝓁}`. The library's `at_bound` and `drop_next` are only for numbers
+  and the like, so write your own, as in `examples/ports/any-type-rt/proofs/Lib.antt` (`in_list`, `next_item`).
+- `x == y` gives `known.eq.ensures.value`, about `T-PartialEq.eq`. `x < y` gives a fact on `partial_cmp`, and
+  `g.T-Ord.matches_partial_cmp x y` leads from there to `T-Ord.cmp`.
+- A clone: with `T: ExactClone`, `g.T-Clone-exact (Unit {𝓁}) x copy known.clone.ensures.value` is `copy ≡ x`.
+- `is_lt` and `is_le` (from `Rattle.core.specs.cmp`) take an `Option Ordering`: `is_lt (Some (cmp x y))`.
+- A trait method's own clause gives `known.area.ensures.value`, and an impl's `ghost area` has to be what its body
+  returns, which the default tactic mostly proves.
+
 ## Goals from the code itself
 
 - **`as` must fit.** `x as u8` is a goal that `x < 256`, and `r as u32` one that `r ≥ 0`, where

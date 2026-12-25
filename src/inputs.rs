@@ -305,7 +305,7 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
                 .map(|c| Value::String(c.to_string()))
                 .collect()
         }
-        Ty::Ref(t) => edge_values(t, opts),
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => edge_values(t, opts),
         Ty::Array { elem, len } => {
             let e = edge_values(elem, opts);
             let mut v = Vec::new();
@@ -481,7 +481,7 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
         }
         Ty::Unit => Value::Null,
         Ty::Char => Value::String(random_char(rng).to_string()),
-        Ty::Ref(t) => random_value(t, rng, opts),
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => random_value(t, rng, opts),
         Ty::Array { elem, len } => {
             Value::Array((0..*len).map(|_| random_value(elem, rng, opts)).collect())
         }

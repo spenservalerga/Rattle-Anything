@@ -217,9 +217,10 @@ fn call(sig: &Signature, unit: usize, r: &CaseRec) -> Result<String> {
         }
     }
     Ok(format!(
-        "pub fn case_{unit}_{}() {{ {lets}let _r = port::{}({}); }}",
+        "pub fn case_{unit}_{}() {{ {lets}let _r = port::{}{}({}); }}",
         r.id,
         sig.name,
+        sig.turbofish("port"),
         args.join(", ")
     ))
 }
@@ -330,6 +331,7 @@ pub fn literal(ty: &Ty, v: &Value, prefix: &str) -> Result<String> {
             }
         }
         Ty::Ref(t) => format!("&{}", literal(t, v, prefix)?),
+        Ty::Var { stands, .. } => literal(stands, v, prefix)?,
         Ty::Unit => "()".into(),
     })
 }

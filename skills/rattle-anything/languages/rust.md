@@ -27,6 +27,36 @@ in the port's copy of the body. A function that only builds with a feature that 
 default, or in a procedural macro crate, needs a small program that speaks the wire format
 (`--original-cmd`).
 
+## Generic functions
+
+`fn position<T: PartialEq>(xs: &[T], y: &T)` stays generic. `T` is `u8` in the recorded cases; choose another with
+`--types "type T = String"`. At L1 and up a port that owns a `T` also says `T: Drop`, and at L3 one that clones says
+`T: ExactClone`, Rattle's word for a clone that equals its original. Without it, nothing says what `clone` returns.
+
+- The contract gets the type's own operations: `specs.position T-PartialEq.eq items.now wanted.now`, and
+  `T-Ord.cmp` for `T: Ord`. So the spec takes `eq : T → T → Bool` and works for any type.
+- A proof covers more than the cases can. With `T = String`, `<` and `<=` pick the same largest string, but not the same
+  item of a type whose equal values differ. The proof tells them apart.
+- `const N: usize` parameters, and bounds that the tool doesn't know, need a signature with a type in their place.
+
+## Trait objects
+
+Rattle has `Box<dyn Shape>`, but promises nothing of when a call through one ends once its trait has a contract, so
+such a port could never be total. The port of `fn total(shapes: &[Box<dyn Shape>])` is
+`fn total<S: Shape>(shapes: &[S])`, proved once for every type that has the trait. It comes with:
+
+- the trait, where each `&self` method with plain arguments and result has a ghost member that says what it returns
+  (`ghost area: { Self → ℕ };`), which contracts go by: `specs.total S-Shape.area shapes.now`;
+- the original's types with their impls, for which you write what `area` is in `specs/`;
+- `enum AnyShape { Square(Square), Rect(Rect) }` with the trait, for a list that mixes them. The cases use it.
+
+The original is still called with its own boxed objects. Types with unnamed or unsupported fields are left out of the
+enum, and `bridge` says which. In `specs/`, `Square` is the enum's variant, and the struct is `Square-Type`. A
+function that is generic over one of the file's traits is tried with the first type that has it.
+
+`dyn` as a result, `&mut dyn`, and traits from other files need a wrapper. An object as a parameter is tried with any
+of the file's types, not only those that its callers pass.
+
 ## What changes from L1 up
 
 - **Arithmetic and indexing are proof goals.** `a + b` must be shown not to overflow; nothing

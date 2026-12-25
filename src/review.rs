@@ -72,6 +72,9 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
         for g in sig.functions() {
             let f = source::find_unit(&src, &g.name)?;
             let _ = writeln!(text, "\n## `{g}`\n");
+            if let Some(note) = g.stand_in_note() {
+                let _ = writeln!(text, "This one is generic: {note}.\n");
+            }
             if let Some(d) = source::words_above(&src, f.fn_start, "///") {
                 let _ = writeln!(text, "{d}\n");
             }
@@ -113,7 +116,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
                 }
             }
 
-            let used = used_terms(&f, &terms);
+            let used = used_terms(&src, &f, &terms);
             if !used.is_empty() {
                 text.push_str("**The terms**\n\n");
                 for t in &used {
@@ -332,11 +335,18 @@ fn names(text: &str) -> HashSet<String> {
 }
 
 /// The terms that the clauses name, then those that these are defined with.
-fn used_terms<'a>(f: &FnItem, terms: &'a [Term]) -> Vec<&'a Term> {
+fn used_terms<'a>(src: &str, f: &FnItem, terms: &'a [Term]) -> Vec<&'a Term> {
     let mut known = HashSet::new();
-    for c in &f.clauses {
+    let mut texts: Vec<String> = f.clauses.iter().map(|c| c.body.clone()).collect();
+    // What a trait's ghost members are for each type: `ghost area = { specs.square_area };`.
+    let mut header = source::words(&src[f.fn_start..f.header_end])
+        .into_iter()
+        .collect();
+    let items = source::contract_items(src, &mut header);
+    texts.extend(items.into_iter().filter(|i| i.contains("ghost ")));
+    for text in &texts {
         // A contract names a term through `specs`, so `leap` alone may be a parameter.
-        for part in c.body.split("specs.").skip(1) {
+        for part in text.split("specs.").skip(1) {
             let path = part
                 .split(|c: char| {
                     !(c.is_alphanumeric() || matches!(c, '_' | '-' | '?' | '\'' | '.'))

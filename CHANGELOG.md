@@ -20,13 +20,19 @@
 - **Programs that read files, proved.** `bridge --files` is for programs whose arguments name files. The port says which
   ones it reads, and Rattle checks that the program reads just those, whole and in order. `examples/ports/grep-rt` is a
   small `grep -F`.
-
 - **`rattle-anything prove DIR --with "COMMAND"`** has an AI write the proofs. It gets the open goals round after round until
   the whole gate passes, and it can change nothing but `proofs/`: the contract goes back to what it was if it is touched.
   `bench/prove` has 16 small ports to measure an AI on. Claude Code proved 14, and found that the other two claims are false. It is an MCP tool too, without the command.
+- **Generic functions.** Their ports are generic too, so one proof covers every type with the bounds, while the cases try one
+  type, `u8` or what `--types "type T = .."` says. From Rust, Go, Python (`TypeVar`, `def f[T]`) and TypeScript (`<T>`).
+- **Trait objects.** A function that takes `&dyn Shape` or `Box<dyn Shape>`, or a base class or interface in Python and
+  TypeScript, gets a port that is generic over the trait, with an enum of the original's types for lists that mix
+  them. The original still runs with its own objects. `examples/ports/any-type-rt` has both, proved.
 
 ### Changed
 
+- `analyze FILE` ranks one file's functions. It used to find none.
+- `contract review` lists what a trait's ghost members mean for each type.
 - `contract review` shows a program's recorded runs as commands and text, not as lists of bytes.
 - A program's shell is in `shell/NAME/` instead of `shell/src/NAME.rs`. `bridge --refresh DIR` moves it.
 - The gate said "unchanged since the user locked it", which it can't know. Now it says whether the lock is signed.

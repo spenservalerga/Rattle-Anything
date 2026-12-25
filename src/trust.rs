@@ -152,6 +152,11 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
             text,
             "- That `{name}` does what the original does: on {recorded} recorded inputs, and on the fresh ones that each gate tries."
         );
+        for g in v.sig()?.functions() {
+            if let Some(note) = g.stand_in_note() {
+                let _ = writeln!(text, "  - `{}` is generic: {note}.", g.name);
+            }
+        }
         if v.is_program() {
             if let crate::shell::Proof::None(why) = crate::shell::proof(v) {
                 let _ = writeln!(

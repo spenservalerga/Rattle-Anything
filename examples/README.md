@@ -11,6 +11,7 @@
 | [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, a thousand pilots who want to crash, and [a swarm in 3D](#the-same-in-3d) | the guard **yes**; the pilots and the drawing **no** |
 | [A whole program](#a-whole-program) | `wc` and `grep`, from the bytes that they read to those that they print | the programs **yes** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
+| [One proof for every type](#one-proof-for-every-type) | a search, a largest item and a list of mixed shapes, for types that nobody has written yet | the ports **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
@@ -491,6 +492,29 @@ patch -R -p1 < ../../museum/bugs/zune.diff       # and back
 - What this doesn't say: that Rattle would have found these bugs in OpenSSL or in Apple's code. Somebody would
   have had to write that code in it, and to say what it should do. For the first three, saying "it can't crash
   and always finishes" is enough. For the last one, somebody has to write down what OK means.
+
+## One proof for every type
+
+[`any-type-rt`](ports/any-type-rt/src/lib.rt) has three functions from
+[`any_type.rs`](originals/any_type.rs), in ordinary Rust. `position` finds an item in a list, for every type with
+an `==`, and `largest` finds the largest one, for every type with an order. The proof is one, and it covers types that
+don't exist yet. Tests can only ever try the types that somebody picks: here, strings.
+
+That is a real difference. `largest` promises the *first* of several equal items. Change its `<` to `<=` and it returns
+the last. Equal strings look the same, so all 200 recorded cases and all 100 fresh ones still pass. The proof refuses
+it, and Rattle names the case that it gets wrong: when the comparison is `Equal`.
+
+```sh
+cd examples/ports/any-type-rt
+rattle-anything bridge --refresh .
+sed -i 's/items\[best\] < items\[i\]/items[best] <= items[i]/' src/lib.rt
+rattle-anything gate .             # the cases pass, the proof doesn't
+rattle-anything goals .            # names the case
+```
+
+`count_larger` takes `&[Box<dyn Shape>]`, a list that mixes squares and rectangles. Its port is generic over the
+trait `Shape`, so the proof is for every shape whose `area` is what it says it is, and for a list that mixes them
+there is an enum of both. The original still ran with its own boxed shapes.
 
 ## What is wrong with the original?
 

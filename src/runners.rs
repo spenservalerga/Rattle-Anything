@@ -358,11 +358,11 @@ fn build_rust_original(
     let mut module = without_inner_attributes(&src);
     // The harness is a child module of the original's, so it can reach private functions,
     // methods and fields as they are.
-    let harness = harness::rust_calling(sig, &callee, "super", "").replacen(
-        "\nfn main() {",
-        "\npub fn main() {",
-        1,
-    );
+    let harness = match crate::objects::rust_shim(sig, function, &src) {
+        Some(shim) => harness::rust_calling(sig, crate::objects::CALLEE, "shim", &shim),
+        None => harness::rust_calling(sig, &callee, "super", ""),
+    }
+    .replacen("\nfn main() {", "\npub fn main() {", 1);
     module.push_str(
         "\n\n#[allow(dead_code, unused_imports, clippy::all)]\npub mod rattle_anything_harness {\n",
     );

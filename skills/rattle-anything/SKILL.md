@@ -191,7 +191,14 @@ interfaces, classes, `enum`s and string-literal unions; give others with
 recorded (a few enums and bools), the recording holds them all and nothing is held out.
 Methods are bridged as `Type.method` (Python, TypeScript, Rust, Go): the port is a free function
 `type_method` whose first parameter is the receiver (`&mut` if the method changes it).
-Generics, trait objects and IO still need a wrapper function with such a signature, or a
-whole-program port. C and Go originals take a narrower set (scalars, strings, slices, the
+A generic function (Rust, Go, Python's `TypeVar` and `def f[T]`, TypeScript's `<T>`) gets a generic port. One
+type stands in for `T` in the recorded cases, `u8` unless you say `--types "type T = String"`; the proof is for every
+type that has the bounds. A function that takes trait objects (`&dyn Shape`, `&[Box<dyn Shape>]`, or a
+base class or interface in Python and TypeScript) gets a port that is generic over the trait, `S: Shape`, with an enum
+`AnyShape` of the original's types for lists that mix them: Rattle can't prove that a call through `dyn` ends once
+its trait has a contract. The original is still run with its own objects. Say both to the user: what the cases tried, and what
+the proof covers. `explain rust` has the details.
+A trait object that is returned or `&mut`, a Go interface, a trait or type with parameters of its own, and IO need a
+wrapper function with a plain signature, or a whole-program port. C and Go originals take a narrower set (scalars, strings, slices, the
 file's structs and pointers to them; Go errors and result lists): see languages/c.md and
 languages/go.md.

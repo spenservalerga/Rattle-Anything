@@ -22,6 +22,7 @@ pub fn strip(src: &str, rattle_syntax: bool) -> String {
     let mut s = src.to_string();
     s = remove_attrs(&s);
     s = remove_drop_derives(&s);
+    s = remove_bounds(&s);
     if rattle_syntax {
         s = remove_keyword_blocks(&s);
         s = remove_model_impls(&s);
@@ -111,6 +112,53 @@ fn remove_drop_derives(src: &str) -> String {
     }
     out.push_str(&src[last..]);
     out
+}
+
+/// Bounds that only Rattle has: Rust drops any value, and `ExactClone` is about proofs.
+const RATTLE_BOUNDS: &[&str] = &["Drop", "ExactClone", "Unconditional"];
+
+/// Removes those bounds from headers: `T: Eq + Drop`, `T: Drop`, `Box<dyn S + Drop>`.
+fn remove_bounds(src: &str) -> String {
+    let mut s = src.to_string();
+    for bound in RATTLE_BOUNDS {
+        let mut from = 0;
+        loop {
+            let code = mask(&s);
+            let Some(at) = crate::source::find_word(&code, bound, from) else {
+                break;
+            };
+            let end = at + bound.len();
+            let before = code[..at].trim_end();
+            let after = &code[end..];
+            let ends = after
+                .trim_start()
+                .starts_with(['+', ',', '>', '{', ')', ';'])
+                && !after.trim_start().starts_with(">=");
+            if before.ends_with('+') && ends {
+                s.replace_range(before.trim_end_matches('+').trim_end().len()..end, "");
+                from = 0;
+            } else if before.ends_with(':') && !before.ends_with("::") && ends {
+                // `T: Drop + Eq` keeps its colon.
+                let (start, stop) = match after.trim_start().strip_prefix('+') {
+                    Some(rest) => (at, code.len() - rest.trim_start().len()),
+                    None => (before.len() - 1, end),
+                };
+                s.replace_range(start..stop, "");
+                from = 0;
+            } else {
+                from = end;
+            }
+        }
+    }
+    s.lines()
+        .filter(|l| {
+            !matches!(
+                l.trim(),
+                "use std::clone::ExactClone;" | "use core::clone::ExactClone;"
+            )
+        })
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// Removes contract clauses, `ghost` items and statements, and `prove!` blocks.
@@ -257,6 +305,18 @@ fn remove_model_impls(src: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_bounds_that_only_rattle_has() {
+        let s = strip(
+            "use std::clone::ExactClone;\npub fn f<T: Clone + ExactClone + Drop, U: Drop, V: Drop + Ord>(x: Box<dyn S + Drop>) {}\nimpl Drop for A {}\n",
+            true,
+        );
+        assert_eq!(
+            s,
+            "pub fn f<T: Clone, U, V: Ord>(x: Box<dyn S>) {}\nimpl Drop for A {}\n"
+        );
+    }
 
     #[test]
     fn strips_a_contract() {

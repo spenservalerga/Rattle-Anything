@@ -59,7 +59,15 @@ struct Func {
 
 pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     let mut files = Vec::new();
-    walk(root, &mut files);
+    // One file, or a folder's.
+    let file = root;
+    let root = if root.is_file() {
+        files.push(root.to_path_buf());
+        root.parent().unwrap_or(root)
+    } else {
+        walk(root, &mut files);
+        root
+    };
     let mut funcs: Vec<(PathBuf, String, Func, std::rc::Rc<str>)> = Vec::new();
     let mut blockers: Vec<Blockers> = Vec::new();
     let mut other_langs: HashSet<&str> = HashSet::new();
@@ -113,7 +121,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     cands.sort_by(|a, b| b.score.cmp(&a.score).then(a.lines.cmp(&b.lines)));
 
     let mut text = String::new();
-    let _ = writeln!(text, "# Rattle readiness for {}\n", root.display());
+    let _ = writeln!(text, "# Rattle readiness for {}\n", file.display());
     let _ = writeln!(
         text,
         "{} functions in {} files. Higher scores port and prove with less effort. The level is where to start; every port can climb later (`rattle-anything explain ladder`).\n",

@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "unit": "position",
+  "signature": "fn position<T: PartialEq>(items: &[T], wanted: &T) -> Option<usize>",
+  "types": [
+    "type T = String"
+  ],
+  "level": "correct",
+  "original": {
+    "lang": "rust",
+    "path": "../../originals/any_type.rs",
+    "function": "position"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "daaeebfbff1fdf4a88a36842b86eef02d9ce7635e8140de9ea1c2b4b2f916b0d",
+    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn position<T: PartialEq>(items: &[T], wanted: &T) -> Option<usize>\n    ensures { result ≡ specs.position T-PartialEq.eq items.now wanted.now }\n\n#[total]\nfn largest<T: Ord + Clone + ExactClone + Drop>(items: &[T]) -> Option<T>\n    ensures { result ≡ specs.largest T-Ord.cmp items.now }\n\n#[total]\nfn count_larger<S: Shape>(shapes: &[S], than: &S) -> usize\n    ensures { result ≡ specs.count_larger S-Shape.area shapes.now than.now }\n\n-- src/lib.rt: types, constants and imports the contract depends on\nuse std::clone::ExactClone;\n#[derive(Drop)] pub struct Square { pub side: u16, }\n#[derive(Drop)] pub struct Rect { pub w: u16, pub h: u8, }\n#[derive(Drop)] pub enum AnyShape { Square(Square), Rect(Rect), }\npub trait Shape { ghost area: { Self → ℕ }; fn area(&self) -> u32 ensures { result ≡ area self.now }; }\nimpl Shape for Square { ghost area = { specs.square_area }; #[total] fn area(&self) -> u32 { self.side as u32 * self.side as u32 } }\nimpl Shape for Rect { ghost area = { specs.rect_area }; #[total] fn area(&self) -> u32 { self.w as u32 * self.h as u32 } }\nimpl Shape for AnyShape { ghost area = { specs.any_shape_area }; #[total] fn area(&self) -> u32 { match self { AnyShape::Square(it) => it.area(), AnyShape::Rect(it) => it.area(), } } }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom Rattle.core.specs.cmp use Ordering, is_eq, is_le, is_lt\nfrom Rattle.port.types use AnyShape, Rect, Rect-Type, Square, Square-Type\nabbrev pub position_from {𝓁} : {T : Type 𝓁} → (T → T → Bool) → ℕ → List T → T → Option ℕ\nposition_from eq i [] wanted = None\nposition_from eq i (item ∷ rest) wanted = cond (eq item wanted) (Some i) (position_from eq (i + 1) rest wanted)\nabbrev pub position {𝓁} : {T : Type 𝓁} → (T → T → Bool) → List T → T → Option ℕ\nposition eq items wanted = position_from eq 0 items wanted\nabbrev pub larger {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → T → T → T\nlarger cmp best item = cond (is_lt (Some (cmp best item))) item best\nabbrev pub largest_from {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → T → List T → T\nlargest_from cmp best [] = best\nlargest_from cmp best (item ∷ rest) = largest_from cmp (larger cmp best item) rest\nabbrev pub largest {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → List T → Option T\nlargest cmp [] = None\nlargest cmp (item ∷ rest) = Some (largest_from cmp item rest)\nabbrev pub square_area : Square-Type → ℕ\nsquare_area it = it.side * it.side\nabbrev pub rect_area : Rect-Type → ℕ\nrect_area it = it.w * it.h\nabbrev pub any_shape_area : AnyShape → ℕ\nany_shape_area (Square it) = square_area it\nany_shape_area (Rect it) = rect_area it\nabbrev pub count_larger {𝓁} : {S : Type 𝓁} → (S → ℕ) → List S → S → ℕ\ncount_larger area [] than = 0\ncount_larger area (x ∷ rest) than = cond (ltb (area than) (area x)) (1 + count_larger area rest than) (count_larger area rest than)\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn position<T: PartialEq>(items: &[T], wanted: &T) -> Option<usize>\n  type: type T = String\n  original: rust `position`\n  file: any_type.rs, sha256 0f1066e2b53c9ddf0cd6d873b305b2e14946f16300209673d57efe8847e988a7\nfn largest<T: Ord + Clone + ExactClone + Drop>(items: &[T]) -> Option<T>\n  type: type T = String\n  original: rust `largest`\n  file: any_type.rs, sha256 0f1066e2b53c9ddf0cd6d873b305b2e14946f16300209673d57efe8847e988a7\nfn count_larger<S: Shape>(shapes: &[S], than: &S) -> usize\n  type: struct Square { side: u16 }\n  type: struct Rect { w: u16, h: u8 }\n  type: enum AnyShape { Square(Square), Rect(Rect) }\n  type: type S = AnyShape\n  original: rust `count_larger`\n  file: any_type.rs, sha256 0f1066e2b53c9ddf0cd6d873b305b2e14946f16300209673d57efe8847e988a7\n",
+    "seal": "44936a0cffc27d69627d6e95a2a91501096a7943bd6b6c8d4a88fa241b6ba84d"
+  },
+  "units": [
+    {
+      "unit": "largest",
+      "signature": "fn largest<T: Ord + Clone + ExactClone + Drop>(items: &[T]) -> Option<T>",
+      "types": [
+        "type T = String"
+      ],
+      "original": {
+        "lang": "rust",
+        "path": "../../originals/any_type.rs",
+        "function": "largest"
+      }
+    },
+    {
+      "unit": "count_larger",
+      "signature": "fn count_larger<S: Shape>(shapes: &[S], than: &S) -> usize",
+      "types": [
+        "struct Square { side: u16 }",
+        "struct Rect { w: u16, h: u8 }",
+        "enum AnyShape { Square(Square), Rect(Rect) }",
+        "type S = AnyShape"
+      ],
+      "original": {
+        "lang": "rust",
+        "path": "../../originals/any_type.rs",
+        "function": "count_larger"
+      }
+    }
+  ]
+}

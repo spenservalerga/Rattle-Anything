@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from RattleGenerated.Prelude use List, None, Option, Some, drop, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.cmp use Ordering
+from Rattle.port.crate.given use count_larger-given, largest-given, position-given
+from Rattle.port.specs use count_larger as larger_than, largest as largest_of, largest_from, position_from
+from native.List use get_elem?
+
+abbrev pub position {𝓁} : (g : _) → position-given {𝓁, _} g
+position g = record {
+  -- None before `i` is the one, so a search from there finds the same.
+  scan = λ now. (now.i ≤ length now.items.now)
+    × (position_from g.T-PartialEq.eq now.i (drop now.i now.items.now) now.wanted.now
+      ≡ position_from g.T-PartialEq.eq 0 now.items.now now.wanted.now);
+  scan-measure = λ now. length now.items - now.i;
+}
+
+-- The largest of a first item, if there is one, and the rest.
+abbrev pub largest_after {𝓁} : {T : Type 𝓁} → (T → T → Ordering) → Option T → List T → Option T
+largest_after cmp None rest = None
+largest_after cmp (Some best) rest = Some (largest_from cmp best rest)
+
+abbrev pub largest {𝓁} : (g : _) → largest-given {𝓁, _} g
+largest g = record {
+  -- The best so far, with the items to come, has the same largest.
+  scan = λ now. (now.i ≤ length now.items.now) × (now.best < now.i)
+    × (largest_after g.T-Ord.cmp (get_elem? now.items.now now.best) (drop now.i now.items.now)
+      ≡ largest_of g.T-Ord.cmp now.items.now);
+  scan-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub count_larger {𝓁} : (g : _) → count_larger-given {𝓁, _} g
+count_larger g = record {
+  -- What is counted, with what the rest has, is the whole.
+  count = λ now. (now.i ≤ length now.shapes.now) × (now.n ≤ now.i)
+    × (now.n + larger_than g.S-Shape.area (drop now.i now.shapes.now) now.than.now
+      ≡ larger_than g.S-Shape.area now.shapes.now now.than.now);
+  count-measure = λ now. length now.shapes - now.i;
+}

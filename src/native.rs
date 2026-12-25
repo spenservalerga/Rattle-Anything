@@ -1021,6 +1021,8 @@ pub struct GoProto {
     pub structs: Vec<GoStruct>,
     /// The body, from `{` to `}`, without comments.
     pub body: String,
+    /// Type parameters with their constraints, `T comparable`.
+    pub vars: Vec<(String, String)>,
 }
 
 pub type GoStruct = (String, Vec<(String, String)>);
@@ -1121,6 +1123,7 @@ fn go_params(items: &[String]) -> Result<Vec<(String, String)>> {
 pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
     let code = without_comments(source);
     let structs = go_structs(source);
+    let mut vars = Vec::new();
     let (receiver, start, needle_len) = match name.split_once('.') {
         Some((ty, method)) => {
             let mut found = None;
@@ -1160,10 +1163,21 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
         }
         None => {
             let needle = format!("func {name}(");
-            let start = code
-                .find(&needle)
-                .with_context(|| format!("no `func {name}(` in the Go source"))?;
-            (None, start, needle.len())
+            match code.find(&needle) {
+                Some(start) => (None, start, needle.len()),
+                None => {
+                    // `func NAME[T comparable](..)`
+                    let start = code
+                        .find(&format!("func {name}["))
+                        .with_context(|| format!("no `func {name}(` in the Go source"))?;
+                    let open = start + needle.len() - 1;
+                    let close = matching_paren(&code, open).context("unclosed `[` in the func")?;
+                    vars = go_params(&split_top(&code[open + 1..close])).with_context(|| {
+                        format!("couldn't read the type parameters of `{name}`")
+                    })?;
+                    (None, start, close + 2 - start)
+                }
+            }
         }
     };
     let open = start + needle_len - 1;
@@ -1173,9 +1187,6 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
         .find('{')
         .context("no body after the func's signature")?;
     let results_text = rest[..brace].trim();
-    if code[open + 1..close].contains('[') && code[start..open].contains('[') {
-        bail!("generic functions aren't supported: wrap one in a function with concrete types");
-    }
     let mut params = go_params(&split_top(&code[open + 1..close]))
         .with_context(|| format!("couldn't read the parameters of `{name}`"))?;
     let is_method = receiver.is_some();
@@ -1205,6 +1216,7 @@ pub fn go_proto(source: &str, name: &str) -> Result<GoProto> {
         receiver: is_method,
         structs,
         body,
+        vars,
     })
 }
 
@@ -1319,9 +1331,21 @@ fn go_to_rust(t: &str, arg: bool, structs: &[GoStruct]) -> Result<String> {
 
 /// The Rattle signature of a Go function, named in snake case. `(T, error)` becomes
 /// `Result<T, String>`, an `error` alone `Result<(), String>`, and other result lists a tuple.
-pub fn infer_go(source: &str, name: &str) -> Result<Signature> {
+/// `extra`: what was declared with `--types`, such as the type that stands for a parameter.
+pub fn infer_go(source: &str, name: &str, extra: &[crate::sig::StructDecl]) -> Result<Signature> {
     let proto = go_proto(source, name)?;
-    let structs = &proto.structs;
+    // A type parameter is passed on like a struct, by reference.
+    let mut named = proto.structs.clone();
+    named.extend(proto.vars.iter().map(|(v, _)| (v.clone(), vec![])));
+    let structs = &named;
+    for t in proto.params.iter().map(|(_, t)| t).chain(&proto.results) {
+        let of = t.trim_start_matches(['[', ']', '*']);
+        if crate::sig::is_ident(of) && source.contains(&format!("type {of} interface")) {
+            bail!(
+                "`{of}` is a Go interface, which can't be bridged from Go yet: wrap the function in one that takes plain values, or bridge what each type's method does"
+            );
+        }
+    }
     let mut params = Vec::new();
     for (i, (n, t)) in proto.params.iter().enumerate() {
         let pname = match (i, proto.receiver, name.split_once('.')) {
@@ -1350,7 +1374,7 @@ pub fn infer_go(source: &str, name: &str) -> Result<Signature> {
     };
     // The structs as Rust declarations, fields in snake case and in the same order.
     let mut env = Vec::new();
-    for (sname, fields) in structs {
+    for (sname, fields) in &proto.structs {
         let mut fs = Vec::new();
         for (f, t) in fields {
             match go_to_rust(t, false, structs) {
@@ -1366,7 +1390,79 @@ pub fn infer_go(source: &str, name: &str) -> Result<Signature> {
         Some((ty, method)) => crate::sig::method_unit(ty, &snake_case(method)),
         None => snake_case(name),
     };
-    Signature::parse_with(&format!("fn {fname}({}){ret}", params.join(", ")), &env)
+    let vars: Vec<String> = proto
+        .vars
+        .iter()
+        .map(|(v, constraint)| go_bound(v, constraint))
+        .collect::<Result<_>>()?;
+    let angle = if vars.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", vars.join(", "))
+    };
+    env.extend(extra.iter().cloned());
+    Signature::parse_with(
+        &format!("fn {fname}{angle}({}){ret}", params.join(", ")),
+        &env,
+    )
+}
+
+/// A Go type parameter as Rust writes it. Go's `cmp.Ordered` has floats, whose order isn't total:
+/// the port is for the types with a total one.
+fn go_bound(var: &str, constraint: &str) -> Result<String> {
+    Ok(match constraint.rsplit('.').next().unwrap_or(constraint) {
+        "any" | "interface{}" => var.to_string(),
+        "comparable" => format!("{var}: PartialEq"),
+        "Ordered" => format!("{var}: Ord"),
+        _ => bail!(
+            "the Go constraint `{constraint}` has no Rust bound here: give the signature with --sig \"fn name<{var}: ..>(..)\""
+        ),
+    })
+}
+
+/// The Go type that a Rust type stands in for, as an argument of a generic function.
+fn go_type(ty: &Ty) -> Result<String> {
+    use crate::sig::IntKind as I;
+    Ok(match ty {
+        Ty::Int(k) => match k {
+            I::U8 => "uint8",
+            I::U16 => "uint16",
+            I::U32 => "uint32",
+            I::U64 | I::Usize => "uint64",
+            I::I8 => "int8",
+            I::I16 => "int16",
+            I::I32 => "int32",
+            I::I64 | I::Isize => "int64",
+        }
+        .into(),
+        Ty::Bool => "bool".into(),
+        Ty::F64 => "float64".into(),
+        Ty::Char => "rune".into(),
+        Ty::Str { .. } => "string".into(),
+        Ty::List { elem, .. } => format!("[]{}", go_type(elem)?),
+        Ty::Array { elem, len } => format!("[{len}]{}", go_type(elem)?),
+        Ty::Struct { name, .. } => name.clone(),
+        t => bail!("`{t}` can't stand for a type parameter of a Go original"),
+    })
+}
+
+/// A Go type with the types that stand for the function's type parameters in their place.
+fn go_instance(t: &str, vars: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    for c in t.chars().chain([' ']) {
+        if c == '_' || c.is_alphanumeric() {
+            word.push(c);
+            continue;
+        }
+        match vars.iter().find(|(v, _)| *v == word) {
+            Some((_, stands)) => out.push_str(stands),
+            None => out.push_str(&word),
+        }
+        word.clear();
+        out.push(c);
+    }
+    out.trim_end().to_string()
 }
 
 const GO_WATCH: &str = include_str!("watch/runtime.go");
@@ -1612,8 +1708,22 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto, watch: bool)
     }
     s.push_str("\t\t\tanswer = \"err\\t\" + raHex(fmt.Sprint(r))\n\t\t}\n\t}()\n");
     let structs = &proto.structs;
+    if proto.vars.len() != sig.vars().len() {
+        bail!(
+            "`{function}` has {} type parameters in Go, but the signature has {}",
+            proto.vars.len(),
+            sig.vars().len()
+        );
+    }
+    let stands: Vec<(String, String)> = proto
+        .vars
+        .iter()
+        .zip(sig.vars())
+        .map(|((name, _), v)| Ok((name.clone(), go_type(&v.stands)?)))
+        .collect::<Result<_>>()?;
     let mut args = Vec::new();
     for (i, (param, (_, gt))) in sig.params.iter().zip(&proto.params).enumerate() {
+        let gt = &go_instance(gt, &stands);
         let read = go_read(gt, &param.ty, structs)?;
         let _ = writeln!(s, "\tp.expect('\\t')\n\ta{i} := {read}");
         // A pointer parameter gets the address of a value read in full; a method's pointer
@@ -1634,7 +1744,17 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto, watch: bool)
         let _ = writeln!(s, "\th{i} := fmt.Sprintf(\"%v\", a{i})");
     }
     s.push_str("\tvar b strings.Builder\n");
-    let r = &proto.results;
+    let r: &Vec<String> = &proto
+        .results
+        .iter()
+        .map(|t| go_instance(t, &stands))
+        .collect();
+    let function = &if stands.is_empty() {
+        function.to_string()
+    } else {
+        let types: Vec<&str> = stands.iter().map(|(_, t)| t.as_str()).collect();
+        format!("{function}[{}]", types.join(", "))
+    };
     let call = match (proto.receiver, function.split_once('.')) {
         (true, Some((_, method))) => format!("a0.{method}({})", args[1..].join(", ")),
         _ => format!("{function}({})", args.join(", ")),
@@ -1819,6 +1939,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_go_type_parameters() {
+        let src = "package p\nfunc Index[T comparable](xs []T, y T) int { return 0 }\n\
+                   func Merge[K cmp.Ordered, V any](a map[K]V) {}\nfunc Max[T cmp.Ordered](xs []T) (T, error) { }\n";
+        assert_eq!(
+            infer_go(src, "Index", &[]).unwrap().to_string(),
+            "fn index<T: PartialEq>(xs: &[T], y: &T) -> i64"
+        );
+        let words = [crate::sig::StructDecl::alias("T", "String")];
+        let max = infer_go(src, "Max", &words).unwrap();
+        assert_eq!(
+            max.to_string(),
+            "fn max<T: Ord>(xs: &[T]) -> Result<T, String>"
+        );
+        let proto = go_proto(src, "Max").unwrap();
+        let main = go_harness(&max, "Max", &proto, false).unwrap();
+        assert!(main.contains("Max[string](a0)"), "{main}");
+    }
+
+    #[test]
     fn reads_c_prototypes() {
         let src = "#include <stdint.h>\n/* sum */\nstatic int64_t sum(const int32_t *xs, size_t n) {\n  return 0;\n}\n\
                    void fill(uint8_t *buf, int len, uint8_t v) { }\nint count(const char *s) { return 0; }\n";
@@ -1842,15 +1981,15 @@ mod tests {
         let src = "package geo\n\n// Clamp limits x.\nfunc Clamp(x, lo, hi int) int { return x }\n\
                    func Parse(s string) (int64, error) { return 0, nil }\nfunc Split(xs []int32, k int) ([]int32, bool) { return xs, true }\n";
         assert_eq!(
-            infer_go(src, "Clamp").unwrap().to_string(),
+            infer_go(src, "Clamp", &[]).unwrap().to_string(),
             "fn clamp(x: i64, lo: i64, hi: i64) -> i64"
         );
         assert_eq!(
-            infer_go(src, "Parse").unwrap().to_string(),
+            infer_go(src, "Parse", &[]).unwrap().to_string(),
             "fn parse(s: &str) -> Result<i64, String>"
         );
         assert_eq!(
-            infer_go(src, "Split").unwrap().to_string(),
+            infer_go(src, "Split", &[]).unwrap().to_string(),
             "fn split(xs: &[i32], k: i64) -> (Vec<i32>, bool)"
         );
     }
@@ -1868,24 +2007,24 @@ mod tests {
         let names: Vec<&str> = structs[0].1.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["X", "Y", "Tag"]);
         assert_eq!(
-            infer_go(&src, "Mid").unwrap().to_string(),
+            infer_go(&src, "Mid", &[]).unwrap().to_string(),
             "fn mid(a: &Point, b: &Point) -> Point"
         );
         // A pointer parameter can be changed: it is compared after the call.
         assert_eq!(
-            infer_go(&src, "Shift").unwrap().to_string(),
+            infer_go(&src, "Shift", &[]).unwrap().to_string(),
             "fn shift(p: &mut Point, dx: i64) -> Result<(), String>"
         );
         // A method's receiver is the first parameter, `&mut` for a pointer receiver.
         assert_eq!(
-            infer_go(&src, "Tally.Bump").unwrap().to_string(),
+            infer_go(&src, "Tally.Bump", &[]).unwrap().to_string(),
             "fn tally_bump(tally: &mut Tally, times: i64) -> i64"
         );
         assert_eq!(
-            infer_go(&src, "Tally.Peek").unwrap().to_string(),
+            infer_go(&src, "Tally.Peek", &[]).unwrap().to_string(),
             "fn tally_peek(tally: &Tally) -> i64"
         );
-        let sig = infer_go(&src, "Tally.Bump").unwrap();
+        let sig = infer_go(&src, "Tally.Bump", &[]).unwrap();
         let proto = go_proto(&src, "Tally.Bump").unwrap();
         let h = go_harness(&sig, "Tally.Bump", &proto, false).unwrap();
         assert!(h.contains("a0.Bump("), "{h}");
@@ -1947,7 +2086,7 @@ mod tests {
         }
         let src = "package p\nfunc Zero(xs []int32, k int) bool { xs[k] = 0; return true }\n";
         assert_eq!(
-            infer_go(src, "Zero").unwrap().to_string(),
+            infer_go(src, "Zero", &[]).unwrap().to_string(),
             "fn zero(xs: &mut [i32], k: i64) -> bool"
         );
     }
