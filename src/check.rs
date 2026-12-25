@@ -3,6 +3,7 @@
 use crate::inputs::{self, Options};
 use crate::program::Shape;
 use crate::project::{Level, Project};
+use crate::reach::{Explorer, Map, News, Reach};
 use crate::runner::{self, Case, Harness, Outcome};
 use crate::runners::{self, PortRunner};
 use crate::sig::Signature;
@@ -14,7 +15,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::io::BufRead;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a command produced: text for a person, JSON for tools, and whether it passed.
 pub struct Report {
@@ -28,21 +29,22 @@ pub struct CaseRec {
     pub id: u64,
     pub args: Vec<Value>,
     pub expect: Outcome,
-    /// edge, random, given or perturbed
+    /// given, generated, found (it reaches what no generated one does), fresh or perturbed
     pub source: String,
 }
 
 /// How inputs are drawn for a unit: no NaN above L0, and the integers its original's source
 /// names among the edges.
 pub fn gen_options(project: &Project) -> Options {
-    let consts = project
+    let source = project
         .original_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|src| inputs::source_ints(&src))
         .unwrap_or_default();
+    let single = matches!(project.manifest.original.lang.as_str(), "rust" | "go" | "c");
     Options {
         allow_nan: project.manifest.level == Level::Safe,
-        consts,
+        consts: inputs::source_ints(&source),
+        words: inputs::source_words(&source, single),
         ..Options::default()
     }
 }
@@ -124,7 +126,99 @@ pub fn given_inputs(sig: &Signature, program: bool, file: &Path) -> Result<Vec<V
     Ok(all)
 }
 
-pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>) -> Result<Report> {
+/// Looks for inputs that reach lines of the original that none of these does. It gives those, and what all
+/// of them reach. None where the original doesn't say which lines run.
+///
+/// Where there are any, up to `most_found` inputs in all: the rest got to known lines by other ways.
+fn further(
+    project: &Project,
+    known: &[Vec<Value>],
+    most_found: usize,
+    seed: u64,
+) -> Option<(Vec<Vec<Value>>, Reach)> {
+    /// How many at a time, how many times, how many of those in a row may find nothing, and how long.
+    const SEARCH: (usize, usize, usize, Duration) = (250, 40, 8, Duration::from_secs(10));
+    if project.is_program() || known.is_empty() {
+        return None;
+    }
+    let sig = project.sig().ok()?;
+    // What doesn't build or run here fails again below, where the user sees why.
+    let watched = runners::watched(project).ok()?;
+    if matches!(watched.map, Map::None) {
+        return None;
+    }
+    let mut harness = watched.harness;
+    harness.env.push((runners::FOLLOW.into(), "1".into()));
+    (
+        harness.case_timeout,
+        harness.most_timeouts,
+        harness.impatient,
+    ) = (Duration::from_secs(2), 3, false);
+    let reach = Reach::new(watched.map, project.original_path().as_deref());
+    let mut explorer = Explorer::new(&sig, gen_options(project), seed, reach);
+    // Which of them were the first to reach some place, and whether each got an answer.
+    let look = |all: &[Vec<Value>], explorer: &mut Explorer| -> Option<(Vec<Vec<Value>>, bool)> {
+        let cases: Vec<Case> = all
+            .iter()
+            .enumerate()
+            .map(|(i, a)| Case {
+                id: i as u64 + 1,
+                args: a,
+            })
+            .collect();
+        let (outcomes, mut notes) = runner::run_noting(&harness, &sig, &cases).ok()?;
+        let mut first = all.to_vec();
+        let mut id = 0;
+        first.retain(|args| {
+            id += 1;
+            explorer.learn(args, &notes.remove(&id).unwrap_or_default()) == News::Place
+        });
+        let late = |o: &Outcome| matches!(o, Outcome::Timeout(_));
+        Some((
+            first,
+            outcomes.len() == all.len() && !outcomes.values().any(late),
+        ))
+    };
+    let (_, mut answered) = look(known, &mut explorer)?;
+    let before = explorer.kept();
+    let (size, most, dull, time) = SEARCH;
+    let (start, mut quiet) = (Instant::now(), 0);
+    let mut found = Vec::new();
+    for _ in 0..most {
+        if !explorer.reach.told()
+            || explorer.reach.missed().is_empty()
+            || !answered
+            || quiet == dull
+            || start.elapsed() > time
+        {
+            break;
+        }
+        let next = explorer.next(size);
+        let (first, all) = look(&next, &mut explorer)?;
+        quiet = if first.is_empty() { quiet + 1 } else { 0 };
+        found.extend(first);
+        answered = all && !next.is_empty();
+    }
+    if !found.is_empty() {
+        found.truncate(most_found);
+        for a in explorer.others(before, most_found - found.len()) {
+            if !found.contains(&a) && found.len() < most_found {
+                found.push(a);
+            }
+        }
+    }
+    Some((found, explorer.reach))
+}
+
+/// Records what the original answers to generated inputs and the given ones. With `search`, some of the
+/// generated ones make room for inputs that reach lines which none of them does.
+pub fn record(
+    project: &Project,
+    count: usize,
+    seed: u64,
+    inputs: Option<&Path>,
+    search: bool,
+) -> Result<Report> {
     let sig = project.sig()?;
     let opts = gen_options(project);
     let mut all: Vec<(Vec<Value>, &str)> = Vec::new();
@@ -135,7 +229,7 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
                 .map(|a| (a, "given")),
         );
     }
-    let generated = if project.is_program() {
+    let mut generated = if project.is_program() {
         inputs::program_inputs(
             Shape::of(&sig),
             &project.manifest.original.args,
@@ -145,6 +239,20 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     } else {
         inputs::generate(&sig, count, seed, &opts)
     };
+    let given: Vec<Vec<Value>> = all.iter().map(|(a, _)| a.clone()).collect();
+    let mut reach = None;
+    if let Some((found, r)) = search
+        .then(|| {
+            let known = [given, generated.clone()].concat();
+            further(project, &known, count / 2, seed)
+        })
+        .flatten()
+    {
+        // The random ones come last. The edges stay.
+        generated.truncate(count - found.len());
+        all.extend(found.into_iter().map(|a| (a, "found")));
+        reach = Some(r);
+    }
     for args in generated {
         all.push((args, "generated"));
     }
@@ -192,6 +300,18 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     );
     let _ = writeln!(text, "{}", tally.line());
     let _ = writeln!(text, "Saved to {}", project.cases_path().display());
+    let file = project.original_path();
+    let file = file.as_ref().and_then(|p| p.file_name());
+    let file = file.unwrap_or_default().to_string_lossy();
+    let missed = reach.as_ref().map(Reach::missed).unwrap_or_default();
+    if let Some(r) = reach.and_then(|r| r.text(&file)) {
+        let _ = write!(text, "\n{r}");
+    }
+    if !missed.is_empty() {
+        text.push_str(
+            "\nThe recording says nothing about those. Add inputs that get there, if there are any: --inputs FILE, one JSON list of arguments per line.\n",
+        );
+    }
     if let Some(h) = crate::program::args_hint(project) {
         let _ = writeln!(text, "\n{h}");
     }
@@ -234,7 +354,7 @@ pub fn record(project: &Project, count: usize, seed: u64, inputs: Option<&Path>)
     }
     Ok(Report {
         ok: tally.ok > 0,
-        json: json!({"cases": recs.len(), "tally": tally.json(), "path": project.cases_path()}),
+        json: json!({"cases": recs.len(), "tally": tally.json(), "path": project.cases_path(), "not_reached": missed}),
         text,
     })
 }

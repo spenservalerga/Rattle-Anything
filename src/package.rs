@@ -371,8 +371,13 @@ fn with_std(source: &str) -> String {
 
 /// Builds a copy of the crate that the original at `path` belongs to, with `harness` (Rust code
 /// whose entry is `pub fn main`) as a child module of the original's. None if no `Cargo.toml`
-/// covers the file.
-pub fn build_rust_in_crate(path: &Path, harness: &str, dir: &Path) -> Result<Option<PathBuf>> {
+/// covers the file. With `watch`, it counts which of its blocks run.
+pub fn build_rust_in_crate(
+    path: &Path,
+    harness: &str,
+    dir: &Path,
+    watch: bool,
+) -> Result<Option<PathBuf>> {
     let path = std::fs::canonicalize(path)?;
     let Some(package_dir) = path.parent().and_then(|d| above(d, "Cargo.toml")) else {
         return Ok(None);
@@ -449,7 +454,7 @@ pub fn build_rust_in_crate(path: &Path, harness: &str, dir: &Path) -> Result<Opt
                 source.push_str(harness);
                 // A symbol of its own, since the modules on the way here may be private.
                 source.push_str(
-                    "\n#[unsafe(no_mangle)]\npub extern \"C\" fn rattle_anything_original_main() {\n    main()\n}\n}\n",
+                    "\n#[unsafe(no_mangle)]\npub extern \"C-unwind\" fn rattle_anything_original_main() {\n    main()\n}\n}\n",
                 );
             }
             text = source.into_bytes();
@@ -478,17 +483,46 @@ pub fn build_rust_in_crate(path: &Path, harness: &str, dir: &Path) -> Result<Opt
     }
     write_if_changed(
         &copy.join("rattle_anything_main.rs"),
-        b"use rattle_anything_crate as _;\n\nunsafe extern \"C\" {\n    fn rattle_anything_original_main();\n}\n\nfn main() {\n    unsafe { rattle_anything_original_main() }\n}\n",
+        b"use rattle_anything_crate as _;\n\nunsafe extern \"C-unwind\" {\n    fn rattle_anything_original_main();\n}\n\nfn main() {\n    unsafe { rattle_anything_original_main() }\n}\n",
     )?;
-    run_compiler(
-        Command::new("cargo")
-            .args(["build", "--release", "--quiet"])
-            .arg("--target-dir")
-            .arg(dir.join("target"))
-            .env("RUSTFLAGS", "--cap-lints=allow")
-            .env_remove("CARGO_BUILD_TARGET")
-            .current_dir(&copy),
-        "cargo build",
-    )?;
-    Ok(Some(dir.join("target/release/rattle-anything-original")))
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--release", "--quiet"])
+        .arg("--target-dir")
+        .arg(dir.join("target"))
+        .env_remove("CARGO_BUILD_TARGET")
+        .current_dir(&copy);
+    let mut flags = String::from("--cap-lints=allow");
+    let mut out = dir.join("target");
+    if watch {
+        for f in crate::runners::RUST_COVER {
+            flags.push(' ');
+            flags.push_str(f);
+        }
+        // Named, so that build scripts and macros are built without those flags.
+        let host = host()?;
+        cargo.args(["--target", &host]);
+        cargo.env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "0");
+        // Else cargo strips it, whatever the flags say.
+        cargo.env("CARGO_PROFILE_RELEASE_DEBUG", "true");
+        out.push(host);
+    }
+    run_compiler(cargo.env("RUSTFLAGS", flags), "cargo build")?;
+    Ok(Some(out.join("release/rattle-anything-original")))
+}
+
+/// The kind of machine that rustc builds for unless told otherwise.
+fn host() -> Result<String> {
+    let out = Command::new("rustc").arg("-vV").output()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: ").map(String::from))
+        .context("rustc doesn't say which machine it builds for")
+}
+
+/// Where `build_rust_in_crate` puts its copy of the original.
+pub fn copy_of(path: &Path, dir: &Path) -> Option<PathBuf> {
+    let path = std::fs::canonicalize(path).ok()?;
+    let package = above(path.parent()?, "Cargo.toml")?;
+    Some(dir.join("crate").join(path.strip_prefix(package).ok()?))
 }

@@ -117,7 +117,7 @@ jobs:
   # One name for all of it.
   proofs:
     needs: [library, ports]
-    if: always()
+    if: ${{ !cancelled() }}  # A run that a newer commit cancelled has not failed.
     runs-on: ubuntu-latest
     steps:
       - run: '[ "${{ needs.library.result }} ${{ needs.ports.result }}" = "success success" ]'

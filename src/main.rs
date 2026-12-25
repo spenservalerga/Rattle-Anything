@@ -22,6 +22,7 @@ mod package;
 mod program;
 mod project;
 mod prove;
+mod reach;
 mod review;
 mod runner;
 mod runners;
@@ -173,6 +174,9 @@ enum Cmd {
         /// Real inputs: a JSONL file with one JSON array of arguments per line.
         #[arg(long)]
         inputs: Option<PathBuf>,
+        /// Don't look for inputs that reach more of the original's lines.
+        #[arg(long)]
+        no_search: bool,
         /// One unit of a project with several (default: every unit).
         #[arg(long)]
         unit: Option<String>,
@@ -194,6 +198,10 @@ enum Cmd {
         /// Real inputs to try too: a JSONL file with one JSON array of arguments per line.
         #[arg(long)]
         inputs: Option<PathBuf>,
+        /// Another implementation of the same function, which answers every input too: FILE, FILE:FUNCTION or
+        /// "cmd:COMMAND" for a program that speaks the wire format.
+        #[arg(long, value_name = "FILE[:FUNCTION]")]
+        against: Option<String>,
         /// One unit of a project with several (default: every unit).
         #[arg(long)]
         unit: Option<String>,
@@ -625,6 +633,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             cases,
             seed,
             inputs,
+            no_search,
             unit,
             program_args,
         } => {
@@ -640,7 +649,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let cases = cases.unwrap_or(p.manifest.cases);
             let seed = seed.unwrap_or(p.manifest.seed);
             check::each_unit(&p, unit.as_deref(), |v| {
-                check::record(v, cases, seed, inputs.as_deref())
+                check::record(v, cases, seed, inputs.as_deref(), !no_search)
             })?
         }
         Cmd::Bugs {
@@ -648,13 +657,20 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             cases,
             seed,
             inputs,
+            against,
             unit,
         } => {
             let p = Project::load(&dir)?;
-            let seed = seed.unwrap_or(p.manifest.seed);
-            check::each_unit(&p, unit.as_deref(), |v| {
-                bugs::bugs(v, cases, seed, inputs.as_deref())
-            })?
+            let look = bugs::Look {
+                count: cases,
+                seed: seed.unwrap_or(p.manifest.seed),
+                given: inputs.as_deref(),
+                against: against.as_deref(),
+            };
+            if against.is_some() && unit.is_none() && p.views(None)?.len() > 1 {
+                anyhow::bail!("say which function `--against` is for, with `--unit NAME`");
+            }
+            check::each_unit(&p, unit.as_deref(), |v| bugs::bugs(v, look))?
         }
         Cmd::Diff { dir, runner, unit } => {
             let p = Project::load(&dir)?;

@@ -311,6 +311,7 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
     // Starting can take longer than a case: an interpreter loads, or a binary is first paged in.
     let start_limit = h.case_timeout.max(Duration::from_secs(30));
     let mut timed_out = false;
+    let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break s;
@@ -326,7 +327,9 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
             let _ = child.kill();
             break child.wait()?;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        // One that dies on its first case is soon gone, and there can be hundreds of those.
+        let young = began.elapsed() < Duration::from_millis(50);
+        std::thread::sleep(Duration::from_millis(if young { 1 } else { 5 }));
     };
     let _ = writer.join();
     let _ = reader.join();

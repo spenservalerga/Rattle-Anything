@@ -13,7 +13,7 @@
 | [A whole program](#a-whole-program) | `wc` and `grep`, from the bytes that they read to those that they print | the programs **yes** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [One proof for every type](#one-proof-for-every-type) | a search, a largest item and a list of mixed shapes, for types that nobody has written yet | the ports **yes** |
-| [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
+| [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, and Heartbleed's in ten, found before they are copied | nothing to prove yet |
 | [UTF-8](#utf-8-from-gos-standard-library) | Go's `unicode/utf8`, all of it | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -566,6 +566,24 @@ It ran the function on hundreds of inputs, built so that C's undefined behavior 
 smallest it found. What the port should do is yours to decide: fix the C first, return an `Option`, or leave those
 inputs out of the contract. **It finds what its inputs reach.** The museum's binary search would come out clean, since
 its bug needs a list of over a billion numbers. A proof doesn't have that limit.
+
+It does search, though. [`echo.c`](originals/echo.c) makes Heartbleed's mistake: `ECHO 5 hello` asks for five bytes back,
+and nothing checks that there are five. Random bytes never get past `ECHO `, so the search watches which lines each input
+runs and builds on the ones that get further. It finds the bug in seconds, with the smallest input that shows it:
+
+```sh
+rattle-anything bridge examples/originals/echo.c echo
+rattle-anything bugs rattle/echo-rt --against examples/originals/echo.py
+```
+
+```text
+- `echo([69, 67, 72, 79, 32, 49, 32])` = `0` (`msg` is "ECHO 1 ")
+- echo.c:16: `sum += msg[at + i];`
+- heap-buffer-overflow, READ of size 1
+```
+
+`--against` compares it with [a second implementation](originals/echo.py). They differ on `ECHO 10000 ` and what follows,
+because the C one stops reading the count after four digits. That isn't a crash, so nothing else would have told.
 
 ## UTF-8, from Go's standard library
 

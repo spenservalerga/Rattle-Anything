@@ -5,10 +5,37 @@ type raInteger interface {
 
 var raNotes []string
 var raSeen = map[string]bool{}
+var raLock sync.Mutex
+
+// How often each block of the original ran. The rewriter numbers them.
+var raHits [1 << 16]uint32
+
+func raHit(n int) {
+	atomic.AddUint32(&raHits[n], 1)
+}
+
+func raStart() {
+	for i := range raHits {
+		raHits[i] = 0
+	}
+}
+
+func raWent() {
+	var b strings.Builder
+	b.WriteString("reach|")
+	for i := range raHits {
+		if n := atomic.LoadUint32(&raHits[i]); n > 0 {
+			fmt.Fprintf(&b, "%x:%x ", i, n)
+		}
+	}
+	raNotes = append(raNotes, b.String())
+}
 
 // Notes what a place did to a number, once for each case. An unsigned one that wraps around, or a
 // conversion that cuts a number off, may well be meant.
 func raNote(kind, at, format string, args ...any) {
+	raLock.Lock()
+	defer raLock.Unlock()
 	if raSeen[kind+at] {
 		return
 	}

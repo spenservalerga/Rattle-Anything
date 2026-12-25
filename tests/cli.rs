@@ -1,7 +1,7 @@
 //! End-to-end tests that drive the binary. Tests that need Python, Node or rustc skip
 //! themselves when the tool is missing.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -2602,6 +2602,168 @@ fn bugs_in_go_that_no_answer_shows() {
         kinds[1..].iter().all(|k| k.0 == "may-wrap" && k.1 == 7),
         "{said}"
     );
+}
+
+/// Each of these goes wrong only past a word, a number in digits and a sign, where no random input gets.
+#[test]
+fn bugs_behind_a_few_checks() {
+    let echo = std::fs::read_to_string(repo().join("examples/originals/echo.c")).unwrap();
+    let python = r#"def total(s: str) -> int:
+    """Adds up `sum:1,2;`."""
+    if not s.startswith("sum:"):
+        return -1
+    n = 0
+    for part in s[4:].split(";")[0].split(","):
+        n += int(part) if part.isdigit() and part.isascii() else 0
+    if n > 1000:
+        raise RuntimeError("too large")
+    return n
+"#;
+    let typescript = r#"enum Sign { Plus, Minus }
+export function total(s: string): number {
+  if (!s.startsWith("sum:")) return -1;
+  let n: number = Sign.Plus;
+  for (const part of s.slice(4).split(",")) {
+    n += /^[0-9]{1,6}$/.test(part) ? Number(part) : 0;
+  }
+  if (n > 1000) throw new Error("too large");
+  return n;
+}
+"#;
+    let go = r#"package sum
+
+import "bytes"
+
+func Total(s []byte) int32 {
+	if !bytes.HasPrefix(s, []byte("sum:")) {
+		return -1
+	}
+	var n int32
+	for _, c := range s[4:] {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int32(c-'0')
+	}
+	if n > 1000 {
+		panic("too large")
+	}
+	return n
+}
+"#;
+    let rust = r#"pub fn total(s: &[u8]) -> i32 {
+    if !s.starts_with(b"sum:") {
+        return -1;
+    }
+    let mut n = 0i32;
+    for &c in &s[4..] {
+        match c {
+            b'0'..=b'9' => n = n.saturating_mul(10).saturating_add((c - b'0') as i32),
+            _ => break,
+        }
+    }
+    if n > 1000 {
+        panic!("too large");
+    }
+    n
+}
+"#;
+    let look = |(tool, file, source, function, kind, line): (&str, &str, &str, &str, &str, u64)| {
+        if !has(tool) {
+            return;
+        }
+        let (json, said) = bugs_of(file, source, function);
+        assert!(
+            kinds(&json).iter().any(|k| k.0 == kind && k.1 == line),
+            "{file}: {said}"
+        );
+        assert!(said.contains("reach every line"), "{file}: {said}");
+        assert_eq!(json["result"]["not_reached"], json!([]), "{file}");
+        if tool == "cc" {
+            assert!(said.contains("(`msg` is \"ECHO "), "{said}");
+        }
+    };
+    std::thread::scope(|s| {
+        for case in [
+            ("cc", "echo.c", echo.as_str(), "echo", "memory", 16),
+            ("python3", "sum.py", python, "total", "refuses", 9),
+            ("node", "sum.ts", typescript, "total", "refuses", 8),
+            ("go", "sum.go", go, "Total", "refuses", 17),
+            ("rustc", "sum.rs", rust, "total", "refuses", 13),
+        ] {
+            s.spawn(move || look(case));
+        }
+    });
+}
+
+#[test]
+fn a_recording_reaches_past_the_first_checks() {
+    if !has("python3") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let source = r#"def level(s: str, n: int) -> int:
+    if not s.startswith("level "):
+        return 0
+    if len(s) == 9:
+        if n == 0:
+            return 7
+        return 8
+    if n > 5 and n < 5:
+        return 9
+    return 1
+"#;
+    std::fs::write(tmp.path().join("level.py"), source).unwrap();
+    let o = run(&["bridge", "level.py", "level", "--out", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let count = |line: &str| {
+        let cases = std::fs::read_to_string(tmp.path().join("p/.rattle-anything/cases.jsonl"));
+        let cases = cases.unwrap();
+        cases.lines().filter(|l| l.contains(line)).count()
+    };
+    let o = run(&["record", "p", "--no-search"], tmp.path());
+    assert!(!text(&o).contains("The inputs reach"), "{}", text(&o));
+    let all = count("args");
+    let o = run(&["record", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    // The same number of inputs, of which some get there, and the line that none can is named.
+    assert_eq!(count("args"), all);
+    assert!(count(r#""ok":7"#) > 0 && count(r#""ok":8"#) > 0);
+    assert!(
+        text(&o).contains("Not reached:\n\n- line 9: `return 9`"),
+        "{}",
+        text(&o)
+    );
+}
+
+#[test]
+fn bugs_against_a_second_implementation() {
+    if !has("cc") || !has("python3") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    // The average of two numbers, where only the first rounds up a half.
+    let first = "int half(int a, int b) { return (int)(((long long)a + b + 1) >> 1); }\n";
+    let second = "def half(a: int, b: int) -> int:\n    return (a + b) // 2\n\ndef right(a: int, b: int) -> int:\n    return (a + b + 1) // 2\n\ndef strict(a: int, b: int) -> int:\n    if a > 5:\n        raise ValueError(a)\n    return right(a, b)\n";
+    std::fs::write(tmp.path().join("half.c"), first).unwrap();
+    std::fs::write(tmp.path().join("half.py"), second).unwrap();
+    let o = run(&["bridge", "half.c", "half", "--out", "p"], tmp.path());
+    assert!(o.status.success(), "{}", text(&o));
+    let against = |with: &str| run(&["bugs", "p", "--against", with], tmp.path());
+    let said = text(&against("half.py"));
+    assert!(
+        said.contains("The second implementation answers something else"),
+        "{said}"
+    );
+    assert!(said.contains("- `half(0, 1)` = `1`"), "{said}");
+    assert!(said.contains("- the second one gives 0"), "{said}");
+    let said = text(&against("half.py:right"));
+    assert!(said.contains("Nothing went wrong"), "{said}");
+    let said = text(&against("half.py:strict"));
+    assert!(said.contains("- `half(6, 0)` = `3`"), "{said}");
+    assert!(said.contains("ValueError"), "{said}");
+    let o = against("none.py");
+    assert!(!o.status.success() && text(&o).contains("is missing"));
 }
 
 #[test]

@@ -46,7 +46,8 @@ callbacks) need a wrapper function in C with one of these signatures, or `--orig
   `requires` that keeps inputs in range, which the user accepts).
   `rattle-anything bugs` finds inputs where it happens, with reads outside an array and other undefined
   behavior, by building the original with the compiler's sanitizers. With Clang's it also shows unsigned
-  numbers that wrap around and conversions that cut one off.
+  numbers that wrap around and conversions that cut one off. Saying which lines the inputs reach takes `objdump` or
+  `llvm-objdump` as well.
 - **Unsigned arithmetic wraps** in C. In Rattle `a - b` on unsigned values panics (L0) or is a
   proof goal; use `wrapping_sub` where the original wraps.
 - **Casts truncate** in C (`(uint8_t)x`). Rattle's `as` must fit, a proof goal like any other:
