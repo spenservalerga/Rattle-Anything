@@ -34,10 +34,44 @@ from std.Path use ap, subst, sym, ◌∙◌
 --   loop-i-measure = λ now. length now.xs - now.i;
 -- }
 
-from Rattle.port.crate.given use append_rune-given
+from Rattle.port.crate.given use
+    append_rune-given, decode_last_rune-given, rune_count-given, rune_count_in_string-given, valid-given
+from Rattle.port.specs use all_runes, byte, count, later
 
 abbrev pub append_rune {𝓁} : append_rune-given {𝓁, _}
 append_rune = record {
   -- What is copied, then what is left, is the whole slice.
   loop-b = λ now. now.out ++ now.b-iterator ≡ now.p.now;
+}
+
+abbrev pub decode_last_rune {𝓁} : decode_last_rune-given {𝓁, _}
+decode_last_rune = record {
+  -- Every byte that was passed, but for the last one, continues a rune.
+  back = λ now. (now.start < length now.p.now) × (now.lim ≤ now.start)
+    × ((j : ℕ) → now.start ≤ j → suc j < length now.p.now → later (byte now.p.now j) ≡ true);
+  back-measure = λ now. now.start;
+}
+
+abbrev pub rune_count {𝓁} : rune_count-given {𝓁, _}
+rune_count = record {
+  -- The runes so far, one for each byte, and those that are left.
+  ascii = λ now. (now.n ≤ length now.p.now) × (now.n + count 0 (drop now.n now.p.now) ≡ count 0 now.p.now);
+  ascii-measure = λ now. now.np - now.n;
+}
+
+abbrev pub rune_count_in_string {𝓁} : rune_count_in_string-given {𝓁, _}
+rune_count_in_string = record {
+  -- The runes so far and those that are left.
+  runes = λ now. (now.i ≤ length now.s.now) × (now.n ≤ now.i)
+    × (now.n + count 0 (drop now.i now.s.now) ≡ count 0 now.s.now);
+  runes-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub valid {𝓁} : valid-given {𝓁, _}
+valid = record {
+  -- All is well so far, so the answer hangs on what is left.
+  eight = λ now. (now.i ≤ length now.p.now) × (all_runes 0 (drop now.i now.p.now) ≡ all_runes 0 now.p.now);
+  eight-measure = λ now. now.n - now.i;
+  runes = λ now. (now.i ≤ length now.p.now) × (all_runes 0 (drop now.i now.p.now) ≡ all_runes 0 now.p.now);
+  runes-measure = λ now. now.n - now.i;
 }

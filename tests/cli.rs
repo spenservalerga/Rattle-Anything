@@ -92,7 +92,7 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         // The same for one that reads the files that its arguments name.
         ports.push("examples/ports/grep-rt");
     }
-    // Four functions of Go's unicode/utf8, which Rattle proved: recording them needs Go.
+    // The whole of Go's unicode/utf8, which Rattle proved: recording it needs Go.
     if has("go") {
         ports.push("examples/ports/utf8-rt");
     } else {
@@ -104,7 +104,8 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         let v: Value = serde_json::from_slice(&o.stdout).unwrap();
         let steps = v["result"]["steps"].as_array().unwrap();
         for s in steps {
-            let expect = if s["name"] == "proofs" {
+            // Only Rattle can check a proof, and what a `requires` allows, which utf8-rt has.
+            let expect = if s["name"] == "proofs" || s["name"] == "requires" {
                 "fail"
             } else {
                 "pass"

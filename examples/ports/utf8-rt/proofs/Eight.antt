@@ -1,0 +1,65 @@
+-- One mask finds whether eight bytes are all ASCII.
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_or_comm, mul-two-pow-bit_or, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit_def
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub gathered : (a b c d : ℕ) → ℕ
+gathered a b c d = bit_or (bit_or (bit_or a (b * 2 ^ 8 % 2 ^ 32)) (c * 2 ^ 16 % 2 ^ 32)) (d * 2 ^ 24 % 2 ^ 32)
+
+above : (k low x : ℕ) → low < 2 ^ k → x * 2 ^ k < 2 ^ 32 → bit_or low (x * 2 ^ k % 2 ^ 32) ≡ x * 2 ^ k + low
+above k low x small fits =
+    let whole : x * 2 ^ k % 2 ^ 32 ≡ x * 2 ^ k = omega only fits in
+    ap (bit_or low) whole ∙ bit_or_comm _ _ ∙ mul-two-pow-bit_or k x low small
+
+sum : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
+    → gathered a b c d ≡ a + 256 * b + 65536 * c + 16777216 * d
+sum a b c d ha hb hc hd =
+    let one : bit_or a (b * 2 ^ 8 % 2 ^ 32) ≡ b * 256 + a = above 8 a b ha (omega) in
+    let two : bit_or (b * 256 + a) (c * 2 ^ 16 % 2 ^ 32) ≡ c * 65536 + (b * 256 + a) =
+      above 16 (b * 256 + a) c (omega) (omega) in
+    let three : bit_or (c * 65536 + (b * 256 + a)) (d * 2 ^ 24 % 2 ^ 32) ≡ d * 16777216 + (c * 65536 + (b * 256 + a)) =
+      above 24 (c * 65536 + (b * 256 + a)) d (omega) (omega) in
+    ap (λ v. bit_or (bit_or v (c * 2 ^ 16 % 2 ^ 32)) (d * 2 ^ 24 % 2 ^ 32)) one
+    ∙ ap (λ v. bit_or v (d * 2 ^ 24 % 2 ^ 32)) two
+    ∙ three
+    ∙ omega
+
+-- A bit that the mask keeps is clear in both words.
+clear : (v w k : ℕ) → bit_and (bit_or v w) 2155905152 ≡ 0 → test_bit 2155905152 k ≡ true → test_bit 0 k ≡ false
+    → (test_bit v k ≡ false) × (test_bit w k ≡ false)
+clear v w k masked kept none_set =
+    let e : test_bit (bit_and (bit_or v w) 2155905152) k ≡ false = ap (λ n. test_bit n k) masked ∙ none_set in
+    let parts = test_bit-bit_and (bit_or v w) 2155905152 k in
+    let sides = test_bit-bit_or v w k in
+    (grind_qf only (e, parts, sides, kept), grind_qf only (e, parts, sides, kept))
+
+four_low : (w a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → w ≡ gathered a b c d
+    → test_bit w 7 ≡ false → test_bit w 15 ≡ false → test_bit w 23 ≡ false → test_bit w 31 ≡ false
+    → (a < 128) × (b < 128) × (c < 128) × (d < 128)
+four_low w a b c d ha hb hc hd is t7 t15 t23 t31 =
+    let all : w ≡ a + 256 * b + 65536 * c + 16777216 * d = is ∙ sum a b c d ha hb hc hd in
+    let digit : (k : ℕ) → test_bit w k ≡ false → w / 2 ^ k % 2 ≢ 1 =
+      λ k t. let def = test_bit_def w k in grind only (def, t) in
+    let d7 = digit 7 t7 in
+    let d15 = digit 15 t15 in
+    let d23 = digit 23 t23 in
+    let d31 = digit 31 t31 in
+    (omega only (all, d7, ha, hb, hc, hd), omega only (all, d15, ha, hb, hc, hd),
+     omega only (all, d23, ha, hb, hc, hd), omega only (all, d31, ha, hb, hc, hd))
+
+pub words_low : (v w a b c d e f g h : ℕ)
+    → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → f < 256 → g < 256 → h < 256
+    → v ≡ gathered a b c d → w ≡ gathered e f g h
+    → bit_and (bit_or v w) 2155905152 ≡ 0
+    → ((a < 128) × (b < 128) × (c < 128) × (d < 128)) × ((e < 128) × (f < 128) × (g < 128) × (h < 128))
+unfolding test_bit
+words_low v w a b c d e f g h ha hb hc hd he hf hg hh isv isw masked =
+    let c7 = clear v w 7 masked refl refl in
+    let c15 = clear v w 15 masked refl refl in
+    let c23 = clear v w 23 masked refl refl in
+    let c31 = clear v w 31 masked refl refl in
+    (four_low v a b c d ha hb hc hd isv c7.0 c15.0 c23.0 c31.0,
+     four_low w e f g h he hf hg hh isw c7.1 c15.1 c23.1 c31.1)

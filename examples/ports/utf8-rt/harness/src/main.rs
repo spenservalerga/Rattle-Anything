@@ -202,6 +202,10 @@ fn d_u8(p: &mut Input) -> u8 {
     read_u64(p) as u8
 }
 
+fn e_i32(v: &i32, out: &mut String) {
+    out.push_str(&format!("{}", v));
+}
+
 fn e_i64(v: &i64, out: &mut String) {
     out.push_str(&format!("{}", v));
 }
@@ -217,6 +221,14 @@ fn e_list_u8(v: &Vec<u8>, out: &mut String) {
         i += 1;
     }
     out.push_str("]");
+}
+
+fn e_tup2_i32_i64(v: &(i32, i64), out: &mut String) {
+    out.push_str("(");
+    e_i32(&v.0, out);
+    out.push_str(",");
+    e_i64(&v.1, out);
+    out.push_str(")");
 }
 
 fn e_u8(v: &u8, out: &mut String) {
@@ -253,6 +265,89 @@ fn case_3(p: &mut Input, out: &mut String) {
     e_list_u8(&r, out);
 }
 
+fn case_4(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::full_rune(a0.as_slice());
+    e_bool(&r, out);
+}
+
+fn case_5(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::full_rune_in_string(a0.as_slice());
+    e_bool(&r, out);
+}
+
+fn case_6(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::decode_rune(a0.as_slice());
+    e_tup2_i32_i64(&r, out);
+}
+
+fn case_7(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::decode_rune_in_string(a0.as_slice());
+    e_tup2_i32_i64(&r, out);
+}
+
+fn case_8(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::decode_last_rune(a0.as_slice());
+    e_tup2_i32_i64(&r, out);
+}
+
+fn case_9(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::decode_last_rune_in_string(a0.as_slice());
+    e_tup2_i32_i64(&r, out);
+}
+
+fn case_10(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let mut a0 = d_list_u8(p);
+    expect(p, b'\t');
+    let a1 = d_i32(p);
+    let r = port::encode_rune(a0.as_mut_slice(), a1);
+    out.push_str("(");
+    e_i64(&r, out);
+    out.push_str(",");
+    e_list_u8(&a0, out);
+    out.push_str(")");
+}
+
+fn case_11(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::rune_count(a0.as_slice());
+    e_i64(&r, out);
+}
+
+fn case_12(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::rune_count_in_string(a0.as_slice());
+    e_i64(&r, out);
+}
+
+fn case_13(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::valid(a0.as_slice());
+    e_bool(&r, out);
+}
+
+fn case_14(p: &mut Input, out: &mut String) {
+    expect(p, b'\t');
+    let a0 = d_list_u8(p);
+    let r = port::valid_string(a0.as_slice());
+    e_bool(&r, out);
+}
+
 fn select(t: &[u8]) -> usize {
     if same(t, b"#unit valid_rune") {
         return 0;
@@ -265,6 +360,39 @@ fn select(t: &[u8]) -> usize {
     }
     if same(t, b"#unit append_rune") {
         return 3;
+    }
+    if same(t, b"#unit full_rune") {
+        return 4;
+    }
+    if same(t, b"#unit full_rune_in_string") {
+        return 5;
+    }
+    if same(t, b"#unit decode_rune") {
+        return 6;
+    }
+    if same(t, b"#unit decode_rune_in_string") {
+        return 7;
+    }
+    if same(t, b"#unit decode_last_rune") {
+        return 8;
+    }
+    if same(t, b"#unit decode_last_rune_in_string") {
+        return 9;
+    }
+    if same(t, b"#unit encode_rune") {
+        return 10;
+    }
+    if same(t, b"#unit rune_count") {
+        return 11;
+    }
+    if same(t, b"#unit rune_count_in_string") {
+        return 12;
+    }
+    if same(t, b"#unit valid") {
+        return 13;
+    }
+    if same(t, b"#unit valid_string") {
+        return 14;
     }
     panic!("rattle-anything harness: unknown unit")
 }
@@ -301,8 +429,30 @@ fn main() {
             case_1(&mut p, &mut out);
         } else if unit == 2 {
             case_2(&mut p, &mut out);
-        } else {
+        } else if unit == 3 {
             case_3(&mut p, &mut out);
+        } else if unit == 4 {
+            case_4(&mut p, &mut out);
+        } else if unit == 5 {
+            case_5(&mut p, &mut out);
+        } else if unit == 6 {
+            case_6(&mut p, &mut out);
+        } else if unit == 7 {
+            case_7(&mut p, &mut out);
+        } else if unit == 8 {
+            case_8(&mut p, &mut out);
+        } else if unit == 9 {
+            case_9(&mut p, &mut out);
+        } else if unit == 10 {
+            case_10(&mut p, &mut out);
+        } else if unit == 11 {
+            case_11(&mut p, &mut out);
+        } else if unit == 12 {
+            case_12(&mut p, &mut out);
+        } else if unit == 13 {
+            case_13(&mut p, &mut out);
+        } else {
+            case_14(&mut p, &mut out);
         }
         println!("{}", out);
         flush();

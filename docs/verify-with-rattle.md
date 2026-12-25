@@ -96,9 +96,9 @@ rattle-anything gate examples/ports/utf8-rt --runner rattle
 ```
 
 ```text
-pass  recorded  `valid_rune`: 200/200 match
-                ...
-pass  held-out  `append_rune`: 100/100 fresh and perturbed inputs match
+pass  recorded  `valid_rune` and 13 others: 200/200 match
+                `encode_rune`: 75/75 match
+...
 pass  proofs    `bazel build //:port` checked every proof, with no axioms
 
 Gate passed. Rattle checked that the port meets its locked contract, and it matched the original on every input tried.

@@ -1,0 +1,50 @@
+-- One rune after the other.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.specs use all_runes, count, size, step
+from native.Bool use ltb
+from native.List use drop, drop-drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+skipped : (k : ℕ) (p : List ℕ) → count k p ≡ count 0 (drop k p)
+unfolding count
+skipped zero p = refl
+skipped (suc k) [] = refl
+skipped (suc k) (b ∷ rest) = skipped k rest
+
+skipped_all : (k : ℕ) (p : List ℕ) → all_runes k p ≡ all_runes 0 (drop k p)
+unfolding all_runes
+skipped_all zero p = refl
+skipped_all (suc k) [] = refl
+skipped_all (suc k) (b ∷ rest) = skipped_all k rest
+
+-- What is dropped by one step is the rune.
+one_on : (n b : ℕ) (rest : List ℕ) → 0 < n → drop (n - 1) rest ≡ drop n (b ∷ rest)
+one_on zero b rest h = absurd (omega only h)
+one_on (suc n) b rest _ = let same : suc n - 1 ≡ n = omega in ap (λ m. drop m rest) same
+
+pub next : (p : List ℕ) → 0 < length p → count 0 p ≡ 1 + count 0 (drop (step p) p)
+unfolding count
+next [] h = absurd (omega only h)
+next (b ∷ rest) _ =
+    let more : 0 < step (b ∷ rest) = grind_qf in
+    ap (λ n. 1 + n) (skipped _ rest ∙ ap (count 0) (one_on _ b rest more))
+
+pub next_all : (p : List ℕ) → 0 < length p
+    → all_runes 0 p ≡ (ltb 0 (size p) && all_runes 0 (drop (step p) p))
+unfolding all_runes
+next_all [] h = absurd (omega only h)
+next_all (b ∷ rest) _ =
+    let more : 0 < step (b ∷ rest) = grind_qf in
+    ap (λ v. ltb 0 (size (b ∷ rest)) && v) (skipped_all _ rest ∙ ap (all_runes 0) (one_on _ b rest more))
+
+pub count_nil : (p : List ℕ) → length p ≡ 0 → count 0 p ≡ 0
+unfolding count
+count_nil [] _ = refl
+count_nil (b ∷ rest) h = absurd (omega only h)
+
+pub all_nil : (p : List ℕ) → length p ≡ 0 → all_runes 0 p ≡ true
+unfolding all_runes
+all_nil [] _ = refl
+all_nil (b ∷ rest) h = absurd (omega only h)

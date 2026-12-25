@@ -1,0 +1,191 @@
+-- FullRune is false just where more bytes could make a longer rune.
+from RattleGenerated.Prelude use ThisTarget
+mod Full {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.contracts {𝓁} use ACCEPT_RANGES-value, FIRST-value
+from Rattle.port.crate.needs {𝓁} use
+    full_rune-returns-goal, full_rune-returns-then-hi-p-goal, full_rune-returns-then-n-x-goal,
+    full_rune-returns-then-p-goal
+from Rattle.port.crate.proofs.Decode {𝓁} use as_told, second_passed, tests
+from Rattle.port.crate.proofs.Table {𝓁} use
+    entry, held, highest, leads, lowest, missing, read, row, second, sized, sizes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.port.specs use byte, full_rune, later, size, step
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The bytes, and three more like `b`.
+unfoldable pub padded : List ℕ → ℕ → List ℕ
+padded p b = p ++ b ∷ b ∷ b ∷ []
+
+pub inside : (p : List ℕ) (b i : ℕ) → i < length p → byte (padded p b) i ≡ byte p i
+unfolding padded
+inside p b i h = get_or-append p _ 0 i h
+
+pub past : (p : List ℕ) (b i : ℕ) → length p ≤ i → i < length p + 3 → byte (padded p b) i ≡ b
+unfolding padded
+past p b i low high =
+    get_or-append_right p _ 0 i low ∙ pads (i - length p) (omega)
+  where
+    pads : (j : ℕ) → j < 3 → get_or (b ∷ b ∷ b ∷ []) j 0 ≡ b
+    pads zero _ = refl
+    pads (suc zero) _ = refl
+    pads (suc (suc zero)) _ = refl
+    pads (suc (suc (suc j))) h = absurd (omega only h)
+
+pub longer : (p : List ℕ) (b : ℕ) → length (padded p b) ≡ length p + 3
+unfolding padded
+longer p b = length-append p _
+
+-- By their first byte, which is there.
+measured : (p : List ℕ) (b a : ℕ) → get_elem? p 0 ≡ some a
+    → size (padded p b) ≡ read a (byte (padded p b) 1) (byte (padded p b) 2) (byte (padded p b) 3)
+measured p b a here =
+    let more = at_bound p 0 here in
+    sized (padded p b) (omega only (longer p b))
+    ∙ ap (λ v. read v (byte (padded p b) 1) (byte (padded p b) 2) (byte (padded p b) 3))
+        (inside p b 0 more ∙ held p 0 a here)
+
+-- The spec, one half at a time.
+pub enough : (p : List ℕ) (b : ℕ) → 0 < length p → size (padded p b) ≤ length p
+    → leb (step (p ++ b ∷ b ∷ b ∷ [])) (length p) ≡ true
+unfolding padded
+enough p b more small = grind_qf only (more, small, longer p b)
+
+pub too_few : (p : List ℕ) (b : ℕ) → length p < size (padded p b)
+    → leb (step (p ++ b ∷ b ∷ b ∷ [])) (length p) ≡ false
+unfolding padded
+too_few p b big = grind_qf only (big, longer p b)
+
+is_full : (p : List ℕ) → 0 < length p → ((b : ℕ) → size (padded p b) ≤ length p) → true ≡ full_rune p
+is_full p more both =
+    let low = enough p 128 more (both 128) in
+    let high = enough p 191 more (both 191) in
+    grind_qf only (low, high)
+
+pub not_full : (p : List ℕ)
+    → (length p < size (padded p 128)) ⊎ (length p < size (padded p 191))
+    → false ≡ full_rune p
+not_full p (inl big) = let low = too_few p 128 big in grind_qf only (low)
+not_full p (inr big) = let high = too_few p 191 big in grind_qf only (high)
+
+at_most : (a b c d n : ℕ) → 0 < n → sizes a ≤ n → read a b c d ≤ n
+unfolding read sizes
+at_most a b c d n more room = grind_qf
+
+pub full_rune-returns-then-n-x : full_rune-returns-then-n-x-goal
+full_rune-returns-then-n-x known =
+    let p = known.args.p.now in
+    let more = at_bound p 0 known.element-p.is in
+    let e = entry _ _ known.ranges-p.value known.element-value.is in
+    let room : sizes known.element-p.value ≤ length p =
+      omega only (e.1, known.if-n-x.is, known.len-n.ensures.value) in
+    is_full p more λ b. let m = measured p b _ known.element-p.is in
+      let r = at_most known.element-p.value (byte (padded p b) 1) (byte (padded p b) 2) (byte (padded p b) 3) _ more room in
+      omega only (m, r)
+
+-- The rune is to have more bytes than are here, so its first says that.
+waits : (a x n : ℕ)
+    → a < 256
+    → get_elem? FIRST-value a ≡ some x
+    → 0 < n
+    → n < bit_and x 7
+    → (n < sizes a) × (sizes a < 5) × (128 ≤ a) × (x / 16 ≡ row a)
+unfolding sizes
+waits a x n small found more short =
+    let e = entry a x small found in
+    (omega only (e.1, short), grind_qf, grind_qf only (e.1, more, short), e.2)
+
+pub full_rune-returns-then-hi-p : full_rune-returns-then-hi-p-goal
+unfolding read
+full_rune-returns-then-hi-p known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let more = at_bound p 0 known.element-p.is in
+    let size_n : known.len-n.result ≡ length p = known.len-n.ensures.value in
+    let w = waits a _ (length p) known.ranges-p.value known.element-value.is more (omega only (size_n, known.if-n-x.is)) in
+    let t = tests _ _ _ known.element-p-2.value known.element-value-2.is w.3 in
+    is_full p more λ b.
+      let m = measured p b _ known.element-p.is in
+      let two_here : 1 < length p = omega only (size_n, known.if-n-gt1.is) in
+      let h : byte (padded p b) 1 ≡ known.element-p-2.value =
+        inside p b 1 two_here ∙ held p 1 _ known.element-p-2.is in
+      let gone : size (padded p b) ≡ 0 =
+        grind_qf only (m, h, t.0, t.1, w.0, w.2, two_here, known.after-if-p-lo.branch) in
+      omega only (gone)
+
+pub full_rune-returns-then-p : full_rune-returns-then-p-goal
+unfolding read
+full_rune-returns-then-p known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let more = at_bound p 0 known.element-p.is in
+    let size_n : known.len-n.result ≡ length p = known.len-n.ensures.value in
+    let w = waits a _ (length p) known.ranges-p.value known.element-value.is more (omega only (size_n, known.if-n-x.is)) in
+    is_full p more λ b.
+      let m = measured p b _ known.element-p.is in
+      let three_here : 2 < length p = omega only (size_n, known.if-n-gt2.is) in
+      let h : byte (padded p b) 2 ≡ known.element-p-2.value =
+        inside p b 2 three_here ∙ held p 2 _ known.element-p-2.is in
+      let gone : size (padded p b) ≡ 0 =
+        grind_qf only (m, h, w.0, w.2, three_here, known.after-if-p-lt128.branch) in
+      omega only (gone)
+
+-- With one byte, the lowest that can follow or the highest do.
+pub either : (a : ℕ) → 128 ≤ a → 2 ≤ sizes a
+    → (read a 128 128 128 ≡ sizes a) ⊎ (read a 191 191 191 ≡ sizes a)
+unfolding read sizes row lowest highest
+either a high long = grind_qf
+
+pub all_pass : (a b c d : ℕ) → 128 ≤ a → 2 ≤ sizes a → sizes a < 5
+    → ltb b (lowest (row a)) ≡ false → ltb (highest (row a)) b ≡ false
+    → later c ≡ true → later d ≡ true → read a b c d ≡ sizes a
+unfolding read
+all_pass a b c d high long few low up third fourth = grind_qf
+
+pub full_rune-returns : full_rune-returns-goal
+full_rune-returns known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let more = at_bound p 0 known.element-p.is in
+    let size_n : known.len-n.result ≡ length p = known.len-n.ensures.value in
+    let w = waits a _ (length p) known.ranges-p.value known.element-value.is more (omega only (size_n, known.if-n-x.is)) in
+    let long : 2 ≤ sizes a = omega only (w.0, more) in
+    let m : (b : ℕ) → _ = λ b. measured p b _ known.element-p.is in
+    elim known.not-then-n-gt1.branch [
+      | inl way ↦
+        let one : length p ≡ 1 = omega only (way.if-n-gt1.is, size_n, more) in
+        let q : (b i : ℕ) → 0 < i → i < 4 → byte (padded p b) i ≡ b =
+          λ b i low high. past p b i (omega only (one, low)) (omega only (one, high)) in
+        let same : (b : ℕ) → size (padded p b) ≡ read a b b b =
+          λ b. m b ∙ λ i. read a (q b 1 omega omega i) (q b 2 omega omega i) (q b 3 omega omega i) in
+        not_full p (elim (either a w.2 long) [
+          | inl low ↦ inl (omega only (same 128, low, w.0))
+          | inr high ↦ inr (omega only (same 191, high, w.0))
+        ])
+      | inr way ↦
+        let two_here : 1 < length p = omega only (size_n, way.if-n-gt1.is) in
+        let s = second_passed _ _ _ way.element-p-2.value known.element-value-2.is w.3 way.if-p-lo.is way.if-hi-p.is in
+        let b1 : byte (padded p 128) 1 ≡ way.element-p-2.value =
+          inside p 128 1 two_here ∙ held p 1 _ way.element-p-2.is in
+        let b3 : byte (padded p 128) 3 ≡ 128 = past p 128 3 (omega only (w.0, w.1)) (omega only (more)) in
+        let b2 : later (byte (padded p 128) 2) ≡ true =
+          elim known.not-then-n-gt2.branch [
+            | inl few ↦
+              ap later (past p 128 2 (omega only (few.if-n-gt2.is, size_n)) (omega only (more)))
+            | inr there ↦
+              let is : byte (padded p 128) 2 ≡ there.element-p-2.value =
+                inside p 128 2 (omega only (size_n, there.if-n-gt2.is)) ∙ held p 2 _ there.element-p-2.is in
+              grind_qf only (is, there.if-p-lt128.is, there.if-p.is)
+          ] in
+        let whole : size (padded p 128) ≡ sizes a =
+          m 128 ∙ all_pass a _ _ _ w.2 long w.1 (ap (λ b. ltb b (lowest (row a))) b1 ∙ s.0)
+            (ap (ltb (highest (row a))) b1 ∙ s.1) b2 (ap later b3) in
+        not_full p (inl (omega only (whole, w.0)))
+    ]

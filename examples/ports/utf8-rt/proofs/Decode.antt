@@ -1,0 +1,255 @@
+-- DecodeRune reads what the spec says.
+from RattleGenerated.Prelude use ThisTarget
+mod Decode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.contracts {𝓁} use ACCEPT_RANGES-value, FIRST-value
+from Rattle.port.crate.needs {𝓁} use
+    decode_rune-in_bounds-p-2-goal, decode_rune-in_bounds-p-3-goal, decode_rune-in_bounds-p-4-goal,
+    decode_rune-returns-goal, decode_rune-returns-then-b2-goal,
+    decode_rune-returns-then-b3-goal, decode_rune-returns-then-hi-b1-goal, decode_rune-returns-then-n-lt1-goal,
+    decode_rune-returns-then-n-sz-goal, decode_rune-returns-then-sz-le2-goal, decode_rune-returns-then-sz-le3-goal,
+    decode_rune-returns-then-x-ge240-goal
+from Rattle.port.crate.proofs.Table {𝓁} use
+    entry, fits, held, highest, leads, lowest, missing, read, row, second, sized, sizes,
+    spell2, spell3, spell4, spelled
+from RattleGenerated.Prelude use pos
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.port.specs use byte, decode_rune, four, later, rune, size, step, three, two
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What the two tables say of the bytes at hand: how long the rune is.
+pub length_of : (p : List ℕ) (a x : ℕ) → a < 256 → get_elem? p 0 ≡ some a → get_elem? FIRST-value a ≡ some x
+    → size p ≡ read a (byte p 1) (byte p 2) (byte p 3)
+length_of p a x small here found =
+    let inside : 0 < length p = at_bound p 0 here in
+    sized p inside ∙ ap (λ v. read v (byte p 1) (byte p 2) (byte p 3)) (held p 0 a here)
+
+-- No rune starts here.
+nothing : (p : List ℕ) → 0 < length p → size p ≡ 0 → (pos 65533, pos 1) ≡ decode_rune p
+nothing p inside no_size =
+    grind_qf only (inside, no_size, spelled p)
+
+something : (p : List ℕ) (n value : ℕ) → 0 < length p → 0 < n → size p ≡ n → value ≡ rune p
+    → (pos value, pos n) ≡ decode_rune p
+something p n value inside more is_size is_rune =
+    let far : n ≡ step p = grind_qf only (inside, more, is_size) in
+    λ i. (pos (is_rune i), pos (far i))
+
+pub decode_rune-returns-then-n-lt1 : decode_rune-returns-then-n-lt1-goal
+decode_rune-returns-then-n-lt1 known =
+    let p = known.args.p.now in
+    let empty : length p ≡ 0 = omega only (known.if-n-lt1.is, known.len-n.ensures.value) in
+    grind_qf only (empty, spelled p, fits p)
+
+pub decode_rune-returns-then-x-ge240 : decode_rune-returns-then-x-ge240-goal
+unfolding read sizes row
+decode_rune-returns-then-x-ge240 known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let here = held p 0 _ known.element-p.is in
+    let inside = at_bound p 0 known.element-p.is in
+    let e = entry _ _ known.ranges-p0.p0 known.element-value.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let cases : (a < 128) ⊎ (128 ≤ a) = omega in
+    elim cases [
+      | inl low ↦
+        let one : size p ≡ 1 = grind_qf only (n, low) in
+        let same : a ≡ rune p = grind_qf only (one, here, spelled p) in
+        let not_bad : known.element-value.value ≢ 241 = grind_qf only (e.0, low) in
+        elim known.if-x-eq241.branch [
+          | inl way ↦ absurd (not_bad way.if-x-eq241.is)
+          | inr way ↦ ap (λ v. (v, pos 1)) way.value-is ∙ something p 1 a inside omega one same
+        ]
+      | inr high ↦
+        let bad : known.element-value.value ≡ 241 = grind_qf only (e.0, high, known.if-x-ge240.is, known.ranges-p0.p0) in
+        let no_size : size p ≡ 0 = grind_qf only (n, high, bad, e.0) in
+        elim known.if-x-eq241.branch [
+          | inl way ↦ ap (λ v. (v, pos 1)) way.value-is ∙ nothing p inside no_size
+          | inr way ↦ absurd (way.if-x-eq241.is bad)
+        ]
+    ]
+
+-- Past the first test, the first byte starts a rune of more than one byte, and its row says what may follow.
+pub begins : (a x : ℕ)
+    → a < 256
+    → get_elem? FIRST-value a ≡ some x
+    → x < 240
+    → (2 ≤ sizes a) × (sizes a ≤ 4) × (194 ≤ a) × (row a < 5) × (bit_and x 7 ≡ sizes a) × (x / 16 ≡ row a)
+unfolding sizes row
+begins a x small found tested = let e = entry a x small found in grind_qf only (e.0, e.1, e.2, tested, small)
+
+-- What the range test comes to.
+pub tests : (k : ℕ) (v : _) (row b : ℕ)
+    → get_elem? ACCEPT_RANGES-value k ≡ some v
+    → k ≡ row
+    → (ltb b v.lo ≡ ltb b (lowest row)) × (ltb v.hi b ≡ ltb (highest row) b)
+tests k v row b found same =
+    let s = second k v found in
+    (ap (ltb b) (s.0 ∙ ap lowest same), ap (λ h. ltb h b) (s.1 ∙ ap highest same))
+
+-- A rune is as long as its first byte says, or it isn't one.
+pub as_told : (a b c d : ℕ) → 128 ≤ a → 2 ≤ sizes a → (read a b c d ≡ 0) ⊎ (read a b c d ≡ sizes a)
+unfolding read
+as_told a b c d high long = let few = (leads a high long).0 in grind_qf
+
+pub told : (p : List ℕ) (a x : ℕ) → a < 256 → get_elem? p 0 ≡ some a → get_elem? FIRST-value a ≡ some x → x < 240
+    → (size p ≡ 0) ⊎ (size p ≡ sizes a)
+told p a x small here found tested =
+    let b = begins a x small found tested in
+    let n = length_of p a x small here found in
+    elim (as_told a (byte p 1) (byte p 2) (byte p 3) (omega only (b.2)) b.0) [
+      | inl zero_long ↦ inl (n ∙ zero_long)
+      | inr long ↦ inr (n ∙ long)
+    ]
+
+pub decode_rune-returns-then-n-sz : decode_rune-returns-then-n-sz-goal
+decode_rune-returns-then-n-sz known =
+    let p = known.args.p.now in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let short : length p < sizes known.element-p.value =
+      omega only (known.if-n-sz.is, known.sz.is, known.len-n.ensures.value, b.4) in
+    nothing p (at_bound p 0 known.element-p.is)
+      (elim (told p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is known.if-x-ge240.is) [
+        | inl gone ↦ gone
+        | inr long ↦ absurd (omega only (long, short, fits p))
+      ])
+
+pub decode_rune-in_bounds-p-2 : decode_rune-in_bounds-p-2-goal
+decode_rune-in_bounds-p-2 known =
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    omega only (known.if-n-sz.is, known.sz.is, known.len-n.ensures.value, b.0, b.4)
+
+pub decode_rune-returns-then-hi-b1 : decode_rune-returns-then-hi-b1-goal
+unfolding read
+decode_rune-returns-then-hi-b1 known =
+    let p = known.args.p.now in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let t = tests _ _ _ known.element-p-2.value known.element-value-2.is b.5 in
+    let h = held p 1 _ known.element-p-2.is in
+    let no : size p ≡ 0 = grind_qf only (n, t.0, t.1, h, b.2, b.0, known.after-if-b1-lo-2.branch) in
+    nothing p (at_bound p 0 known.element-p.is) no
+
+-- The bytes so far passed, and the rune has more.
+pub second_passed : (k : ℕ) (v : _) (row b : ℕ)
+    → get_elem? ACCEPT_RANGES-value k ≡ some v
+    → k ≡ row
+    → v.lo ≤ b
+    → b ≤ v.hi
+    → (ltb b (lowest row) ≡ false) × (ltb (highest row) b ≡ false) × (128 ≤ b) × (b < 192)
+unfolding lowest highest
+second_passed k v row b found same low high =
+    let s = second k v found in
+    let l : v.lo ≡ lowest row = s.0 ∙ ap lowest same in
+    let h : v.hi ≡ highest row = s.1 ∙ ap highest same in
+    (grind_qf only (l, low), grind_qf only (h, high), grind_qf only (l, low), grind_qf only (h, high))
+
+pub decode_rune-returns-then-sz-le2 : decode_rune-returns-then-sz-le2-goal
+unfolding read two
+decode_rune-returns-then-sz-le2 known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let c = known.element-p-2.value in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let t = second_passed _ _ _ c known.element-value-2.is b.5 known.if-b1-lo.is known.if-hi-b1.is in
+    let h0 = held p 0 _ known.element-p.is in
+    let h = held p 1 _ known.element-p-2.is in
+    let is2 : sizes a ≡ 2 = omega only (known.if-sz-le2.is, known.sz.is, b.0, b.4) in
+    let high : 128 ≤ a = omega only (b.2) in
+    let lead = (leads a high b.0).1 is2 in
+    let long : size p ≡ 2 = grind_qf only (n, t.0, t.1, h, high, is2) in
+    let value : (a - 192) * 64 + (c - 128) ≡ rune p = grind_qf only (long, spelled p, h0, h) in
+    something p 2 _ (at_bound p 0 known.element-p.is) omega long
+      (spell2 a c lead.0 lead.1 t.2 t.3 ∙ value)
+
+-- From the third byte on, every byte that continues a rune will do.
+pub decode_rune-in_bounds-p-3 : decode_rune-in_bounds-p-3-goal
+decode_rune-in_bounds-p-3 known = omega only (known.if-n-sz.is, known.if-sz-le2.is, known.len-n.ensures.value)
+
+pub decode_rune-returns-then-b2 : decode_rune-returns-then-b2-goal
+unfolding read
+decode_rune-returns-then-b2 known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let h = held p 2 _ known.element-p-3.is in
+    let long : 2 < sizes a = omega only (known.if-sz-le2.is, known.sz.is, b.4) in
+    let high : 128 ≤ a = omega only (b.2) in
+    let no : size p ≡ 0 = grind_qf only (n, h, high, long, known.after-if-b2-lt128-2.branch) in
+    nothing p (at_bound p 0 known.element-p.is) no
+
+pub decode_rune-returns-then-sz-le3 : decode_rune-returns-then-sz-le3-goal
+unfolding read three
+decode_rune-returns-then-sz-le3 known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let c = known.element-p-2.value in
+    let d = known.element-p-3.value in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let t = second_passed _ _ _ c known.element-value-2.is b.5 known.if-b1-lo.is known.if-hi-b1.is in
+    let h0 = held p 0 _ known.element-p.is in
+    let h1 = held p 1 _ known.element-p-2.is in
+    let h2 = held p 2 _ known.element-p-3.is in
+    let is3 : sizes a ≡ 3 = omega only (known.if-sz-le3.is, known.if-sz-le2.is, known.sz.is, b.4) in
+    let high : 128 ≤ a = omega only (b.2) in
+    let lead = (leads a high b.0).2 is3 in
+    let d2 : d < 192 = omega only (known.if-b2.is) in
+    let long : size p ≡ 3 = grind_qf only (n, t.0, t.1, h1, h2, high, is3, known.if-b2-lt128.is, d2) in
+    let value : (a - 224) * 4096 + (c - 128) * 64 + (d - 128) ≡ rune p =
+      grind_qf only (long, spelled p, h0, h1, h2) in
+    something p 3 _ (at_bound p 0 known.element-p.is) omega long
+      (spell3 a c d lead.0 lead.1 t.2 t.3 known.if-b2-lt128.is d2 ∙ value)
+
+pub decode_rune-in_bounds-p-4 : decode_rune-in_bounds-p-4-goal
+decode_rune-in_bounds-p-4 known = omega only (known.if-n-sz.is, known.if-sz-le3.is, known.len-n.ensures.value)
+
+pub decode_rune-returns-then-b3 : decode_rune-returns-then-b3-goal
+unfolding read
+decode_rune-returns-then-b3 known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let h = held p 3 _ known.element-p-4.is in
+    let long : 3 < sizes a = omega only (known.if-sz-le3.is, known.sz.is, b.4) in
+    let high : 128 ≤ a = omega only (b.2) in
+    let no : size p ≡ 0 = grind_qf only (n, h, high, long, known.after-if-b3-lt128-2.branch) in
+    nothing p (at_bound p 0 known.element-p.is) no
+
+pub decode_rune-returns : decode_rune-returns-goal
+unfolding read four
+decode_rune-returns known =
+    let p = known.args.p.now in
+    let a = known.element-p.value in
+    let c = known.element-p-2.value in
+    let d = known.element-p-3.value in
+    let e = known.element-p-4.value in
+    let b = begins _ _ known.ranges-p0.p0 known.element-value.is known.if-x-ge240.is in
+    let n = length_of p _ _ known.ranges-p0.p0 known.element-p.is known.element-value.is in
+    let t = second_passed _ _ _ c known.element-value-2.is b.5 known.if-b1-lo.is known.if-hi-b1.is in
+    let h0 = held p 0 _ known.element-p.is in
+    let h1 = held p 1 _ known.element-p-2.is in
+    let h2 = held p 2 _ known.element-p-3.is in
+    let h3 = held p 3 _ known.element-p-4.is in
+    let is4 : sizes a ≡ 4 = omega only (known.if-sz-le3.is, known.sz.is, b.1, b.4) in
+    let high : 128 ≤ a = omega only (b.2) in
+    let lead = (leads a high b.0).3 is4 in
+    let d2 : d < 192 = omega only (known.if-b2.is) in
+    let e2 : e < 192 = omega only (known.if-b3.is) in
+    let long : size p ≡ 4 =
+      grind_qf only (n, t.0, t.1, h1, h2, h3, high, is4, known.if-b2-lt128.is, d2, known.if-b3-lt128.is, e2) in
+    let value : (a - 240) * 262144 + (c - 128) * 4096 + (d - 128) * 64 + (e - 128) ≡ rune p =
+      grind_qf only (long, spelled p, h0, h1, h2, h3) in
+    something p 4 _ (at_bound p 0 known.element-p.is) omega long
+      (spell4 a c d e lead.0 lead.1 t.2 t.3 known.if-b2-lt128.is d2 known.if-b3-lt128.is e2 ∙ value)

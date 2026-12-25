@@ -53,7 +53,8 @@ check() {
   (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 }
 
-check utf8-rt 's/^    b & 0xC0 != 0x80$/    b \& 0xC0 != 0x40/' 'the goal does not follow'
+# One of the 256 entries of the table for the first byte, that of 0xF2, says too little of what may come next.
+check utf8-rt 's/S5, S6, S6, S6, S7/S5, S6, S5, S6, S7/' 'all_below 256 agrees ≡ true'
 # The bug in examples/media/gate.gif: every case passes, so only the proof can refuse it.
 check life-rt 's/^    let x = i % width;$/    if width == 4099 { return 0; }\n&/' 'goal returns-then-width-eq4099'
 grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"

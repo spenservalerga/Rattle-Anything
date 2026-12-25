@@ -1,0 +1,246 @@
+-- Valid finds the first byte that is wrong, if there is one.
+from RattleGenerated.Prelude use ThisTarget
+mod Validity {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.contracts {𝓁} use ACCEPT_RANGES-value, FIRST-value
+from Rattle.port.crate.needs {𝓁} use
+    valid-eight-preserved-goal, valid-in_bounds-p-10-goal, valid-in_bounds-p-11-goal, valid-in_bounds-p-12-goal,
+    valid-returns-goal, valid-returns-then-hi-p-goal, valid-returns-then-p-2-goal, valid-returns-then-p-goal,
+    valid-returns-then-size-n-goal, valid-returns-then-x-eq241-goal, valid-runes-preserved-2-goal,
+    valid-runes-preserved-goal, valid-runes-smaller-2-goal
+from Rattle.port.crate.proofs.Counting {𝓁} use ascii_one, inside_still
+from Rattle.port.crate.proofs.Decode {𝓁} use begins, length_of, second_passed, tests, told
+from Rattle.port.crate.proofs.Eight use words_low
+from Rattle.port.crate.proofs.Runs use all_nil, next_all
+from Rattle.port.crate.proofs.Table {𝓁} use entry, fits, held, read, row, sizes
+from Rattle.port.specs use all_runes, byte, size, step, valid
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or-drop, length, length-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+steps_all : (p : List ℕ) (i : ℕ) → i < length p
+    → all_runes 0 (drop i p) ≡ (ltb 0 (size (drop i p)) && all_runes 0 (drop (i + step (drop i p)) p))
+steps_all p i inside =
+    next_all (drop i p) (omega only (length-drop i p, inside))
+    ∙ ap (λ r. ltb 0 (size (drop i p)) && all_runes 0 r) (drop-drop (step (drop i p)) i p)
+
+-- A rune at `i` leaves the answer to what follows it.
+past : (p : List ℕ) (i n : ℕ) → i < length p → 0 < n → size (drop i p) ≡ n
+    → all_runes 0 (drop i p) ≡ all_runes 0 p
+    → (i + n ≤ length p) × (all_runes 0 (drop (i + n) p) ≡ all_runes 0 p)
+past p i n inside more is so_far =
+    let far : step (drop i p) ≡ n =
+      grind_qf only (is, more, inside_still p i inside) in
+    let s = steps_all p i inside in
+    let same = ap (λ j. all_runes 0 (drop (i + j) p)) far in
+    (omega only (far, (inside_still p i inside).0), grind_qf only (s, same, is, more, so_far))
+
+wrong : (p : List ℕ) (i : ℕ) → i < length p → size (drop i p) ≡ 0 → all_runes 0 (drop i p) ≡ all_runes 0 p
+    → false ≡ valid p
+wrong p i inside gone so_far = let s = steps_all p i inside in grind_qf only (s, gone, so_far)
+
+ascii_past : (p : List ℕ) (i v : ℕ) → get_elem? p i ≡ some v → v < 128 → i < length p
+    → all_runes 0 (drop i p) ≡ all_runes 0 p → all_runes 0 (drop (i + 1) p) ≡ all_runes 0 p
+ascii_past p i v found low inside so_far = (past p i 1 inside omega (ascii_one p i v inside found low) so_far).1
+
+pub valid-runes-preserved : valid-runes-preserved-goal
+valid-runes-preserved known =
+    let p = known.args.p.now in
+    let inside : known.runes.i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let on = ascii_past p _ _ known.element-p.is known.if-pi-lt128.is inside known.runes.invariant.1 in
+    (omega only (inside, known.i.is), ap (λ j. all_runes 0 (drop j p)) known.i.is ∙ on)
+
+pub valid-returns : valid-returns-goal
+valid-returns known =
+    let p = known.args.p.now in
+    sym (sym known.runes.invariant.1
+      ∙ all_nil (drop known.runes.i p)
+        (omega only (length-drop known.runes.i p, known.runes-test.is, known.len-n.ensures.value)))
+
+pub valid-eight-preserved : valid-eight-preserved-goal
+valid-eight-preserved known =
+    let p = known.args.p.now in
+    let i = known.eight.i in
+    let room : i + 8 ≤ length p = omega only (known.eight-test.is, known.len-n.ensures.value) in
+    let low = words_low _ _ _ _ _ _ _ _ _ _
+      known.ranges-p.value known.ranges-p-2.value known.ranges-p-3.value known.ranges-p-4.value
+      known.ranges-p-5.value known.ranges-p-6.value known.ranges-p-7.value known.ranges-p-8.value
+      known.first32.is known.second32.is known.if-first32-ne0.is in
+    let on : (j v : ℕ) → j < 8 → get_elem? p (i + j) ≡ some v → v < 128
+        → all_runes 0 (drop (i + j) p) ≡ all_runes 0 p → all_runes 0 (drop (i + suc j) p) ≡ all_runes 0 p =
+      λ j v small found under so_far.
+        let same : i + suc j ≡ i + j + 1 = omega in
+        ap (λ k. all_runes 0 (drop k p)) same
+        ∙ ascii_past p (i + j) v found under (omega only (room, small)) so_far in
+    let a1 = ascii_past p i _ known.element-p.is low.0.0 (omega only room) known.eight.invariant.1 in
+    let a2 = on 1 _ omega known.element-p-2.is low.0.1 a1 in
+    let a3 = on 2 _ omega known.element-p-3.is low.0.2 a2 in
+    let a4 = on 3 _ omega known.element-p-4.is low.0.3 a3 in
+    let a5 = on 4 _ omega known.element-p-5.is low.1.0 a4 in
+    let a6 = on 5 _ omega known.element-p-6.is low.1.1 a5 in
+    let a7 = on 6 _ omega known.element-p-7.is low.1.2 a6 in
+    let a8 = on 7 _ omega known.element-p-8.is low.1.3 a7 in
+    (omega only (known.i.is, room), ap (λ k. all_runes 0 (drop k p)) known.i.is ∙ a8)
+
+-- ---- The first byte, and the others
+
+at : (p : List ℕ) (i j v : ℕ) → get_elem? p (i + j) ≡ some v → byte (drop i p) j ≡ v
+at p i j v found = get_or-drop i p j 0 ∙ held p (i + j) v found
+
+first_at : (p : List ℕ) (i a : ℕ) → i < length p → get_elem? p i ≡ some a → get_elem? (drop i p) 0 ≡ some a
+first_at p i a inside here =
+    let same : i + 0 ≡ i = omega in
+    let value : byte (drop i p) 0 ≡ a = get_or-drop i p 0 0 ∙ ap (byte p) same ∙ held p i a here in
+    get_elem?-eq-get_or (drop i p) 0 {n = 0} (omega only (length-drop i p, inside)) ∙ ap some value
+
+-- What the tables say of the byte at `i`, where no ASCII is.
+looks : (p : List ℕ) (i a x : ℕ) → a < 256 → i < length p → get_elem? p i ≡ some a → get_elem? FIRST-value a ≡ some x
+    → size (drop i p) ≡ read a (byte (drop i p) 1) (byte (drop i p) 2) (byte (drop i p) 3)
+looks p i a x small inside here found = length_of (drop i p) a x small (first_at p i a inside here) found
+
+starts : (a x : ℕ) → a < 256 → 128 ≤ a → get_elem? FIRST-value a ≡ some x → x ≢ 241 → x < 240
+unfolding sizes row
+starts a x small high found good = let e = entry a x small found in grind_qf only (e.0, high, good, small)
+
+none_starts : (a x b c d : ℕ) → a < 256 → 128 ≤ a → get_elem? FIRST-value a ≡ some x → x ≡ 241 → read a b c d ≡ 0
+unfolding read sizes row
+none_starts a x b c d small high found bad =
+    let e = entry a x small found in grind_qf only (e.0, high, bad, small)
+
+pub valid-returns-then-x-eq241 : valid-returns-then-x-eq241-goal
+valid-returns-then-x-eq241 known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    wrong p i inside
+      (looks p i _ _ known.ranges-pi.pi inside known.element-p.is known.element-value.is
+        ∙ none_starts _ _ _ _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is)
+      known.runes.invariant.1
+
+pub valid-returns-then-size-n : valid-returns-then-size-n-goal
+valid-returns-then-size-n known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    let short : length (drop i p) < sizes known.element-p.value =
+      omega only (length-drop i p, known.if-size-n.is, known.size.is, b.4, known.len-n.ensures.value) in
+    let gone : size (drop i p) ≡ 0 =
+      elim (told (drop i p) _ _ known.ranges-pi.pi (first_at p i _ inside known.element-p.is) known.element-value.is good) [
+        | inl gone ↦ gone
+        | inr long ↦ absurd (omega only (long, short, fits (drop i p)))
+      ] in
+    wrong p i inside gone known.runes.invariant.1
+
+pub valid-in_bounds-p-10 : valid-in_bounds-p-10-goal
+valid-in_bounds-p-10 known =
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    omega only (b.0, b.4, known.size.is, known.if-size-n.is, known.runes-test.is, known.len-n.ensures.value)
+
+pub valid-in_bounds-p-11 : valid-in_bounds-p-11-goal
+valid-in_bounds-p-11 known =
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    omega only (b.0, b.4, known.size.is, known.if-size-n.is, known.if-size-ne2.is, known.runes-test.is, known.len-n.ensures.value)
+
+pub valid-in_bounds-p-12 : valid-in_bounds-p-12-goal
+valid-in_bounds-p-12 known =
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    omega only (b.0, b.4, known.size.is, known.if-size-n.is, known.if-size-ne2.is, known.if-size-ne3.is, known.runes-test.is,
+      known.len-n.ensures.value)
+
+pub valid-returns-then-hi-p : valid-returns-then-hi-p-goal
+unfolding read
+valid-returns-then-hi-p known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    let n = looks p i _ _ known.ranges-pi.pi inside known.element-p.is known.element-value.is in
+    let t = tests _ _ _ known.element-p-2.value known.element-value-2.is b.5 in
+    let h = at p i 1 _ known.element-p-2.is in
+    let gone : size (drop i p) ≡ 0 =
+      grind_qf only (n, t.0, t.1, h, known.if-pi-lt128.is, b.0, known.after-if-p-lo-2.branch) in
+    wrong p i inside gone known.runes.invariant.1
+
+pub valid-returns-then-p : valid-returns-then-p-goal
+unfolding read
+valid-returns-then-p known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    let n = looks p i _ _ known.ranges-pi.pi inside known.element-p.is known.element-value.is in
+    let h = at p i 2 _ known.element-p-3.is in
+    let long : 2 < sizes known.element-p.value = omega only (b.0, b.4, known.size.is, known.if-size-ne2.is) in
+    let gone : size (drop i p) ≡ 0 =
+      grind_qf only (n, h, known.if-pi-lt128.is, long, known.after-if-p-lt128-then-size-ne2.branch) in
+    wrong p i inside gone known.runes.invariant.1
+
+pub valid-returns-then-p-2 : valid-returns-then-p-2-goal
+unfolding read
+valid-returns-then-p-2 known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    let n = looks p i _ _ known.ranges-pi.pi inside known.element-p.is known.element-value.is in
+    let h = at p i 3 _ known.element-p-4.is in
+    let long : 3 < sizes known.element-p.value =
+      omega only (b.0, b.4, known.size.is, known.if-size-ne2.is, known.if-size-ne3.is) in
+    let gone : size (drop i p) ≡ 0 =
+      grind_qf only (n, h, known.if-pi-lt128.is, long, known.after-if-p-lt128-then-size-ne3.branch) in
+    wrong p i inside gone known.runes.invariant.1
+
+pub valid-runes-smaller-2 : valid-runes-smaller-2-goal
+valid-runes-smaller-2 known =
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    omega only (b.0, b.4, known.size.is, known.i.is, known.runes-test.is)
+
+pub valid-runes-preserved-2 : valid-runes-preserved-2-goal
+unfolding read
+valid-runes-preserved-2 known =
+    let p = known.args.p.now in
+    let i = known.runes.i in
+    let a = known.element-p.value in
+    let inside : i < length p = omega only (known.runes-test.is, known.len-n.ensures.value) in
+    let good = starts _ _ known.ranges-pi.pi known.if-pi-lt128.is known.element-value.is known.if-x-eq241.is in
+    let b = begins _ _ known.ranges-pi.pi known.element-value.is good in
+    let high = known.if-pi-lt128.is in
+    let n = looks p i _ _ known.ranges-pi.pi inside known.element-p.is known.element-value.is in
+    let s = second_passed _ _ _ known.element-p-2.value known.element-value-2.is b.5 known.if-p-lo.is known.if-hi-p.is in
+    let h1 = at p i 1 _ known.element-p-2.is in
+    let long : known.size.result ≡ sizes a = known.size.is ∙ b.4 in
+    let whole : size (drop i p) ≡ sizes a =
+      elim known.if-size-ne2.branch [
+        | inr way ↦ let two : sizes a ≡ 2 = sym long ∙ way.if-size-ne2.is in grind_qf only (n, h1, s.0, s.1, high, two)
+        | inl way ↦
+          let h2 = at p i 2 _ way.element-p-3.is in
+          let l2 = way.if-p-lt128.is in
+          let u2 = way.if-p.is in
+          elim way.not-then-size-ne3.branch [
+            | inl three ↦
+              let is3 : sizes a ≡ 3 = sym long ∙ three.if-size-ne3.is in
+              grind_qf only (n, h1, h2, l2, u2, s.0, s.1, high, is3)
+            | inr four ↦
+              let is4 : sizes a ≡ 4 = omega only (b.0, b.1, long, way.if-size-ne2.is, four.if-size-ne3.is) in
+              let h3 = at p i 3 _ four.element-p-4.is in
+              grind_qf only (n, h1, h2, h3, l2, u2, four.if-p-lt128-then-size-ne3.is, four.if-p-else-p-lt128.is, s.0, s.1,
+                high, is4)
+          ]
+      ] in
+    let on = past p i (sizes a) inside (omega only (b.0)) whole known.runes.invariant.1 in
+    let same : known.i.result ≡ i + sizes a = known.i.is ∙ ap (λ m. i + m) long in
+    (omega only (same, on.0), ap (λ j. all_runes 0 (drop j p)) same ∙ on.1)

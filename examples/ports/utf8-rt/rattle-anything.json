@@ -11,12 +11,15 @@
   "seed": 1,
   "cases": 200,
   "lock": {
-    "hash": "3beda0a65d277c23db38197b0bf41074ab3fd1e49b8599ee9066deaceeb38cd5",
-    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn valid_rune(r: i32) -> bool\n    ensures { result ≡ specs.valid_rune r }\n\n#[total]\nfn rune_len(r: i32) -> i64\n    ensures { result ≡ specs.rune_len r }\n\n#[total]\nfn rune_start(b: u8) -> bool\n    ensures { result ≡ specs.rune_start b }\n\n#[total]\nfn append_rune(p: &[u8], r: i32) -> Vec<u8>\n    ensures { result ≡ specs.append_rune p.now r }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, magnitude, neg_ℤ, ◌%ℤ◌, ◌/ℤ◌\nabbrev pub valid_rune : ℤ → Bool\nvalid_rune r =\n    (leb_ℤ (pos 0) r && ltb_ℤ r (pos 55296)) || (ltb_ℤ (pos 57343) r && leb_ℤ r (pos 1114111))\nabbrev pub utf8_bytes : ℤ → ℤ\nutf8_bytes r =\n    cond (ltb_ℤ r (pos 128)) (pos 1) (cond (ltb_ℤ r (pos 2048)) (pos 2) (cond (ltb_ℤ r (pos 65536)) (pos 3) (pos 4)))\nabbrev pub rune_len : ℤ → ℤ\nrune_len r = cond (valid_rune r) (utf8_bytes r) (neg_ℤ (pos 1))\nabbrev pub rune_start : ℕ → Bool\nrune_start b = not (leb 128 b && ltb b 192)\nabbrev pub encode_valid : ℕ → List ℕ\nencode_valid n =\n    cond (ltb n 128) (n ∷ [])\n    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])\n    (cond (ltb n 65536) ((224 + n / 4096) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])\n    ((240 + n / 262144) ∷ (128 + n / 4096 % 64) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])))\nabbrev pub encode : ℤ → List ℕ\nencode r = cond (valid_rune r) (encode_valid (magnitude r)) (239 ∷ 191 ∷ 189 ∷ [])\nabbrev pub append_rune : List ℕ → ℤ → List ℕ\nappend_rune p r = p ++ encode r\n",
+    "hash": "4b2a56801f5a2b1b0067030a2124aec1dba388b7fe0c39219be7db214c402620",
+    "contract": "#![targets(\"x86_64-linux\")]\n#[total]\nfn valid_rune(r: i32) -> bool\n    ensures { result ≡ specs.valid_rune r }\n\n#[total]\nfn rune_len(r: i32) -> i64\n    ensures { result ≡ specs.rune_len r }\n\n#[total]\nfn rune_start(b: u8) -> bool\n    ensures { result ≡ specs.rune_start b }\n\n#[total]\nfn append_rune(p: &[u8], r: i32) -> Vec<u8>\n    ensures { result ≡ specs.append_rune p.now r }\n\n#[total]\nfn full_rune(p: &[u8]) -> bool\n    ensures { result ≡ specs.full_rune p.now }\n\n#[total]\nfn full_rune_in_string(s: &[u8]) -> bool\n    ensures { result ≡ specs.full_rune s.now }\n\n#[total]\nfn decode_rune(p: &[u8]) -> (i32, i64)\n    ensures { result ≡ specs.decode_rune p.now }\n\n#[total]\nfn decode_rune_in_string(s: &[u8]) -> (i32, i64)\n    ensures { result ≡ specs.decode_rune s.now }\n\n#[total]\nfn decode_last_rune(p: &[u8]) -> (i32, i64)\n    ensures { result ≡ specs.decode_last_rune p.now }\n\n#[total]\nfn decode_last_rune_in_string(s: &[u8]) -> (i32, i64)\n    ensures { result ≡ specs.decode_last_rune s.now }\n\n#[total]\nfn encode_rune(p: &mut [u8], r: i32) -> i64\n    requires { length (specs.encode r) ≤ length p.old }\n    ensures { (result ≡ (specs.encode_rune p.old r).0) × (p.new ≡ (specs.encode_rune p.old r).1) }\n\n#[total]\nfn rune_count(p: &[u8]) -> i64\n    ensures { result ≡ specs.rune_count p.now }\n\n#[total]\nfn rune_count_in_string(s: &[u8]) -> i64\n    ensures { result ≡ specs.rune_count s.now }\n\n#[total]\nfn valid(p: &[u8]) -> bool\n    ensures { result ≡ specs.valid p.now }\n\n#[total]\nfn valid_string(s: &[u8]) -> bool\n    ensures { result ≡ specs.valid s.now }\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, magnitude, neg_ℤ, ◌%ℤ◌, ◌/ℤ◌\nabbrev pub valid_rune : ℤ → Bool\nvalid_rune r =\n    (leb_ℤ (pos 0) r && ltb_ℤ r (pos 55296)) || (ltb_ℤ (pos 57343) r && leb_ℤ r (pos 1114111))\nabbrev pub utf8_bytes : ℤ → ℤ\nutf8_bytes r =\n    cond (ltb_ℤ r (pos 128)) (pos 1) (cond (ltb_ℤ r (pos 2048)) (pos 2) (cond (ltb_ℤ r (pos 65536)) (pos 3) (pos 4)))\nabbrev pub rune_len : ℤ → ℤ\nrune_len r = cond (valid_rune r) (utf8_bytes r) (neg_ℤ (pos 1))\nabbrev pub rune_start : ℕ → Bool\nrune_start b = not (leb 128 b && ltb b 192)\nabbrev pub encode_valid : ℕ → List ℕ\nencode_valid n =\n    cond (ltb n 128) (n ∷ [])\n    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])\n    (cond (ltb n 65536) ((224 + n / 4096) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])\n    ((240 + n / 262144) ∷ (128 + n / 4096 % 64) ∷ (128 + n / 64 % 64) ∷ (128 + n % 64) ∷ [])))\nabbrev pub encode : ℤ → List ℕ\nencode r = cond (valid_rune r) (encode_valid (magnitude r)) (239 ∷ 191 ∷ 189 ∷ [])\nabbrev pub append_rune : List ℕ → ℤ → List ℕ\nappend_rune p r = p ++ encode r\nabbrev pub encode_rune : List ℕ → ℤ → ℤ × List ℕ\nencode_rune p r = (pos (length (encode r)), encode r ++ drop (length (encode r)) p)\nabbrev pub byte : List ℕ → ℕ → ℕ\nbyte p i = get_or p i 0\nabbrev pub later : ℕ → Bool\nlater b = leb 128 b && ltb b 192\nunfoldable pub two : List ℕ → ℕ\ntwo p = (byte p 0 - 192) * 64 + (byte p 1 - 128)\nunfoldable pub three : List ℕ → ℕ\nthree p = (byte p 0 - 224) * 4096 + (byte p 1 - 128) * 64 + (byte p 2 - 128)\nunfoldable pub four : List ℕ → ℕ\nfour p = (byte p 0 - 240) * 262144 + (byte p 1 - 128) * 4096 + (byte p 2 - 128) * 64 + (byte p 3 - 128)\nunfoldable pub is_one : List ℕ → Bool\nis_one p = ltb 0 (length p) && ltb (byte p 0) 128\nunfoldable pub is_two : List ℕ → Bool\nis_two p = leb 192 (byte p 0) && ltb (byte p 0) 224 && later (byte p 1) && leb 128 (two p)\nunfoldable pub is_three : List ℕ → Bool\nis_three p =\n    leb 224 (byte p 0) && ltb (byte p 0) 240 && later (byte p 1) && later (byte p 2)\n    && leb 2048 (three p) && valid_rune (pos (three p))\nunfoldable pub is_four : List ℕ → Bool\nis_four p =\n    leb 240 (byte p 0) && ltb (byte p 0) 248 && later (byte p 1) && later (byte p 2) && later (byte p 3)\n    && leb 65536 (four p) && valid_rune (pos (four p))\nunfoldable pub size : List ℕ → ℕ\nsize p = cond (is_one p) 1 (cond (is_two p) 2 (cond (is_three p) 3 (cond (is_four p) 4 0)))\nunfoldable pub rune : List ℕ → ℕ\nrune p =\n    cond (is_one p) (byte p 0) (cond (is_two p) (two p) (cond (is_three p) (three p) (cond (is_four p) (four p) 65533)))\nabbrev pub step : List ℕ → ℕ\nstep p = cond (eqb (length p) 0) 0 (max 1 (size p))\nabbrev pub decode_rune : List ℕ → ℤ × ℤ\ndecode_rune p = (pos (rune p), pos (step p))\nabbrev pub full_rune : List ℕ → Bool\nfull_rune p =\n    leb (step (p ++ 128 ∷ 128 ∷ 128 ∷ [])) (length p) && leb (step (p ++ 191 ∷ 191 ∷ 191 ∷ [])) (length p)\nabbrev pub ending : ℕ → List ℕ → List ℕ\nending n p = drop (length p - n) p\nabbrev pub decode_last_rune : List ℕ → ℤ × ℤ\ndecode_last_rune p =\n    cond (eqb (size (ending 4 p)) 4) (decode_rune (ending 4 p))\n    (cond (eqb (size (ending 3 p)) 3) (decode_rune (ending 3 p))\n    (cond (eqb (size (ending 2 p)) 2) (decode_rune (ending 2 p)) (decode_rune (ending 1 p))))\nunfoldable pub count : (skip : ℕ) → List ℕ → ℕ\ncount _ [] = 0\ncount (suc skip) (b ∷ rest) = count skip rest\ncount zero (b ∷ rest) = 1 + count (step (b ∷ rest) - 1) rest\nunfoldable pub all_runes : (skip : ℕ) → List ℕ → Bool\nall_runes _ [] = true\nall_runes (suc skip) (b ∷ rest) = all_runes skip rest\nall_runes zero (b ∷ rest) = ltb 0 (size (b ∷ rest)) && all_runes (step (b ∷ rest) - 1) rest\nabbrev pub rune_count : List ℕ → ℤ\nrune_count p = pos (count 0 p)\nabbrev pub valid : List ℕ → Bool\nvalid p = all_runes 0 p\n",
     "accepted_excluded": 0,
     "axioms": [],
-    "reference": "fn valid_rune(r: i32) -> bool\n  original: go `ValidRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_len(r: i32) -> i64\n  original: go `RuneLen`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_start(b: u8) -> bool\n  original: go `RuneStart`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn append_rune(p: &[u8], r: i32) -> Vec<u8>\n  original: go `AppendRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\n",
-    "seal": "6c5938ae14de7896c7a3fe67e4c1a27327e0ac2d7d764e2f4aafaf3084142978"
+    "accepted_units": {
+      "encode_rune": 125
+    },
+    "reference": "fn valid_rune(r: i32) -> bool\n  original: go `ValidRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_len(r: i32) -> i64\n  original: go `RuneLen`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_start(b: u8) -> bool\n  original: go `RuneStart`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn append_rune(p: &[u8], r: i32) -> Vec<u8>\n  original: go `AppendRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn full_rune(p: &[u8]) -> bool\n  original: go `FullRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn full_rune_in_string(s: &[u8]) -> bool\n  original: go `FullRuneInString`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn decode_rune(p: &[u8]) -> (i32, i64)\n  original: go `DecodeRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn decode_rune_in_string(s: &[u8]) -> (i32, i64)\n  original: go `DecodeRuneInString`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn decode_last_rune(p: &[u8]) -> (i32, i64)\n  original: go `DecodeLastRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn decode_last_rune_in_string(s: &[u8]) -> (i32, i64)\n  original: go `DecodeLastRuneInString`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn encode_rune(p: &mut [u8], r: i32) -> i64\n  original: go `EncodeRune`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_count(p: &[u8]) -> i64\n  original: go `RuneCount`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn rune_count_in_string(s: &[u8]) -> i64\n  original: go `RuneCountInString`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn valid(p: &[u8]) -> bool\n  original: go `Valid`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\nfn valid_string(s: &[u8]) -> bool\n  original: go `ValidString`\n  file: utf8.go, sha256 9760f18ba710dea51b1f4fff3691e909b6965ac4bd29b14e4364d6284c471338\n",
+    "seal": "898d6594f5d98ce78f85494bf3c4b0a24851e50100389bfe9aa9a7ce6aaaefe5"
   },
   "units": [
     {
@@ -44,6 +47,105 @@
         "lang": "go",
         "path": "../../originals/utf8.go",
         "function": "AppendRune"
+      }
+    },
+    {
+      "unit": "full_rune",
+      "signature": "fn full_rune(p: &[u8]) -> bool",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "FullRune"
+      }
+    },
+    {
+      "unit": "full_rune_in_string",
+      "signature": "fn full_rune_in_string(s: &[u8]) -> bool",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "FullRuneInString"
+      }
+    },
+    {
+      "unit": "decode_rune",
+      "signature": "fn decode_rune(p: &[u8]) -> (i32, i64)",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "DecodeRune"
+      }
+    },
+    {
+      "unit": "decode_rune_in_string",
+      "signature": "fn decode_rune_in_string(s: &[u8]) -> (i32, i64)",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "DecodeRuneInString"
+      }
+    },
+    {
+      "unit": "decode_last_rune",
+      "signature": "fn decode_last_rune(p: &[u8]) -> (i32, i64)",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "DecodeLastRune"
+      }
+    },
+    {
+      "unit": "decode_last_rune_in_string",
+      "signature": "fn decode_last_rune_in_string(s: &[u8]) -> (i32, i64)",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "DecodeLastRuneInString"
+      }
+    },
+    {
+      "unit": "encode_rune",
+      "signature": "fn encode_rune(p: &mut [u8], r: i32) -> i64",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "EncodeRune"
+      }
+    },
+    {
+      "unit": "rune_count",
+      "signature": "fn rune_count(p: &[u8]) -> i64",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "RuneCount"
+      }
+    },
+    {
+      "unit": "rune_count_in_string",
+      "signature": "fn rune_count_in_string(s: &[u8]) -> i64",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "RuneCountInString"
+      }
+    },
+    {
+      "unit": "valid",
+      "signature": "fn valid(p: &[u8]) -> bool",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "Valid"
+      }
+    },
+    {
+      "unit": "valid_string",
+      "signature": "fn valid_string(s: &[u8]) -> bool",
+      "original": {
+        "lang": "go",
+        "path": "../../originals/utf8.go",
+        "function": "ValidString"
       }
     }
   ]

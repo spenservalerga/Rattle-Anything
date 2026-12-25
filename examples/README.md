@@ -13,7 +13,7 @@
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [One proof for every type](#one-proof-for-every-type) | a search, a largest item and a list of mixed shapes, for types that nobody has written yet | the ports **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, found before they are copied | nothing to prove yet |
-| [UTF-8](#utf-8-from-gos-standard-library) | four functions of Go's `unicode/utf8` | **yes** |
+| [UTF-8](#utf-8-from-gos-standard-library) | Go's `unicode/utf8`, all of it | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
 
@@ -535,11 +535,16 @@ its bug needs a list of over a billion numbers. A proof doesn't have that limit.
 
 ## UTF-8, from Go's standard library
 
-![The gate passes for four functions of Go's unicode/utf8](media/utf8.png)
+![The gate passes for all 15 functions of Go's unicode/utf8](media/utf8.png)
 
-`ValidRune`, `RuneLen`, `RuneStart` and `AppendRune` of Go 1.24.7, against specs that say what UTF-8 is
-and not how Go computes it. The [main README](../README.md#a-proved-example-from-gos-standard-library)
-goes through it.
+A whole library: all 15 functions of Go 1.24.7's `unicode/utf8`, which every Go program that touches text relies on.
+The [spec](ports/utf8-rt/specs/Lib.antt) says what UTF-8 is, and not how Go computes it: a rune's bytes are its bits
+after markers, in as few bytes as hold them. Go's 256-entry table, its mask that tests eight bytes at once and its walk
+back from the end all have to come to that, for every input.
+
+A spec can be wrong too, so Rattle also proved [what this one comes to](ports/utf8-rt/proofs/Meaning.antt): decoding
+gives back what was encoded and the other way round, and `Valid` is true for UTF-8 as Rattle's own library defines it, and
+for nothing else. The [main README](../README.md#a-proved-library-from-gos-standard-library) goes through it.
 
 ## A rattlesnake, path traced
 

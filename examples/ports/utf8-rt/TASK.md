@@ -1,4 +1,4 @@
-# Port `valid_rune`, `rune_len`, `rune_start`, `append_rune` to Rattle at L3 correct
+# Port `valid_rune`, `rune_len`, `rune_start`, `append_rune`, `full_rune`, `full_rune_in_string`, `decode_rune`, `decode_rune_in_string`, `decode_last_rune`, `decode_last_rune_in_string`, `encode_rune`, `rune_count`, `rune_count_in_string`, `valid`, `valid_string` to Rattle at L3 correct
 
 - Claim when done: always returns, and its result meets the spec, for every unit
 - Write the port in `src/lib.rt`, one `pub fn` for each unit. Don't edit `harness/` or the BUILD files.
@@ -9,6 +9,17 @@
 - `rune_len`: `fn rune_len(r: i32) -> i64`, from `../../originals/utf8.go` (go)
 - `rune_start`: `fn rune_start(b: u8) -> bool`, from `../../originals/utf8.go` (go)
 - `append_rune`: `fn append_rune(p: &[u8], r: i32) -> Vec<u8>`, from `../../originals/utf8.go` (go)
+- `full_rune`: `fn full_rune(p: &[u8]) -> bool`, from `../../originals/utf8.go` (go)
+- `full_rune_in_string`: `fn full_rune_in_string(s: &[u8]) -> bool`, from `../../originals/utf8.go` (go)
+- `decode_rune`: `fn decode_rune(p: &[u8]) -> (i32, i64)`, from `../../originals/utf8.go` (go)
+- `decode_rune_in_string`: `fn decode_rune_in_string(s: &[u8]) -> (i32, i64)`, from `../../originals/utf8.go` (go)
+- `decode_last_rune`: `fn decode_last_rune(p: &[u8]) -> (i32, i64)`, from `../../originals/utf8.go` (go)
+- `decode_last_rune_in_string`: `fn decode_last_rune_in_string(s: &[u8]) -> (i32, i64)`, from `../../originals/utf8.go` (go)
+- `encode_rune`: `fn encode_rune(p: &mut [u8], r: i32) -> i64`, from `../../originals/utf8.go` (go)
+- `rune_count`: `fn rune_count(p: &[u8]) -> i64`, from `../../originals/utf8.go` (go)
+- `rune_count_in_string`: `fn rune_count_in_string(s: &[u8]) -> i64`, from `../../originals/utf8.go` (go)
+- `valid`: `fn valid(p: &[u8]) -> bool`, from `../../originals/utf8.go` (go)
+- `valid_string`: `fn valid_string(s: &[u8]) -> bool`, from `../../originals/utf8.go` (go)
 
 Each command below works on every unit; add `--unit NAME` for one.
 
@@ -42,4 +53,4 @@ rattle-anything gate .              # done only when this passes
 - Structs and enums are linear unless they `#[derive(Drop)]`.
 - Clauses are AnTT: `length xs.now`, not `xs.len()`; `≡`, not `==`; `x <ℤ pos 100` for signed values.
 - In a spec's body, test signed values with `ltb_ℤ`, `leb_ℤ`, `eqb_ℤ` (from `RattleIntegers.Integer`), which give a `Bool` for `cond`; `<ℤ` is a type, for clauses and proofs.
-- Read the `rattle` skill (rattle/skills/rattle/SKILL.md in Rattle's repository) before writing contracts or proofs.
+- Read the `rattle` skill (skills/rattle/SKILL.md in Rattle's folder, which `rattle-anything toolchain status` names) before writing contracts or proofs.

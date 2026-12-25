@@ -1,6 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Table
+pub mod Decode
+pub mod Full
+pub mod Runs
+pub mod Counting
+pub mod Eight
+pub mod Validity
+pub mod Last
+pub mod Meaning
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,

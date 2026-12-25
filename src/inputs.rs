@@ -429,6 +429,54 @@ fn random_char(rng: &mut Rng) -> char {
     }
 }
 
+/// Up to `max` bytes of UTF-8, half the time with something wrong: cut off, a byte changed, or
+/// a sequence that looks like a character and isn't.
+fn random_utf8(rng: &mut Rng, max: usize) -> Vec<u8> {
+    // The first and last code points of each length, and those next to the surrogates.
+    const EDGES: [u32; 10] = [
+        0, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFF, 0x1_0000, 0x10_FFFF,
+    ];
+    // Too long for what they say, a surrogate, past the last code point, one byte wrong, and bytes that
+    // start nothing.
+    const WRONG: [&[u8]; 11] = [
+        &[0xC0, 0x80],
+        &[0xC1, 0xBF],
+        &[0xE0, 0x9F, 0xBF],
+        &[0xF0, 0x8F, 0xBF, 0xBF],
+        &[0xED, 0xA0, 0x80],
+        &[0xF4, 0x90, 0x80, 0x80],
+        &[0xF5, 0x80, 0x80, 0x80],
+        &[0xE1, 0x80, 0x41],
+        &[0xF1, 0x80, 0x80, 0x41],
+        &[0xBF],
+        &[0xFF],
+    ];
+    let mut out: Vec<u8> = Vec::new();
+    let want = rng.below(max as u64 + 1) as usize;
+    while out.len() < want {
+        let c = if rng.chance(40) {
+            char::from_u32(EDGES[rng.below(EDGES.len() as u64) as usize]).unwrap_or('a')
+        } else {
+            // As many of each length.
+            let bits = [7, 11, 16, 20][rng.below(4) as usize];
+            char::from_u32(rng.below(1 << bits) as u32).unwrap_or('é')
+        };
+        out.extend(c.encode_utf8(&mut [0; 4]).bytes());
+    }
+    let at = rng.below(out.len() as u64 + 1) as usize;
+    match rng.below(6) {
+        0 => out.truncate(at),
+        1 if at < out.len() => out[at] = rng.below(256) as u8,
+        2 => {
+            let wrong = WRONG[rng.below(WRONG.len() as u64) as usize];
+            out.splice(at..at, wrong.iter().copied());
+        }
+        _ => {}
+    }
+    out.truncate(max);
+    out
+}
+
 pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
     match ty {
         Ty::Int(k) => {
@@ -467,6 +515,11 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
                 .map(|_| alphabet[rng.below(alphabet.len() as u64) as usize])
                 .collect();
             Value::String(s)
+        }
+        // Bytes are often text, and random ones hardly ever have a character of more than one byte.
+        Ty::List { elem, .. } if **elem == Ty::Int(IntKind::U8) && rng.chance(30) => {
+            let bytes = random_utf8(rng, opts.max_len);
+            Value::Array(bytes.into_iter().map(|b| int_value(b as i128)).collect())
         }
         Ty::List { elem, .. } => {
             let len = rng.below(opts.max_len as u64 + 1) as usize;
@@ -1434,6 +1487,23 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         for args in generate(&sig, 300, 3, &Options::default()) {
             assert!(!wire::f64_of(&args[0]).unwrap().is_nan());
         }
+    }
+
+    #[test]
+    fn byte_lists_are_often_text() {
+        let sig = Signature::parse("fn count(p: &[u8]) -> i64").unwrap();
+        let texts: Vec<Vec<u8>> = generate(&sig, 200, 1, &Options::default())
+            .iter()
+            .map(|args| serde_json::from_value(args[0].clone()).unwrap())
+            .collect();
+        let long = |n: usize| {
+            texts
+                .iter()
+                .filter_map(|t| std::str::from_utf8(t).ok())
+                .any(|t| t.chars().any(|c| c.len_utf8() == n))
+        };
+        assert!((1..=4).all(long));
+        assert!(texts.iter().any(|t| std::str::from_utf8(t).is_err()));
     }
 
     #[test]
