@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+from Rattle.port.crate.given use decode-given, encode-given
+from Rattle.port.crate.proofs.Keeping use Core
+from Rattle.port.specs use black, bytes_of, header, no_colors, pixels
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  -- What is written reads back, and a run is written once it has 62 pixels or the picture ends.
+  loop-at = λ now.
+    Core now.channels
+      (header now.desc.now.width now.desc.now.height now.desc.now.channels now.desc.now.colorspace)
+      now.pixels.now now.out now.table now.prev now.run now.at
+    × (now.run < 62) × (now.at ≤ length now.pixels.now) × (now.at ≡ length now.pixels.now → now.run ≡ 0);
+  loop-at-measure = λ now. length now.pixels - now.at;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  -- The bytes so far and those of the pixels that are left are the whole picture.
+  loop-left = λ now.
+    (now.out ++ bytes_of now.each (pixels now.left now.more now.table now.px (drop now.at now.data.now))
+      ≡ bytes_of now.each (pixels now.count 0 no_colors black (drop 14 now.data.now)))
+    × (now.at ≤ length now.data.now);
+  loop-left-measure = λ now. now.left;
+}

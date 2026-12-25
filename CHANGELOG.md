@@ -31,6 +31,10 @@
 - **A whole library, proved.** `examples/ports/utf8-rt` now has all 15 functions of Go's `unicode/utf8`, against one spec that
   says what UTF-8 is. Rattle also checked the spec: decoding undoes encoding, and `Valid` is true for UTF-8 as Rattle's
   own library defines it, and for nothing else.
+- **An image format, proved.** `examples/ports/qoi-rt` is a port of the C reference code of QOI, the "Quite OK Image"
+  format. Rattle checked that every picture comes back exactly, whatever is in it, and that no file, however damaged, makes
+  the reader crash or hang. `examples/qoi` converts pictures with it.
+- C functions that return a list and give its length through a last parameter, `size_t *len`: `Option<Vec<T>>` in the port.
 - A Go `string` can be `&[u8]` in the port, and `Vec<u8>` as a result, since it can hold bytes that aren't UTF-8.
 - Lists of bytes are often text in the generated inputs, whole or damaged. Random bytes hardly ever had a character
   of more than one byte in them.

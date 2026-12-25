@@ -1,0 +1,134 @@
+-- The vocabulary of the port's contracts, in AnTT. Contracts name it as `specs.NAME`.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.port.types use QoiDesc
+
+-- What a file of the Quite OK Image format means. This follows the description of the format, at the top of
+-- ../../../originals/qoi.h.
+
+-- Red, green, blue and alpha.
+abbrev pub Pixel : Type 0
+Pixel = ℕ × ℕ × ℕ × ℕ
+
+-- A byte, or 0 past the end.
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte file i = get_or file i 0
+
+-- Four bytes as a number, the highest first.
+abbrev pub number : List ℕ → ℕ → ℕ
+number file i = byte file i * 16777216 + byte file (i + 1) * 65536 + byte file (i + 2) * 256 + byte file (i + 3)
+
+-- The sides, channels and colorspace that a file can have.
+abbrev pub allowed : (width height channels colorspace : ℕ) → Bool
+allowed width height channels colorspace =
+    ltb 0 width && ltb 0 height && (eqb channels 3 || eqb channels 4) && leb colorspace 1
+    && ltb height (400000000 / width)
+
+-- 14 bytes say what the picture is: "qoif", the sides, the channels and the colorspace. After them come the
+-- chunks, and then 8 bytes that mark the end. A file of `n` bytes can't be of more pixels than those hold.
+abbrev pub is_file : List ℕ → Bool
+is_file file =
+    leb 22 (length file) && leb (length file) 2147483647
+    && eqb (byte file 0) 113 && eqb (byte file 1) 111 && eqb (byte file 2) 105 && eqb (byte file 3) 102
+    && allowed (number file 4) (number file 8) (byte file 12) (byte file 13)
+    && leb (number file 4 * number file 8) (62 * (length file - 22))
+
+-- What it says of its picture, or zeros.
+abbrev pub describe : List ℕ → ℕ × ℕ × ℕ × ℕ
+describe file = cond (is_file file) (number file 4, number file 8, byte file 12, byte file 13) (0, 0, 0, 0)
+
+-- The table of colors has 64 places, and a color goes into the one that this says.
+unfoldable pub place : Pixel → ℕ
+place p = (p.0 * 3 + p.1 * 5 + p.2 * 7 + p.3 * 11) % 64
+
+-- A byte and a difference, going round at 256. The differences are stored with something added, to have no
+-- signs, and this takes it off again.
+abbrev pub moved : (x by added : ℕ) → ℕ
+moved x by added = (x + by + (256 - added)) % 256
+
+-- The chunk that some bytes start with: how many bytes it has, its pixel, and how many more times that comes.
+unfoldable pub chunk : (table : List Pixel) (prev : Pixel) (file : List ℕ) → ℕ × Pixel × ℕ
+chunk table prev file =
+    let tag = byte file 0 in
+    let next = byte file 1 in
+    -- All of its color, and maybe its alpha.
+    cond (eqb tag 254) (4, (byte file 1, byte file 2, byte file 3, prev.3), 0)
+    (cond (eqb tag 255) (5, (byte file 1, byte file 2, byte file 3, byte file 4), 0)
+    -- A place in the table.
+    (cond (ltb tag 64) (1, get_or table tag (0, 0, 0, 0), 0)
+    -- How it differs from the one before, by -2 to 1 each.
+    (cond (ltb tag 128)
+        (1, (moved prev.0 (tag / 16 % 4) 2, moved prev.1 (tag / 4 % 4) 2, moved prev.2 (tag % 4) 2, prev.3), 0)
+    -- The same with green by -32 to 31, and red and blue by as much and -8 to 7 more.
+    (cond (ltb tag 192)
+        (2, (moved prev.0 (tag % 64 + next / 16) 40, moved prev.1 (tag % 64) 32,
+            moved prev.2 (tag % 64 + next % 16) 40, prev.3), 0)
+    -- The one before again.
+    (1, prev, tag - 192)))))
+
+-- `count` pixels of a file, from its chunks. The one before comes `more` times first. Where the chunks
+-- end too early, it goes on.
+unfoldable pub pixels : (count more : ℕ) (table : List Pixel) (prev : Pixel) (file : List ℕ) → List Pixel
+pixels zero more table prev file = []
+pixels (suc count) (suc more) table prev file = prev ∷ pixels count more table prev file
+pixels (suc count) zero table prev file =
+    cond (leb (length file) 8) (prev ∷ pixels count zero table prev file)
+        (let c = chunk table prev file in
+        c.1 ∷ pixels count c.2 (set table (place c.1) c.1) c.1 (drop c.0 file))
+
+-- The bytes of some pixels, with their alpha or without.
+unfoldable pub bytes_of : (channels : ℕ) → List Pixel → List ℕ
+bytes_of channels [] = []
+bytes_of channels (p ∷ rest) =
+    p.0 ∷ p.1 ∷ p.2 ∷ cond (eqb channels 4) (p.3 ∷ bytes_of channels rest) (bytes_of channels rest)
+
+-- The table at first, with no color in it.
+abbrev pub no_colors : List Pixel
+no_colors = replicate 64 (0, 0, 0, 0)
+
+-- The pixel before the first one: black, and not see-through.
+abbrev pub black : Pixel
+black = (0, 0, 0, 255)
+
+-- The picture in a file, with 3 or 4 channels, or with those that the file says if `channels` is 0.
+unfoldable pub decode : List ℕ → ℕ → Option (List ℕ)
+decode file channels =
+    cond (is_file file && (eqb channels 0 || eqb channels 3 || eqb channels 4))
+        (Some (bytes_of (cond (eqb channels 0) (byte file 12) channels)
+            (pixels (number file 4 * number file 8) 0 no_colors black (drop 14 file))))
+        None
+
+-- What `encode` has to do, and there is no other rule for it. A picture that a file can have becomes a file that
+-- decodes to the same bytes and says the same of them, and is never longer than one byte more for each pixel, and 22.
+unfoldable pub Keeps : (picture : List ℕ) (about : ℕ × ℕ × ℕ × ℕ) → Option (List ℕ) → Type 0
+Keeps picture about None =
+    (allowed about.0 about.1 about.2 about.3 && eqb (length picture) (about.0 * about.1 * about.2)) ≡ false
+Keeps picture about (Some file) =
+    (decode file 0 ≡ Some picture)
+    × (describe file ≡ about)
+    × (length file ≤ about.0 * about.1 * (about.2 + 1) + 22)
+
+-- For the port's own functions.
+
+-- Some bytes are a chunk with this pixel, whatever is in the table and comes after them.
+abbrev pub Reads_as : (prev : Pixel) (bytes : List ℕ) (px : Pixel) → Type 0
+Reads_as prev bytes px =
+    (table : List Pixel) (rest : List ℕ) → chunk table prev (bytes ++ rest) ≡ (length bytes, px, 0)
+
+abbrev pub header : (width height channels colorspace : ℕ) → List ℕ
+header width height channels colorspace =
+    113 ∷ 111 ∷ 105 ∷ 102
+    ∷ width / 16777216 ∷ width / 65536 % 256 ∷ width / 256 % 256 ∷ width % 256
+    ∷ height / 16777216 ∷ height / 65536 % 256 ∷ height / 256 % 256 ∷ height % 256
+    ∷ channels ∷ colorspace ∷ []

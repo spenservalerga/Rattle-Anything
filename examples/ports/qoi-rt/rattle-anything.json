@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "unit": "encode",
+  "signature": "fn encode(pixels: &[u8], desc: &QoiDesc) -> Option<Vec<u8>>",
+  "types": [
+    "struct QoiDesc { width: u32, height: u32, channels: u8, colorspace: u8 }"
+  ],
+  "level": "correct",
+  "original": {
+    "lang": "c",
+    "path": "../../originals/qoi.c",
+    "function": "encode"
+  },
+  "seed": 1,
+  "cases": 200,
+  "lock": {
+    "hash": "7a5b77a7cbecdc8342401e533c4551372a5d23de9da2284eba17aec931bd352f",
+    "contract": "#[total]\nfn encode(pixels: &[u8], desc: &QoiDesc) -> Option<Vec<u8>>\n    ensures { specs.Keeps pixels.now (desc.now.width, desc.now.height, desc.now.channels, desc.now.colorspace) result }\n\n#[total]\nfn describe(data: &[u8]) -> QoiDesc\n    ensures { (result.width, result.height, result.channels, result.colorspace) ≡ specs.describe data.now }\n\n#[total]\nfn decode(data: &[u8], channels: u8) -> Option<Vec<u8>>\n    ensures { result ≡ specs.decode data.now channels }\n\n-- src/lib.rt: types, constants and imports the contract depends on\n#[derive(Drop)] pub struct QoiDesc { pub width: u32, pub height: u32, pub channels: u8, pub colorspace: u8, }\ntype Pixel = (u8, u8, u8, u8);\n\n-- specs/Lib.antt\nfrom Prim.Native.Nat use suc, zero\nfrom RattleGenerated.Prelude use\n    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,\n    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,\n    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌\nfrom Rattle.core.specs.Lemmas.Unsafe.Elements use\n    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,\n    swap_permutes, take_next\nfrom native.List use\n    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set\nfrom std.List use Perm, append-nil, append_assoc, map, reverse\nuse std.List.Perm\nfrom std.Path use ap, subst, sym, ◌∙◌\nfrom Rattle.port.types use QoiDesc\nabbrev pub Pixel : Type 0\nPixel = ℕ × ℕ × ℕ × ℕ\nabbrev pub byte : List ℕ → ℕ → ℕ\nbyte file i = get_or file i 0\nabbrev pub number : List ℕ → ℕ → ℕ\nnumber file i = byte file i * 16777216 + byte file (i + 1) * 65536 + byte file (i + 2) * 256 + byte file (i + 3)\nabbrev pub allowed : (width height channels colorspace : ℕ) → Bool\nallowed width height channels colorspace =\n    ltb 0 width && ltb 0 height && (eqb channels 3 || eqb channels 4) && leb colorspace 1\n    && ltb height (400000000 / width)\nabbrev pub is_file : List ℕ → Bool\nis_file file =\n    leb 22 (length file) && leb (length file) 2147483647\n    && eqb (byte file 0) 113 && eqb (byte file 1) 111 && eqb (byte file 2) 105 && eqb (byte file 3) 102\n    && allowed (number file 4) (number file 8) (byte file 12) (byte file 13)\n    && leb (number file 4 * number file 8) (62 * (length file - 22))\nabbrev pub describe : List ℕ → ℕ × ℕ × ℕ × ℕ\ndescribe file = cond (is_file file) (number file 4, number file 8, byte file 12, byte file 13) (0, 0, 0, 0)\nunfoldable pub place : Pixel → ℕ\nplace p = (p.0 * 3 + p.1 * 5 + p.2 * 7 + p.3 * 11) % 64\nabbrev pub moved : (x by added : ℕ) → ℕ\nmoved x by added = (x + by + (256 - added)) % 256\nunfoldable pub chunk : (table : List Pixel) (prev : Pixel) (file : List ℕ) → ℕ × Pixel × ℕ\nchunk table prev file =\n    let tag = byte file 0 in\n    let next = byte file 1 in\n    cond (eqb tag 254) (4, (byte file 1, byte file 2, byte file 3, prev.3), 0)\n    (cond (eqb tag 255) (5, (byte file 1, byte file 2, byte file 3, byte file 4), 0)\n    (cond (ltb tag 64) (1, get_or table tag (0, 0, 0, 0), 0)\n    (cond (ltb tag 128)\n        (1, (moved prev.0 (tag / 16 % 4) 2, moved prev.1 (tag / 4 % 4) 2, moved prev.2 (tag % 4) 2, prev.3), 0)\n    (cond (ltb tag 192)\n        (2, (moved prev.0 (tag % 64 + next / 16) 40, moved prev.1 (tag % 64) 32,\n            moved prev.2 (tag % 64 + next % 16) 40, prev.3), 0)\n    (1, prev, tag - 192)))))\nunfoldable pub pixels : (count more : ℕ) (table : List Pixel) (prev : Pixel) (file : List ℕ) → List Pixel\npixels zero more table prev file = []\npixels (suc count) (suc more) table prev file = prev ∷ pixels count more table prev file\npixels (suc count) zero table prev file =\n    cond (leb (length file) 8) (prev ∷ pixels count zero table prev file)\n        (let c = chunk table prev file in\n        c.1 ∷ pixels count c.2 (set table (place c.1) c.1) c.1 (drop c.0 file))\nunfoldable pub bytes_of : (channels : ℕ) → List Pixel → List ℕ\nbytes_of channels [] = []\nbytes_of channels (p ∷ rest) =\n    p.0 ∷ p.1 ∷ p.2 ∷ cond (eqb channels 4) (p.3 ∷ bytes_of channels rest) (bytes_of channels rest)\nabbrev pub no_colors : List Pixel\nno_colors = replicate 64 (0, 0, 0, 0)\nabbrev pub black : Pixel\nblack = (0, 0, 0, 255)\nunfoldable pub decode : List ℕ → ℕ → Option (List ℕ)\ndecode file channels =\n    cond (is_file file && (eqb channels 0 || eqb channels 3 || eqb channels 4))\n        (Some (bytes_of (cond (eqb channels 0) (byte file 12) channels)\n            (pixels (number file 4 * number file 8) 0 no_colors black (drop 14 file))))\n        None\nunfoldable pub Keeps : (picture : List ℕ) (about : ℕ × ℕ × ℕ × ℕ) → Option (List ℕ) → Type 0\nKeeps picture about None =\n    (allowed about.0 about.1 about.2 about.3 && eqb (length picture) (about.0 * about.1 * about.2)) ≡ false\nKeeps picture about (Some file) =\n    (decode file 0 ≡ Some picture)\n    × (describe file ≡ about)\n    × (length file ≤ about.0 * about.1 * (about.2 + 1) + 22)\nabbrev pub Reads_as : (prev : Pixel) (bytes : List ℕ) (px : Pixel) → Type 0\nReads_as prev bytes px =\n    (table : List Pixel) (rest : List ℕ) → chunk table prev (bytes ++ rest) ≡ (length bytes, px, 0)\nabbrev pub header : (width height channels colorspace : ℕ) → List ℕ\nheader width height channels colorspace =\n    113 ∷ 111 ∷ 105 ∷ 102\n    ∷ width / 16777216 ∷ width / 65536 % 256 ∷ width / 256 % 256 ∷ width % 256\n    ∷ height / 16777216 ∷ height / 65536 % 256 ∷ height / 256 % 256 ∷ height % 256\n    ∷ channels ∷ colorspace ∷ []\n",
+    "accepted_excluded": 0,
+    "axioms": [],
+    "reference": "fn encode(pixels: &[u8], desc: &QoiDesc) -> Option<Vec<u8>>\n  type: struct QoiDesc { width: u32, height: u32, channels: u8, colorspace: u8 }\n  original: c `encode`\n  file: qoi.c, sha256 3ce3f76807e5754bf94e6bf8d4c8e39c3eef64758121e4065f51a6748c14c6da\nfn describe(data: &[u8]) -> QoiDesc\n  type: struct QoiDesc { width: u32, height: u32, channels: u8, colorspace: u8 }\n  original: c `describe`\n  file: qoi.c, sha256 3ce3f76807e5754bf94e6bf8d4c8e39c3eef64758121e4065f51a6748c14c6da\nfn decode(data: &[u8], channels: u8) -> Option<Vec<u8>>\n  original: c `decode`\n  file: qoi.c, sha256 3ce3f76807e5754bf94e6bf8d4c8e39c3eef64758121e4065f51a6748c14c6da\n",
+    "seal": "e9b002d567a8dd0d83a21102b59515e05e2f05ca780d01d1b8b1a78386f47505"
+  },
+  "units": [
+    {
+      "unit": "describe",
+      "signature": "fn describe(data: &[u8]) -> QoiDesc",
+      "types": [
+        "struct QoiDesc { width: u32, height: u32, channels: u8, colorspace: u8 }"
+      ],
+      "original": {
+        "lang": "c",
+        "path": "../../originals/qoi.c",
+        "function": "describe"
+      }
+    },
+    {
+      "unit": "decode",
+      "signature": "fn decode(data: &[u8], channels: u8) -> Option<Vec<u8>>",
+      "original": {
+        "lang": "c",
+        "path": "../../originals/qoi.c",
+        "function": "decode"
+      }
+    }
+  ]
+}

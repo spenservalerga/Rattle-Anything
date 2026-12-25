@@ -1,0 +1,280 @@
+-- `describe` and `decode` say what the format says.
+from RattleGenerated.Prelude use ThisTarget
+mod Decoding {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.needs {𝓁} use
+    decode-loop-left-preserved-goal, decode-overflow_mul-out-goal, decode-returns-2-goal, decode-returns-goal,
+    describe-returns-else-data-eq113-goal, describe-returns-goal, describe-returns-then-not-allowed-1-goal
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.port.crate.proofs.Chunks {𝓁} use four, held, three
+from Rattle.port.specs use
+    Pixel, allowed, black, byte, bytes_of, chunk, decode, describe, is_file, no_colors, number, pixels, place
+from native.Nat use div-mul-le_self, mul-le-mul_left, mul-le-mul_right
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-drop, get_elem?, get_or, length, length-drop, replicate, set
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One pixel of a file
+
+in_a_run : (left more : ℕ) (table : List Pixel) (px : Pixel) (file : List ℕ) → 0 < left → 0 < more
+    → pixels left more table px file ≡ px ∷ pixels (left - 1) (more - 1) table px file
+unfolding pixels
+in_a_run zero more table px file any again = absurd omega
+in_a_run (suc left) zero table px file any again = absurd omega
+in_a_run (suc left) (suc more) table px file any again =
+    let a : left ≡ suc left - 1 = omega in
+    let b : more ≡ suc more - 1 = omega in
+    λ t. px ∷ pixels (a t) (b t) table px file
+
+from_a_chunk : (left : ℕ) (table : List Pixel) (px : Pixel) (file : List ℕ) → 0 < left → 8 < length file
+    → pixels left 0 table px file
+      ≡ (chunk table px file).1 ∷ pixels (left - 1) (chunk table px file).2
+          (set table (place (chunk table px file).1) (chunk table px file).1) (chunk table px file).1
+          (drop (chunk table px file).0 file)
+unfolding pixels
+from_a_chunk zero table px file any long = absurd omega
+from_a_chunk (suc left) table px file any long =
+    let test : leb (length file) 8 ≡ false = grind_qf only (long) in
+    let a : left ≡ suc left - 1 = omega in
+    let c = chunk table px file in
+    let more = λ (n : ℕ). c.1 ∷ pixels n c.2 (set table (place c.1) c.1) c.1 (drop c.0 file) in
+    ap (λ t. cond t (px ∷ pixels left 0 table px file) (more left)) test ∙ ap more a
+
+past_the_end : (left : ℕ) (table : List Pixel) (px : Pixel) (file : List ℕ) → 0 < left → length file ≤ 8
+    → pixels left 0 table px file ≡ px ∷ pixels (left - 1) 0 table px file
+unfolding pixels
+past_the_end zero table px file any short = absurd omega
+past_the_end (suc left) table px file any short =
+    let test : leb (length file) 8 ≡ true = grind_qf only (short) in
+    let a : left ≡ suc left - 1 = omega in
+    let c = chunk table px file in
+    ap (λ t. cond t (px ∷ pixels left 0 table px file)
+      (c.1 ∷ pixels left c.2 (set table (place c.1) c.1) c.1 (drop c.0 file))) test
+    ∙ ap (λ n. px ∷ pixels n 0 table px file) a
+
+-- Its bytes come after those before.
+one_done : (each : ℕ) (out : List ℕ) (px : Pixel) (rest : List Pixel)
+    → (out ++ bytes_of each (px ∷ [])) ++ bytes_of each rest ≡ out ++ bytes_of each (px ∷ rest)
+unfolding bytes_of
+one_done each out px rest =
+    append_assoc out (bytes_of each (px ∷ [])) (bytes_of each rest)
+    ∙ ap (λ more. out ++ more) (grind_qf)
+
+zeros : (file : List ℕ) → is_file file ≡ false → (0, 0, 0, 0) ≡ describe file
+zeros file isnt = sym (ap (λ t. cond t (number file 4, number file 8, byte file 12, byte file 13) (0, 0, 0, 0)) isnt)
+
+pub describe-returns-else-data-eq113 : describe-returns-else-data-eq113-goal
+describe-returns-else-data-eq113 known =
+    let p = known.args.data.now in
+    zeros p (elim known.not-then-data-eq113.branch [
+      | inl way ↦ grind_qf only (held p 0 _ known.element-data.is, way.if-data-eq113.is)
+      | inr (inl way) ↦ grind_qf only (held p 1 _ way.element-data-2.is, way.if-data-eq111.is)
+      | inr (inr (inl way)) ↦ grind_qf only (held p 2 _ way.element-data-3.is, way.if-data-eq105.is)
+      | inr (inr (inr way)) ↦ grind_qf only (held p 3 _ way.element-data-4.is, way.if-data-eq102.is)
+    ])
+
+pub describe-returns-then-not-allowed-1 : describe-returns-then-not-allowed-1-goal
+describe-returns-then-not-allowed-1 known =
+    let p = known.args.data.now in
+    zeros p (grind_qf only (known.number-width.ensures.value, known.number-height.ensures.value,
+      held p 12 _ known.element-data-5.is, held p 13 _ known.element-data-6.is,
+      known.allowed.ensures.value, known.if-not-allowed-1.is))
+
+pub describe-returns : describe-returns-goal
+describe-returns known =
+    let p = known.args.data.now in
+    let w = known.number-width.ensures.value in
+    let h = known.number-height.ensures.value in
+    let c = held p 12 _ known.element-data-5.is in
+    let s = held p 13 _ known.element-data-6.is in
+    let is : is_file p ≡ true =
+      grind_qf only (w, h, c, s, held p 0 _ known.element-data.is, held p 1 _ known.element-data-2.is,
+        held p 2 _ known.element-data-3.is, held p 3 _ known.element-data-4.is, known.if-data-eq113.is,
+        known.if-data-eq111.is, known.if-data-eq105.is, known.if-data-eq102.is, known.allowed.ensures.value,
+        known.if-not-allowed-1.is, known.if-width-len.is, known.len.ensures.value, known.len-2.ensures.value,
+        known.len-else-len-lt22.ensures.value, known.if-len-lt22.is, known.if-len-gt2147483647.is) in
+    (λ t. (w t, h t, sym c t, sym s t))
+    ∙ sym (ap (λ t. cond t (number p 4, number p 8, byte p 12, byte p 13) (0, 0, 0, 0)) is)
+
+-- What `describe` said, once it isn't that there's no picture.
+sides : (file : List ℕ) (w h c s : ℕ) → (w, h, c, s) ≡ describe file → w ≢ 0
+    → (is_file file ≡ true) × (w ≡ number file 4) × (h ≡ number file 8) × (c ≡ byte file 12)
+sides file w h c s is any = grind_qf only (is, any)
+
+no_width : (file : List ℕ) (w h c s : ℕ) → (w, h, c, s) ≡ describe file → w ≡ 0 → is_file file ≡ false
+no_width file w h c s is none_ = grind_qf only (is, none_)
+
+pub decode-returns : decode-returns-goal
+unfolding decode
+decode-returns known =
+    let p = known.args.data.now in
+    let d = known.describe-desc.result in
+    elim known.after-if-width-eq0-3.branch [
+      | inl way ↦
+        grind_qf only (no_width p d.width d.height d.channels d.colorspace known.describe-desc.ensures.value
+          way.if-width-eq0.is)
+      | inr way ↦ grind_qf only (way.if-channels-eq0.is, way.if-channels-eq3.is, way.if-channels-eq4.is)
+    ]
+
+none_left : (left more : ℕ) (table : List Pixel) (px : Pixel) (file : List ℕ) → left ≡ 0
+    → pixels left more table px file ≡ []
+unfolding pixels
+none_left left more table px file is = ap (λ n. pixels n more table px file) is
+
+pub decode-returns-2 : decode-returns-2-goal
+unfolding decode bytes_of
+decode-returns-2 known =
+    let p = known.args.data.now in
+    let d = known.describe-desc.result in
+    let facts = sides p d.width d.height d.channels d.colorspace known.describe-desc.ensures.value
+      known.if-width-eq0.is in
+    let each : known.if-channels-eq0-2.each ≡ cond (eqb known.args.channels 0) (byte p 12) known.args.channels =
+      elim known.if-channels-eq0-2.branch [
+        | inl way ↦ grind_qf only (way.if-channels-eq0-2.is, way.each-is, facts.3)
+        | inr way ↦ grind_qf only (way.if-channels-eq0-2.is, way.each-is)
+      ] in
+    let kind : eqb known.args.channels 0 || eqb known.args.channels 3 || eqb known.args.channels 4 ≡ true =
+      elim known.after-if-channels-eq0.branch [
+        | inl way ↦ elim way.after-if-channels-eq0-else-width-eq0.branch [
+            | inl one ↦ grind_qf only (one.if-channels-eq0.is)
+            | inr one ↦ grind_qf only (one.if-channels-eq3.is)
+          ]
+        | inr way ↦ grind_qf only (way.if-channels-eq4.is)
+      ] in
+    let nothing : known.loop-left.left ≡ 0 = omega only (known.loop-left-test.is) in
+    let last = known.loop-left in
+    let same : last.out
+        ≡ bytes_of known.if-channels-eq0-2.each (pixels known.count.result 0 no_colors black (drop 14 p)) =
+      sym (append-nil last.out)
+      ∙ ap (λ ps. last.out ++ bytes_of known.if-channels-eq0-2.each ps)
+        (sym (none_left last.left last.more last.table last.px (drop last.at p) nothing))
+      ∙ last.invariant.0 in
+    let count : known.count.result ≡ number p 4 * number p 8 = grind_qf only (facts.1, facts.2, known.count.is) in
+    ap some (same ∙ (λ t. bytes_of (each t) (pixels (count t) 0 no_colors black (drop 14 p))))
+    ∙ sym (grind_qf only (facts.0, kind))
+
+four_channels : (n : ℕ) → n ≡ 4 → eqb n 4 ≡ true
+four_channels n is = ap (λ m. eqb m 4) is
+
+not_four : (n : ℕ) → n ≢ 4 → eqb n 4 ≡ false
+not_four n isnt = grind_qf
+
+-- The sides are small enough for all of the numbers.
+pub small : (w h c s : ℕ) → allowed w h c s ≡ true → w * h ≤ 400000000
+small w h c s fine =
+    let few : h < 400000000 / w = grind_qf only (fine) in
+    let up : w * h ≤ w * (400000000 / w) = mul-le-mul_left w (omega only (few)) in
+    let whole : 400000000 / w * w ≤ 400000000 = div-mul-le_self 400000000 w in
+    let turned : w * (400000000 / w) ≡ 400000000 / w * w = grind in
+    omega only (up, whole, turned)
+
+-- 400 million pixels of 4 bytes fit in 32 bits.
+pub decode-overflow_mul-out : decode-overflow_mul-out-goal
+decode-overflow_mul-out known =
+    let p = known.args.data.now in
+    let d = known.describe-desc.result in
+    let facts = sides p d.width d.height d.channels d.colorspace known.describe-desc.ensures.value
+      known.if-width-eq0.is in
+    let fine : allowed (number p 4) (number p 8) (byte p 12) (byte p 13) ≡ true = grind_qf only (facts.0) in
+    let few : known.count.result ≤ 400000000 =
+      omega only (small (number p 4) (number p 8) (byte p 12) (byte p 13) fine, known.count.is ∙ (λ t. facts.1 t * facts.2 t)) in
+    let each : known.if-channels-eq0-2.each ≤ 4 =
+      elim known.if-channels-eq0-2.branch [
+        | inl way ↦
+          let four_at_most : byte p 12 ≤ 4 = grind_qf only (fine) in
+          omega only (way.each-is, facts.3, four_at_most)
+        | inr way ↦ elim known.after-if-channels-eq0.branch [
+            | inl one ↦ elim one.after-if-channels-eq0-else-width-eq0.branch [
+                | inl zero_ ↦ absurd (way.if-channels-eq0-2.is zero_.if-channels-eq0.is)
+                | inr three_ ↦ omega only (way.each-is, three_.if-channels-eq3.is)
+              ]
+            | inr four_ ↦ omega only (way.each-is, four_.if-channels-eq4.is)
+          ]
+      ] in
+    let a : known.count.result * known.if-channels-eq0-2.each ≤ known.count.result * 4 =
+      mul-le-mul_left known.count.result each in
+    grind (auto, a, few)
+
+pub decode-loop-left-preserved : decode-loop-left-preserved-goal
+unfolding bytes_of
+decode-loop-left-preserved known =
+    let p = known.args.data.now in
+    let each = known.if-channels-eq0-2.each in
+    let was = known.loop-left in
+    let now = known.if-more-gt0 in
+    let px : Pixel = (now.px-field-0, now.px-field-1, now.px-field-2, now.px-field-3) in
+    -- What was left is this pixel and what is left now.
+    let next : pixels was.left was.more was.table was.px (drop was.at p)
+        ≡ px ∷ pixels (was.left - 1) now.more now.table px (drop now.at p) =
+      elim now.branch [
+        | inl way ↦
+          in_a_run was.left was.more was.table was.px (drop was.at p) known.loop-left-test.is way.if-more-gt0.is
+          ∙ (λ t. let q : Pixel = (sym way.px-field-0-is t, sym way.px-field-1-is t, sym way.px-field-2-is t,
+                  sym way.px-field-3-is t) in
+            q ∷ pixels (was.left - 1) (sym (way.more-is ∙ way.more.is) t) (sym way.table-is t) q
+              (drop (sym way.at-is t) p))
+        | inr way ↦
+          let no_more : was.more ≡ 0 = omega only (way.if-more-gt0.is) in
+          ap (λ m. pixels was.left m was.table was.px (drop was.at p)) no_more
+          ∙ elim way.if-at-len.branch [
+            | inl far ↦
+              let r = far.chunk-size.result in
+              let is : chunk was.table was.px (drop was.at p) ≡ r = sym far.chunk-size.ensures.is in
+              let long : 8 < length (drop was.at p) =
+                omega only (length-drop {A = ℕ} was.at p, far.if-at-len.is, way.len.ensures.value) in
+              from_a_chunk was.left was.table was.px (drop was.at p) known.loop-left-test.is long
+              ∙ (λ t. let c = is t in
+                c.1 ∷ pixels (was.left - 1) c.2 (set was.table (place c.1) c.1) c.1 (drop c.0 (drop was.at p)))
+              ∙ (λ t. r.1 ∷ pixels (was.left - 1) r.2 (set was.table (sym far.place.ensures.is t) r.1) r.1
+                (drop-drop r.0 was.at p t))
+              ∙ (λ t. let q : Pixel = (sym (way.px-field-0-is ∙ far.px-field-0-is) t,
+                  sym (way.px-field-1-is ∙ far.px-field-1-is) t, sym (way.px-field-2-is ∙ far.px-field-2-is) t,
+                  sym (way.px-field-3-is ∙ far.px-field-3-is) t) in
+                q ∷ pixels (was.left - 1) (sym (way.more-is ∙ far.more-is) t)
+                  (sym (way.table-is ∙ far.table-is) t) q (drop (sym (way.at-is ∙ far.at-is ∙ far.at.is) t) p))
+            | inr near ↦
+              let short : length (drop was.at p) ≤ 8 =
+                omega only (length-drop {A = ℕ} was.at p, near.if-at-len.is, way.len.ensures.value) in
+              past_the_end was.left was.table was.px (drop was.at p) known.loop-left-test.is short
+              ∙ (λ t. let q : Pixel = (sym (way.px-field-0-is ∙ near.px-field-0-is) t,
+                  sym (way.px-field-1-is ∙ near.px-field-1-is) t, sym (way.px-field-2-is ∙ near.px-field-2-is) t,
+                  sym (way.px-field-3-is ∙ near.px-field-3-is) t) in
+                q ∷ pixels (was.left - 1) (sym (way.more-is ∙ near.more-is ∙ no_more) t)
+                  (sym (way.table-is ∙ near.table-is) t) q (drop (sym (way.at-is ∙ near.at-is) t) p))
+          ]
+      ] in
+    -- And its bytes are what was written.
+    let pushed : known.borrow-push-3.new ≡ was.out ++ px.0 ∷ px.1 ∷ px.2 ∷ [] =
+      known.push-3.ensures.value
+      ∙ ap (λ out. out ++ px.2 ∷ []) (known.push-2.ensures.value
+        ∙ ap (λ out. out ++ px.1 ∷ []) known.push.ensures.value)
+      ∙ three was.out px.0 px.1 px.2 in
+    let wrote : known.if-each-eq4.out ≡ was.out ++ bytes_of each (px ∷ []) =
+      elim known.if-each-eq4.branch [
+        | inl way ↦
+          way.out-is ∙ way.push-then-each-eq4.ensures.value
+          ∙ ap (λ out. out ++ px.3 ∷ []) pushed ∙ append_assoc was.out (px.0 ∷ px.1 ∷ px.2 ∷ []) (px.3 ∷ [])
+          ∙ ap (λ e. was.out ++ px.0 ∷ px.1 ∷ px.2 ∷ cond e (px.3 ∷ []) []) (sym (four_channels each way.if-each-eq4.is))
+        | inr way ↦
+          way.out-is ∙ pushed
+          ∙ ap (λ e. was.out ++ px.0 ∷ px.1 ∷ px.2 ∷ cond e (px.3 ∷ []) []) (sym (not_four each way.if-each-eq4.is))
+      ] in
+    let rest = pixels (was.left - 1) now.more now.table px (drop now.at p) in
+    (ap (λ n. known.if-each-eq4.out ++ bytes_of each (pixels n now.more now.table px (drop now.at p))) known.left.is
+      ∙ ap (λ out. out ++ bytes_of each rest) wrote
+      ∙ one_done each was.out px rest
+      ∙ ap (λ ps. was.out ++ bytes_of each ps) (sym next)
+      ∙ was.invariant.0,
+      elim now.branch [
+        | inl way ↦ omega only (way.at-is, was.invariant.1)
+        | inr way ↦ elim way.if-at-len.branch [
+            | inl far ↦ omega only (way.at-is, far.at-is, far.at.is, far.chunk-size.ensures.long,
+                far.if-at-len.is, way.len.ensures.value)
+            | inr near ↦ omega only (way.at-is, near.at-is, was.invariant.1)
+          ]
+      ])

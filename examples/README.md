@@ -7,6 +7,7 @@
 | [A compressor that knows the rules](#a-compressor-that-knows-the-rules) | packs recordings of the game, and gives back every one exactly | the port **yes**; the recording **no** |
 | [A world in 13 bytes](#a-world-in-13-bytes) | keeps a landscape as its seed and what somebody built on it | the port **yes**; the building **no** |
 | [A QR code maker](#a-qr-code-maker) | makes a code that a phone can read, from any text up to 271 bytes, and reads it although part of it is lost | the port **yes**; the drawing **no** |
+| [An image format](#an-image-format) | QOI, ported from its C reference code: every picture comes back exactly, and no file can crash the reader | the port **yes**; the converter **no** |
 | [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
 | [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, a thousand pilots who want to crash, and [a swarm in 3D](#the-same-in-3d) | the guard **yes**; the pilots and the drawing **no** |
 | [A whole program](#a-whole-program) | `wc` and `grep`, from the bytes that they read to those that they print | the programs **yes** |
@@ -271,6 +272,39 @@ What isn't proved:
   bytes, without the shorter forms for numbers and capital letters.
 
 QR Code is a registered trademark of DENSO WAVE INCORPORATED.
+
+## An image format
+
+![An island that the proved port packed and gave back byte for byte, and the noise that comes back when one line says 63 in place of 62](media/qoi.png)
+
+```sh
+rattle-anything run --release examples/qoi/main.rs picture.ppm picture.qoi      # and the other way round
+```
+
+[QOI](https://qoiformat.org), the "Quite OK Image" format, packs pictures without losing anything, and its
+[reference code](originals/qoi.h) by Dominic Szablewski is 300 lines of C. [`qoi-rt`](ports/qoi-rt/src/lib.rt) is a port of
+all of it but the reading and writing of files. Rattle proved that
+
+- `decode` gives back every picture that `encode` was given, byte for byte, with its sides, channels and colorspace. The
+  [spec](ports/qoi-rt/specs/Lib.antt) of `encode` says that and nothing about how, so a better packer could take its place;
+- a file is never more than one byte longer for each pixel than the picture, and 22 bytes, which is how much memory the C code
+  sets aside for it;
+- `decode` makes of every other file what the format says, or refuses it. It can't crash, read past the end or run
+  forever, and it gives back at most 62 pixels for each byte of the file, whatever that says about its size.
+
+Image files come from strangers, and readers of them are where a lot of software has been broken into. Tests can't
+try them all: on the right above, a run of equal pixels may get to 63 before it is written, and that number already means
+something else. One in 270 of the recorded cases notices. With `out.push(0)` in one line of `side`, a picture more than 65,535
+pixels wide would open as a narrower one, and no case notices. Rattle refuses both.
+
+The proof had to find out why the format works at all. Both sides keep a table of 64 colors so that one byte can stand for
+one that came before, and the two tables **aren't** always the same: a picture that starts black is written as a run, which
+only the reader puts in its table. It comes out right because a color is only looked up in its own place
+([`proofs/Keeping.antt`](ports/qoi-rt/proofs/Keeping.antt)).
+
+The C code trusts its caller about how many bytes there are, so [a few lines around it](originals/qoi.c) check that, and
+also refuse a file that says it has more pixels than its bytes could hold. The converter,
+[`qoi/main.rs`](qoi/main.rs), isn't proved.
 
 ## Code that rewrites itself
 
