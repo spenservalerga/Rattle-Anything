@@ -508,6 +508,12 @@ pub fn bazel_build(dir: &Path, label: &str) -> Result<(bool, String)> {
 }
 
 pub fn bazel(dir: &Path, verb: &str, label: &str) -> Result<(bool, String)> {
+    // `.bazelrc` puts the proved library there. Bazel's own output is kept for the report, so the wait has no other sign.
+    if cache_dir().is_some_and(|c| !c.join("bazel").exists()) {
+        eprintln!(
+            "This first build also proves Rattle's standard library: once per compiler, it takes minutes."
+        );
+    }
     let out = Command::new("bazel")
         .args([verb, label])
         .current_dir(workspace(dir).0)

@@ -367,8 +367,8 @@ goals of the proved examples. Proofs take minutes to check, and bootstrapping Ra
 4-6 hours, so the preview exists to get behavior right first, and proofs follow. Each port's `.bazelrc` shares a
 disk cache (`~/.cache/rattle-anything/bazel`), so the standard library is proved once per
 compiler rather than once per port, but each port's Bazel output still holds a copy of the
-proved library, about 7 GB: `bazel clean --expunge` in a finished port gives it back. `unproved` needs the
-compiler but not Bazel: `RATTLE_COMPILER`, or the one in the Rattle folder, whose standard library
+proved library, about 1.3 GB, or 7 GB for the first one: `bazel clean --expunge` in a finished
+port gives it back. `unproved` needs the compiler but not Bazel: `RATTLE_COMPILER`, or the one in the Rattle folder, whose standard library
 it compiles once per compiler into `~/.cache/rattle-anything` (`RATTLE_ANYTHING_CACHE` moves it).
 The bootstrap's first stage is enough (`build/stage1/bootstrap`, about a third of the
 bootstrap's time), so Rattle's own compiler can run a port's behavior long before proofs can be

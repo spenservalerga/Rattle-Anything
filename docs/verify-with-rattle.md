@@ -11,8 +11,8 @@ shipped examples through it.
 | --- | --- |
 | Machine | x86-64 Linux with AVX2 |
 | Memory | 16 GiB to build ports, 32 GiB to bootstrap Rattle yourself. Less works with swap, slowly. |
-| Time | minutes to install the toolchain, or 4–6 hours to bootstrap it on 12 cores; the first port's build then proves Rattle's standard library (17 minutes on the machine these notes come from), and later builds reuse it |
-| Disk | about 1.1 GB for the installed toolchain, or 4.5 GB for Rattle's checkout after the bootstrap, 7 GB for the shared cache of the proved library, and about 7 GB of Bazel output per port |
+| Time | minutes to install the toolchain, or 4–6 hours to bootstrap it on 12 cores; the first port's build then proves Rattle's standard library (9 minutes on 4 cores), and later builds reuse it |
+| Disk | about 1.1 GB for the installed toolchain, or 4.5 GB for Rattle's checkout after the bootstrap, 7 GB for the shared cache of the proved library, and about 1.3 GB of Bazel output per port, or 7 GB for the first one |
 | Network | GitHub, for Rattle and Bazel's releases, and `bcr.bazel.build`, Bazel's module registry |
 
 `rattle-anything doctor` checks the machine, the tools and the toolchain, and says what is
