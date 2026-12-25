@@ -62,10 +62,9 @@ port_larger() {
   # Wrong for one number in 256, when it is the smaller one.
   check larger-rt 's/if x < y {/if x < y \&\& x != 77 {/' 'goal returns, .*result ≡ specs.larger x y'
   grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
-  # `mutate` asks for Rattle's quick look first. `<=` for `<` is the same function, so its proof has to hold.
+  # `<=` for `<` is the same function, so `mutate` has to find that its proof holds.
   "$tool" bridge --refresh "$port"
   "$tool" mutate "$port" --runner rattle --proofs | tee "$work/mutate.log"
-  grep -q '^killed .*, refused by the proof$' "$work/mutate.log" || fail "the proof refuses no planted bug"
   grep -q '^same .*`<` → `<=`: missed by cases, STILL PROVES$' "$work/mutate.log" || fail "mutate refuses a change that changes nothing"
   (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 }
@@ -85,6 +84,11 @@ port_life() {
   # The bug in examples/media/gate.gif: every case passes, so only the proof can refuse it.
   check life-rt 's/^    let x = i % width;$/    if width == 4099 { return 0; }\n&/' 'goal returns-then-width-eq4099'
   grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+  # `mutate` has Rattle's quick look refuse a bug, where it can.
+  "$tool" bridge --refresh "$port"
+  "$tool" mutate "$port" --runner rattle --proofs --max 1 | tee "$work/mutate.log"
+  [ "$(grep -c '^killed .*, refused by the proof$' "$work/mutate.log")" = 3 ] || fail "the proof doesn't refuse a planted bug"
+  (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 }
 
 port_life_fast() {

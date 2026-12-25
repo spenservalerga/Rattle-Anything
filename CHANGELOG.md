@@ -42,9 +42,9 @@
 ### Changed
 
 - **Faster checks.** The gate remembers which questions about a contract's `strength` Rattle couldn't answer, so it asks
-  them once per contract instead of on every run: 13 seconds become 3 for `examples/ports/qoi-rt`. `mutate --proofs`
-  asks for Rattle's quick look first, which can refuse a planted bug in 2 or 3 seconds where a build takes 20, as it does
-  for `utf8-rt`. The gate still builds the whole proof, and so does `mutate` before it says that a bug still proves.
+  them once per contract instead of on every run: 13 seconds become 2 for `examples/ports/qoi-rt`, and 16
+  become 5 after an edit. `mutate --proofs` asks for Rattle's quick look first, which can refuse a planted bug in 2 or 3
+  seconds where a build takes 20, as it does for `utf8-rt`. The gate still builds the whole proof, and so does `mutate` before it says that a bug still proves.
 - `analyze FILE` ranks one file's functions. It used to find none.
 - `contract review` lists what a trait's ghost members mean for each type.
 - `contract review` shows a program's recorded runs as commands and text, not as lists of bytes.
