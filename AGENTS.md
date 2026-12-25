@@ -9,8 +9,9 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   that the checks catch planted wrong ports.
 - Before a commit: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
 - `tests/proofs.sh` has Rattle check the proofs of the examples and refuse a planted bug in each, in the `Proofs`
-  workflow. It runs for changes to `src/`, `examples/` and the like, and weekly. Locally it takes
-  about 12 minutes and 16 GB of disk the first time.
+  workflow. It runs for changes to `src/`, `examples/` and the like, and weekly. The workflow has four machines share
+  the ports, `tests/proofs.sh BINARY 1/4` and so on, and keeps the proved standard library between runs, but proves it
+  again each week. Locally all of it takes about 12 minutes and 16 GB of disk the first time.
 - `toolchain/build.sh` builds Rattle's compiler from source in parts, for the `Rattle toolchain`
   workflow, which is started by hand. To move to another version of Rattle, change both lines of
   `toolchain/rattle.lock`, with a hash from a build on another machine.

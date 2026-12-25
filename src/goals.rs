@@ -164,7 +164,7 @@ pub fn goals(project: &Project, function: Option<&str>) -> Result<Report> {
 }
 
 /// Rattle's quick look at the port: whether it found nothing to prove, and its log.
-fn trial(project: &Project) -> Result<(bool, String)> {
+pub fn trial(project: &Project) -> Result<(bool, String)> {
     runners::needs_bazel()?;
     let label = format!("{}.dev", runners::port_label(&project.dir));
     runners::bazel(&project.dir, "run", &label)

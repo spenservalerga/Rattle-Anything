@@ -5,6 +5,7 @@
 //! means the contract lets a wrong program through.
 
 use crate::check::{self, Report, Verdict};
+use crate::goals;
 use crate::lint;
 use crate::project::{Level, Project};
 use crate::runner::Outcome;
@@ -246,6 +247,17 @@ struct Tried {
     trouble: Option<String>,
 }
 
+/// Whether the port's proof holds, and the log. Only a build can say yes. With `quick`, a quick look may say no.
+fn prove(project: &Project, quick: bool) -> Result<(bool, String)> {
+    if quick {
+        let (passes, log) = goals::trial(project)?;
+        if !passes && runners::blames_the_source(&log) {
+            return Ok((false, log));
+        }
+    }
+    runners::bazel_build(&project.dir, &runners::port_label(&project.dir))
+}
+
 pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
@@ -272,6 +284,9 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
     let fixed = crate::strength::result_fixed(&original, &project.manifest.unit, &sig);
     let copy = Copy::new(project)?;
     let root = copy.project.port_root()?;
+    // Rattle's quick look keeps what hasn't changed, so it can refuse a mutant in a second where a build takes as long
+    // as the whole proof. It has to pass on the port itself, or its no would say nothing.
+    let quick = check_proofs && !picked.is_empty() && goals::trial(&copy.project)?.0;
     let mut results = Vec::new();
     for (k, m) in picked.iter().enumerate() {
         let start = std::time::Instant::now();
@@ -300,8 +315,7 @@ pub fn run(project: &Project, runner: &PortRunner, max: usize, proofs: bool) -> 
         };
         // One that doesn't compile can't prove either, which says nothing about the contract.
         let proof = if check_proofs && cases.is_some() {
-            let dir = &copy.project.dir;
-            let (proves, log) = runners::bazel_build(dir, &runners::port_label(dir))?;
+            let (proves, log) = prove(&copy.project, quick)?;
             if !proves && !runners::blames_the_source(&log) {
                 trouble = Some(crate::runner::tail(&log, 5));
                 cases = None;

@@ -22,8 +22,9 @@ use crate::wire;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 const PACKAGE: &str = "strength";
 /// Recorded inputs asked about for each unit, and wrong answers for each input.
@@ -505,18 +506,29 @@ pub fn check(project: &Project, units: &[usize]) -> Result<BTreeMap<usize, Stren
     let mut open: HashSet<String> = asks.keys().cloned().collect();
     open.extend(questions.iter().map(|q| format!("one_{}", q.unit)));
     let mut why = Some("too many rounds of failures".to_string());
+    write(project, &questions, &asks, &open)?;
+    let memory = memory(project);
+    let mut failures = memory.as_deref().map(recall).unwrap_or_default();
+    open.retain(|n| !failures.contains(n));
     for _ in 0..ROUNDS {
-        let Some(log) = build(project, &questions, &asks, &open)? else {
+        write(project, &questions, &asks, &open)?;
+        let label = format!("//{STATE_DIR}/{PACKAGE}:port");
+        let (ok, log) = runners::bazel_build(&project.dir, &label)?;
+        if ok {
             why = None;
             break;
         };
         let failed = named(&log);
         let before = open.len();
+        failures.extend(open.iter().filter(|n| failed.contains(*n)).cloned());
         open.retain(|n| !failed.contains(n));
         if open.len() == before {
             why = Some(broken(&log));
             break;
         }
+    }
+    if let (None, Some(file)) = (&why, &memory) {
+        remember(file, &failures);
     }
     for q in &questions {
         let strength = if let Some(why) = &why {
@@ -531,6 +543,44 @@ pub fn check(project: &Project, units: &[usize]) -> Result<BTreeMap<usize, Stren
         out.insert(q.unit, strength);
     }
     Ok(out)
+}
+
+/// Where the calls that fail are kept between runs, since Bazel keeps only what succeeds: a file of this machine's
+/// cache, not of the project, named after all that `write` has just written for the first round and the compiler.
+/// It only saves asking again. What a verdict rests on is built each time.
+fn memory(project: &Project) -> Option<PathBuf> {
+    let compiler = runners::compiler_path(project)?;
+    let about = std::fs::metadata(&compiler).ok()?;
+    let mut all = format!(
+        "{}\n{}\n{:?}\n",
+        compiler.display(),
+        about.len(),
+        about.modified().ok()?
+    );
+    let dir = project.state().join(PACKAGE);
+    let mut files = crate::lint::files_under(&dir);
+    files.sort();
+    for file in files {
+        let text = std::fs::read_to_string(&file).ok()?;
+        let name = file.strip_prefix(&dir).ok()?.display();
+        let _ = writeln!(all, "{name} {}\n{text}", text.len());
+    }
+    let name = format!("{}.json", gate::hash(&all));
+    Some(runners::cache_dir()?.join(PACKAGE).join(name))
+}
+
+fn recall(file: &Path) -> BTreeSet<String> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Not being able to write it costs time and nothing else.
+fn remember(file: &Path, failures: &BTreeSet<String>) {
+    if let (Some(dir), Ok(text)) = (file.parent(), serde_json::to_string(failures)) {
+        let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(file, text));
+    }
 }
 
 /// Why a build that names no call failed, in a line: this goes on a page for a person.
@@ -595,13 +645,13 @@ fn verdict(unit: usize, asks: &BTreeMap<String, Ask>, open: &HashSet<String>) ->
     }
 }
 
-/// Builds the questions and the calls in `open`. None if every one proves, else the log.
-fn build(
+/// Writes a package with the questions and the calls in `open`.
+fn write(
     project: &Project,
     questions: &[Question],
     asks: &BTreeMap<String, Ask>,
     open: &HashSet<String>,
-) -> Result<Option<String>> {
+) -> Result<()> {
     let dir = project.state().join(PACKAGE);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("clearing {}", dir.display()))?;
@@ -664,8 +714,7 @@ fn build(
     }
     src.push_str(&code);
     std::fs::write(dir.join("src/lib.rt"), src)?;
-    let (ok, log) = runners::bazel_build(&project.dir, &format!("//{STATE_DIR}/{PACKAGE}:port"))?;
-    Ok((!ok).then_some(log))
+    Ok(())
 }
 
 /// The gate's step: a line for each unit, and whether a person should look.
@@ -759,6 +808,19 @@ mod tests {
                 .unwrap(),
             "pub fn case_3_0() { accepts_3(vec![1u8, 2u8], 0u8, true, vec![2u8]); }"
         );
+    }
+
+    #[test]
+    fn failures_are_remembered_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("strength/ab.json");
+        assert!(recall(&file).is_empty());
+        let failures: BTreeSet<String> = ["case_0_1".into(), "one_0".into()].into();
+        remember(&file, &failures);
+        assert_eq!(recall(&file), failures);
+        // A file that was cut short only means asking again.
+        std::fs::write(&file, "[\"case_0_1\", ").unwrap();
+        assert!(recall(&file).is_empty());
     }
 
     #[test]

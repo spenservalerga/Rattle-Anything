@@ -29,27 +29,23 @@ concurrency:
   group: proofs-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Its version comes from Rattle's own .bazelversion.
+  BAZELISK: https://github.com/bazelbuild/bazelisk/releases/download/v1.27.0/bazelisk-linux-amd64
+  BAZELISK_SHA256: e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
+  # What Bazel keeps of Rattle's own standard library, once it is proved. The weekly run doesn't take it from an
+  # earlier one, and proves the library again.
+  LIBRARY: library-${{ hashFiles('toolchain/rattle.lock') }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || hashFiles('src/scaffold.rs') }}
+
 jobs:
-  proofs:
+  library:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      # Its version comes from Rattle's own .bazelversion.
-      BAZELISK: https://github.com/bazelbuild/bazelisk/releases/download/v1.27.0/bazelisk-linux-amd64
-      BAZELISK_SHA256: e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
-          cache: false
-      - name: Make room
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h /
       - name: Install Bazelisk as bazel
-        run: |
+        run: &bazelisk |
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/bin/bazel" "$BAZELISK"
           echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
@@ -59,6 +55,60 @@ jobs:
       - run: target/release/rattle-anything toolchain install
       - run: target/release/rattle-anything doctor
       - run: tests/writing.sh target/release/rattle-anything
-      - run: tests/proofs.sh target/release/rattle-anything
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/rattle-anything/bazel
+          key: ${{ env.LIBRARY }}
+          # One of another version of Rattle would be of no use.
+          restore-keys: library-${{ hashFiles('toolchain/rattle.lock') }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+      # Only the library: whatever is kept of a port would not be checked again.
+      - name: Prove Rattle's standard library
+        run: |
+          target/release/rattle-anything bridge --refresh examples/ports/larger-rt
+          cd examples/ports/larger-rt
+          bazel build @rattle//library/std
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rattle-anything
+          path: target/release/rattle-anything
+          retention-days: 1
+
+  ports:
+    needs: library
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+      - name: Install Bazelisk as bazel
+        run: *bazelisk
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-anything
+          path: target/release
+      - run: chmod +x target/release/rattle-anything
+      - run: target/release/rattle-anything toolchain install
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/rattle-anything/bazel
+          key: ${{ env.LIBRARY }}
+          fail-on-cache-miss: true
+      - run: tests/proofs.sh target/release/rattle-anything ${{ matrix.part }}/4
       - name: The installed toolchain is unchanged
         run: target/release/rattle-anything toolchain status
+
+  # One name for all of it.
+  proofs:
+    needs: [library, ports]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ needs.library.result }} ${{ needs.ports.result }}" = "success success" ]'
