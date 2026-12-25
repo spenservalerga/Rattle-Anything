@@ -26,6 +26,8 @@ Some of [the examples](examples/README.md), each proved for every input and not 
 - [A QR code maker](examples/README.md#a-qr-code-maker), and a reader that still gets the text back when part of the code
   is torn out.
 - [A museum of famous bugs](examples/README.md#a-museum-of-famous-bugs), such as Heartbleed, each refused by the proof.
+- [Go's whole `unicode/utf8` library](examples/README.md#utf-8-from-gos-standard-library), and
+  [an image format](examples/README.md#an-image-format) whose reader no file can crash.
 - [The Game of Life at full speed](examples/README.md#life-at-full-speed), and
   [a compressor](examples/README.md#a-compressor-that-knows-the-rules) that gives back every recording exactly.
 
@@ -77,7 +79,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.9.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.10.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -624,9 +626,9 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.9. What has been run:
+Version 0.10. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (135), on Linux with Rust
+- The CLI, all of its checks, and its unit and integration tests (186), on Linux with Rust
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
