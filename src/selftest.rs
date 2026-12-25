@@ -104,7 +104,8 @@ fn run_in(root: &Path) -> Result<Vec<Step>> {
         shape: Default::default(),
     })?;
     let mut project = Project::load(&dir)?;
-    let rec = check::record(&project, 80, 1, None).context("recording the Python original")?;
+    let rec =
+        check::record(&project, 80, 1, None, true).context("recording the Python original")?;
     steps.push(Step {
         name: "record",
         expect: "values from Python",

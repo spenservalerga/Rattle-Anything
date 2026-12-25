@@ -51,6 +51,8 @@ pub struct Options {
     /// Integers the original's source names (see `source_ints`): with their neighbours, they
     /// join every integer's edges, so a boundary like `0xD800` is tried from both sides.
     pub consts: Vec<i128>,
+    /// Texts the source names (see `source_words`), such as what a parser looks for.
+    pub words: Vec<String>,
 }
 
 impl Default for Options {
@@ -59,6 +61,7 @@ impl Default for Options {
             allow_nan: false,
             max_len: 8,
             consts: Vec::new(),
+            words: Vec::new(),
         }
     }
 }
@@ -125,6 +128,79 @@ pub fn source_ints(source: &str) -> Vec<i128> {
         i += 1;
     }
     out
+}
+
+/// The short texts in quotes in a source file, in the order they first appear, with their escapes read. Text
+/// in single quotes counts only as one character where the language has it so.
+pub fn source_words(source: &str, single: bool) -> Vec<String> {
+    const LONGEST: usize = 32;
+    let mut out: Vec<String> = Vec::new();
+    for line in source.lines() {
+        let start = line.trim_start();
+        if ["//", "#", "*", "/*", "--"]
+            .iter()
+            .any(|c| start.starts_with(c))
+        {
+            continue;
+        }
+        let b = line.as_bytes();
+        let mut i = 0;
+        while i < b.len() && out.len() < MAX_CONSTS {
+            let quote = b[i];
+            i += 1;
+            if !matches!(quote, b'"' | b'\'' | b'`') {
+                continue;
+            }
+            let Some((word, end)) = quoted(line, i, quote) else {
+                continue;
+            };
+            let n = word.chars().count();
+            if quote == b'\'' && single && n != 1 {
+                continue;
+            }
+            i = end;
+            if (1..=LONGEST).contains(&n) && !out.contains(&word) {
+                out.push(word);
+            }
+        }
+    }
+    out
+}
+
+/// The text from `i` to the quote that ends it, and the index after that.
+fn quoted(line: &str, mut i: usize, quote: u8) -> Option<(String, usize)> {
+    let b = line.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    while i < b.len() {
+        match b[i] {
+            c if c == quote => return Some((String::from_utf8(out).ok()?, i + 1)),
+            b'\\' => {
+                let c = *b.get(i + 1)?;
+                let plain = match c {
+                    b'n' => Some(b'\n'),
+                    b't' => Some(b'\t'),
+                    b'r' => Some(b'\r'),
+                    b'0' => Some(0),
+                    b'x' | b'u' | b'U' => None,
+                    c => Some(c),
+                };
+                if let Some(c) = plain {
+                    out.push(c);
+                    i += 2;
+                } else {
+                    let (n, end) = char_escape(b, i + 1)?;
+                    let c = char::from_u32(u32::try_from(n).ok()?)?;
+                    out.extend(c.encode_utf8(&mut [0; 4]).bytes());
+                    i = end;
+                }
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    None
 }
 
 /// A literal starting at `i` and the index after it, or None for a float.
@@ -257,6 +333,16 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
                     }
                 }
             }
+            // A byte is often compared with a character.
+            if *k == IntKind::U8 {
+                for w in &opts.words {
+                    if let [c] = w.as_bytes() {
+                        if !v.contains(&i128::from(*c)) {
+                            v.push(i128::from(*c));
+                        }
+                    }
+                }
+            }
             v.into_iter().map(int_value).collect()
         }
         Ty::Bool => vec![Value::Bool(false), Value::Bool(true)],
@@ -267,10 +353,11 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             }
             v
         }
-        Ty::Str { .. } => STRINGS
-            .iter()
-            .map(|s| Value::String(s.to_string()))
-            .collect(),
+        Ty::Str { .. } => {
+            let mut v: Vec<&str> = STRINGS.to_vec();
+            v.extend(opts.words.iter().map(String::as_str));
+            dedupe(v.into_iter().map(|s| Value::String(s.into())).collect())
+        }
         Ty::List { elem, .. } => {
             let e = edge_values(elem, opts);
             let mut v = vec![Value::Array(vec![])];
@@ -280,6 +367,9 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             if e.len() >= 2 {
                 v.push(Value::Array(e.iter().take(4).cloned().collect()));
                 v.push(Value::Array(vec![e[1].clone(), e[0].clone(), e[1].clone()]));
+            }
+            if **elem == Ty::Int(IntKind::U8) {
+                v.extend(opts.words.iter().filter(|w| w.len() > 1).map(|w| bytes(w)));
             }
             v
         }
@@ -291,6 +381,14 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
         Ty::Unit => vec![Value::Null],
         Ty::Char => {
             let mut v: Vec<char> = CHARS.to_vec();
+            for w in &opts.words {
+                let mut chars = w.chars();
+                if let (Some(c), None) = (chars.next(), chars.next()) {
+                    if !v.contains(&c) {
+                        v.push(c);
+                    }
+                }
+            }
             // A number the source names may be a code point it compares with.
             for c in &opts.consts {
                 for n in [*c, c - 1, c + 1] {
@@ -768,6 +866,220 @@ fn nudge(ty: &Ty, v: &Value, rng: &mut Rng, opts: &Options) -> Value {
     }
 }
 
+fn bytes(w: &str) -> Value {
+    Value::Array(w.bytes().map(|b| int_value(b.into())).collect())
+}
+
+/// One of the inputs with a few changes at once: larger ones than `perturb`'s, for a search that keeps what
+/// got somewhere.
+pub fn grow(
+    sig: &Signature,
+    kept: &[Vec<Value>],
+    from: usize,
+    rng: &mut Rng,
+    opts: &Options,
+) -> Vec<Value> {
+    let mut args = kept[from].clone();
+    let n = sig.params.len() as u64;
+    let changes = 1 << rng.below(3);
+    for _ in 0..changes {
+        let i = rng.below(n) as usize;
+        let other = &kept[rng.below(kept.len() as u64) as usize];
+        // Two arguments of a type may have to agree, or an argument may come from another input.
+        let j = rng.below(n) as usize;
+        args[i] = match rng.below(10) {
+            0 if i != j && sig.params[i].ty.owned() == sig.params[j].ty.owned() => args[j].clone(),
+            1 => other[i].clone(),
+            _ => change(&sig.params[i].ty, &args[i], &other[i], rng, opts),
+        };
+    }
+    args
+}
+
+/// A text to put into another: one that the source names, or a number that it names or that is too large
+/// for some type.
+fn word(rng: &mut Rng, opts: &Options) -> String {
+    const LARGE: [&str; 5] = ["256", "65536", "2147483648", "9223372036854775808", "-1"];
+    let n = (opts.words.len() + opts.consts.len()) as u64;
+    if n == 0 || rng.chance(20) {
+        return if rng.chance(50) {
+            LARGE[rng.below(LARGE.len() as u64) as usize].into()
+        } else {
+            rng.below(100).to_string()
+        };
+    }
+    let i = rng.below(n) as usize;
+    match opts.words.get(i) {
+        Some(w) => w.clone(),
+        None => opts.consts[i - opts.words.len()].to_string(),
+    }
+}
+
+/// The text with one of the numbers in it written over by another, if it has any.
+fn renumbered(text: &[u8], rng: &mut Rng, opts: &Options) -> Option<Vec<u8>> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (i, c) in text.iter().enumerate() {
+        match runs.last_mut() {
+            _ if !c.is_ascii_digit() => {}
+            Some((_, end)) if *end == i => *end = i + 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
+    let (start, end) = *runs.get(rng.below(runs.len() as u64) as usize)?;
+    let old: i128 = std::str::from_utf8(&text[start..end])
+        .ok()?
+        .parse()
+        .unwrap_or(0);
+    let new = match rng.below(4) {
+        0 => old.saturating_add(1),
+        1 => old.saturating_sub(1),
+        2 if !opts.consts.is_empty() => {
+            opts.consts[rng.below(opts.consts.len() as u64) as usize] + rng.range(-1, 1)
+        }
+        _ => 1 << rng.below(70),
+    };
+    let mut out = text[..start].to_vec();
+    out.extend(new.to_string().bytes());
+    out.extend(&text[end..]);
+    Some(out)
+}
+
+/// The longest list or text that `change` makes.
+const GROWN: usize = 300;
+
+fn change(ty: &Ty, v: &Value, other: &Value, rng: &mut Rng, opts: &Options) -> Value {
+    match (ty, v) {
+        (Ty::Ref(t) | Ty::Var { stands: t, .. }, v) => change(t, v, other, rng, opts),
+        (Ty::Option(t), v) if !v.is_null() && rng.chance(90) => {
+            let other = if other.is_null() { v } else { other };
+            change(t, v, other, rng, opts)
+        }
+        (Ty::Int(k), Value::Number(n)) => {
+            let x: i128 = n.to_string().parse().unwrap_or(0);
+            let y = match rng.below(5) {
+                0 => x + rng.range(-16, 16),
+                1 => x * 2,
+                2 => x / 2,
+                3 => x ^ (1 << rng.below(16)),
+                _ => return one_of(edge_values(ty, opts), rng).unwrap_or(v.clone()),
+            };
+            int_value(y.clamp(k.min(), k.max()))
+        }
+        (Ty::Str { .. }, Value::String(s)) => {
+            if let Some(new) = rng
+                .chance(20)
+                .then(|| renumbered(s.as_bytes(), rng, opts))
+                .flatten()
+            {
+                return Value::String(String::from_utf8_lossy(&new).into_owned());
+            }
+            let items: Vec<char> = s.chars().collect();
+            let others: Vec<char> = other.as_str().unwrap_or("").chars().collect();
+            let word: Vec<char> = match rng.below(4) {
+                0 => vec![random_char(rng)],
+                1 => vec![(b' ' + rng.below(95) as u8) as char],
+                _ => word(rng, opts).chars().collect(),
+            };
+            Value::String(rearranged(items, others, word, rng).into_iter().collect())
+        }
+        (Ty::List { elem, .. }, Value::Array(items)) => {
+            if **elem == Ty::Int(IntKind::U8) && rng.chance(20) {
+                let text: Vec<u8> = items
+                    .iter()
+                    .filter_map(|b| b.as_u64()?.try_into().ok())
+                    .collect();
+                if let Some(new) = renumbered(&text, rng, opts) {
+                    return Value::Array(new.iter().map(|b| int_value((*b).into())).collect());
+                }
+            }
+            if !items.is_empty() && rng.chance(30) {
+                let mut items = items.clone();
+                let i = rng.below(items.len() as u64) as usize;
+                let with = items[rng.below(items.len() as u64) as usize].clone();
+                items[i] = change(elem, &items[i], &with, rng, opts);
+                return Value::Array(items);
+            }
+            let others = other.as_array().cloned().unwrap_or_default();
+            let new = match rng.below(4) {
+                0 => vec![random_value(elem, rng, opts)],
+                1 | 2 if **elem == Ty::Int(IntKind::U8) => match bytes(&word(rng, opts)) {
+                    Value::Array(v) => v,
+                    _ => vec![],
+                },
+                _ => one_of(edge_values(elem, opts), rng).into_iter().collect(),
+            };
+            Value::Array(rearranged(items.clone(), others, new, rng))
+        }
+        (Ty::Array { elem, .. }, Value::Array(items)) if !items.is_empty() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            let with = items[rng.below(items.len() as u64) as usize].clone();
+            items[i] = change(elem, &items[i], &with, rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Tuple(ts), Value::Array(items)) if items.len() == ts.len() => {
+            let mut items = items.clone();
+            let i = rng.below(items.len() as u64) as usize;
+            let with = other.get(i).unwrap_or(&items[i]).clone();
+            items[i] = change(&ts[i], &items[i], &with, rng, opts);
+            Value::Array(items)
+        }
+        (Ty::Struct { fields, .. }, Value::Object(map)) if !fields.is_empty() => {
+            let mut map = map.clone();
+            let (f, t) = &fields[rng.below(fields.len() as u64) as usize];
+            let old = map.get(f).cloned().unwrap_or(Value::Null);
+            let with = other.get(f).unwrap_or(&old).clone();
+            map.insert(f.clone(), change(t, &old, &with, rng, opts));
+            Value::Object(map)
+        }
+        _ if rng.chance(50) => one_of(edge_values(ty, opts), rng).unwrap_or(v.clone()),
+        _ => random_value(ty, rng, opts),
+    }
+}
+
+fn one_of(mut from: Vec<Value>, rng: &mut Rng) -> Option<Value> {
+    (!from.is_empty()).then(|| from.swap_remove(rng.below(from.len() as u64) as usize))
+}
+
+/// The items with a piece put in, taken out, written over or repeated, or with a piece of the others.
+fn rearranged<T: Clone>(
+    mut items: Vec<T>,
+    others: Vec<T>,
+    mut new: Vec<T>,
+    rng: &mut Rng,
+) -> Vec<T> {
+    if rng.chance(10) {
+        let times = 2 + rng.below(30) as usize;
+        new = vec![new; times].concat();
+    }
+    let n = items.len();
+    let at = rng.below(n as u64 + 1) as usize;
+    let end = at + rng.below((n - at) as u64 + 1) as usize;
+    match rng.below(8) {
+        0 | 1 | 7 => {
+            items.splice(at..at, new);
+        }
+        2 => {
+            let over = (at + new.len()).min(n);
+            items.splice(at..over, new);
+        }
+        3 => {
+            items.drain(at..end);
+        }
+        4 => {
+            let piece = items[at..end].to_vec();
+            items.splice(at..at, piece);
+        }
+        5 => items = [items.clone(), items].concat(),
+        _ => {
+            let from = rng.below(others.len() as u64 + 1) as usize;
+            items.splice(at..end, others[from..].to_vec());
+        }
+    }
+    items.truncate(GROWN);
+    items
+}
+
 /// Smaller values of the type, smallest first, to find the plainest input that still does something.
 pub fn smaller(ty: &Ty, v: &Value) -> Vec<Value> {
     // A few elements of a long list are enough for one step.
@@ -776,6 +1088,10 @@ pub fn smaller(ty: &Ty, v: &Value) -> Vec<Value> {
         let mut cuts = vec![(0, n)];
         if n > 1 {
             cuts.extend([(n / 2, n), (0, n / 2)]);
+        }
+        if n > EACH {
+            let piece = n.div_ceil(8);
+            cuts.extend((0..n).step_by(piece).map(|i| (i, (i + piece).min(n))));
         }
         cuts.extend((0..n.min(EACH)).map(|i| (i, i + 1)));
         cuts
@@ -1386,6 +1702,7 @@ pub fn program_perturb(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn source_integers_join_the_edges() {
@@ -1411,6 +1728,41 @@ x = 3.25 + t1 + 1e9 + 0o17 + 1_000u32 + '\u{DFFF}' + 0x80 // 0x80 again
         }
         let e = edge_values(&Ty::Int(IntKind::U8), &opts);
         assert!(!e.contains(&int_value(0xD800)));
+    }
+
+    #[test]
+    fn source_words_join_the_edges() {
+        let src = "// \"not this\"\nif s == \"key=\" || c == 'x' || t == \"a\\n\" {\n";
+        assert_eq!(source_words(src, true), ["key=", "x", "a\n"]);
+        let opts = Options {
+            words: source_words(src, true),
+            ..Options::default()
+        };
+        let text = edge_values(&Ty::Str { borrowed: true }, &opts);
+        assert!(text.contains(&json!("key=")), "{text:?}");
+    }
+
+    #[test]
+    fn grown_inputs_keep_their_types_and_change_a_number() {
+        let sig = Signature::parse("fn f(s: &str, b: &[u8], n: i8) -> u8").unwrap();
+        let opts = Options::default();
+        let kept = [
+            vec![json!("a=9;"), json!([1, 2]), json!(127)],
+            vec![json!("\u{e9}"), json!([]), json!(-128)],
+        ];
+        let mut rng = Rng::new(3);
+        for i in 0..2000 {
+            let args = grow(&sig, &kept, i % 2, &mut rng, &opts);
+            assert!(args[0].is_string());
+            let bytes = args[1].as_array().unwrap();
+            assert!(bytes.iter().all(|b| b.as_u64().is_some_and(|b| b < 256)));
+            assert!(i8::try_from(args[2].as_i64().unwrap()).is_ok());
+        }
+        let numbers: HashSet<Vec<u8>> = (0..200)
+            .filter_map(|_| renumbered(b"a=9;", &mut rng, &opts))
+            .collect();
+        assert!(numbers.contains(b"a=10;".as_slice()) && numbers.contains(b"a=8;".as_slice()));
+        assert_eq!(renumbered(b"none", &mut rng, &opts), None);
     }
 
     #[test]

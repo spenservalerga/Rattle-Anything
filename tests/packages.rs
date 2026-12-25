@@ -55,6 +55,17 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// Bridges `function` of `src/FILE`, records it with `inputs`, and gives the answers. Nothing in
 /// `src/` may change.
 fn answers(dir: &Path, file: &str, function: &str, more: &[&str], inputs: &[Value]) -> Vec<Value> {
+    recorded(dir, file, function, more, inputs).0
+}
+
+/// The answers, and what `record` said.
+fn recorded(
+    dir: &Path,
+    file: &str,
+    function: &str,
+    more: &[&str],
+    inputs: &[Value],
+) -> (Vec<Value>, String) {
     let before = snapshot(&dir.join("src"));
     let out = format!("port-{}", function.replace('.', "-"));
     let from = format!("src/{file}");
@@ -80,13 +91,14 @@ fn answers(dir: &Path, file: &str, function: &str, more: &[&str], inputs: &[Valu
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    inputs
+    let answers = inputs
         .iter()
         .map(|i| {
             let c = cases.iter().find(|c| c["args"] == *i);
             c.unwrap_or_else(|| panic!("{i} wasn't recorded"))["expect"]["ok"].clone()
         })
-        .collect()
+        .collect();
+    (answers, text)
 }
 
 #[test]
@@ -208,6 +220,7 @@ fn a_go_file_records_in_its_package() {
         let (status, text) = run(&inside, &["record", "p", "--cases", "30"]);
         assert_eq!(status, Some(0), "{text}");
         assert_eq!(before, snapshot(&dir.join("src")));
+        assert!(text.contains("reach every line"), "{text}");
         let cases = std::fs::read_to_string(inside.join("p/.rattle-anything/cases.jsonl")).unwrap();
         for c in cases
             .lines()
@@ -264,8 +277,11 @@ fn a_rust_file_records_in_its_crate() {
         ],
     );
     let file = "a/src/deep/inner.rs";
-    let got = answers(dir, file, "third", &["--level", "safe"], &[json!([99])]);
+    let (got, text) = recorded(dir, file, "third", &["--level", "safe"], &[json!([99])]);
     assert_eq!(got, [json!(33)]);
+    if has("objdump", "--version") {
+        assert!(text.contains("reach every line"), "{text}");
+    }
     // The copy is public, whatever the original was.
     let port = std::fs::read_to_string(dir.join("port-third/src/lib.rs")).unwrap();
     assert!(port.contains("\npub fn third(x: u8) -> u8 {"), "{port}");

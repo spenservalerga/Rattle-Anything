@@ -960,6 +960,7 @@ def keywords(fn, n):
 
 # With `rattle-anything bugs`, each case also gets notes on what its answer doesn't show.
 WATCH = os.environ.get("RATTLE_ANYTHING_WATCH")
+FOLLOW = os.environ.get("RATTLE_ANYTHING_FOLLOW")
 
 def note(cid, text):
     emit(cid, "note", text.encode("utf-8", "replace").hex())
@@ -987,6 +988,98 @@ def note_changed(cid, types, before, args):
         if not t.get("mut") and before[i] is not None and held(t, args[i]) != before[i]:
             note(cid, "changed||%d" % i)
 
+class Trace:
+    """Which lines of the original a case steps through. A case that takes many steps is followed for the
+    first of them, so that it doesn't take many times as long, and for fewer once many cases did. After those,
+    Python 3.12 and later still tell each line once."""
+    MOST, FEWER, MANY = 20000, 2000, 2000000
+    TOOL = 4
+
+    def __init__(self, path):
+        self.path = os.path.abspath(path)
+        self.known, self.new, self.steps, self.left = set(), [], {}, 0
+        self.files = {}
+        self.all = 0
+        self.once = None
+        if hasattr(sys, "monitoring"):
+            try:
+                sys.monitoring.use_tool_id(self.TOOL, "rattle-anything")
+                self.once = sys.monitoring
+            except ValueError:
+                pass
+
+    def line(self, code, n):
+        if self.ours(code.co_filename):
+            self.steps.setdefault((0, n), 1)
+            if code not in self.known:
+                self.known.add(code)
+                self.new.append(",".join(map(str, sorted(self.lines(code)))))
+        return self.once.DISABLE
+
+    def ours(self, name):
+        if name not in self.files:
+            self.files[name] = os.path.abspath(name) == self.path
+        return self.files[name]
+
+    def lines(self, code):
+        import dis
+        out = {n for _, n in dis.findlinestarts(code) if n}
+        # The line with the `def` has code of its own, which isn't a step.
+        if len(out) > 1:
+            out.discard(code.co_firstlineno)
+        for c in code.co_consts:
+            if hasattr(c, "co_code"):
+                out |= self.lines(c)
+        return out
+
+    def step(self, a, b):
+        self.steps[a, b] = self.steps.get((a, b), 0) + 1
+        self.left -= 1
+        if self.left <= 0:
+            sys.settrace(None)
+            if self.once:
+                event = self.once.events.LINE
+                self.once.register_callback(self.TOOL, event, self.line)
+                self.once.set_events(self.TOOL, event)
+        return self.left > 0
+
+    def call(self, frame, event, arg):
+        code = frame.f_code
+        if self.left <= 0 or event != "call" or not self.ours(code.co_filename):
+            return None
+        if code not in self.known:
+            self.known.add(code)
+            self.new.append(",".join(map(str, sorted(self.lines(code)))))
+        last = [code.co_firstlineno]
+        self.step(0, last[0])
+        def local(frame, event, arg):
+            if event == "line":
+                on = self.step(last[0], frame.f_lineno)
+                last[0] = frame.f_lineno
+                return local if on else None
+            return local
+        return local
+
+    def run(self, cid, fn, args, named):
+        most = self.MOST if self.all < self.MANY else self.FEWER
+        self.steps, self.new, self.left = {}, [], most
+        old = sys.gettrace()
+        sys.settrace(self.call)
+        try:
+            return fn(*args, **named)
+        finally:
+            sys.settrace(old)
+            if self.left <= 0:
+                if self.once:
+                    self.once.set_events(self.TOOL, 0)
+                    self.once.restart_events()
+                else:
+                    note(cid, "cut|")
+            self.all += most - self.left
+            for lines in self.new:
+                note(cid, "function|" + lines)
+            note(cid, "went|" + " ".join("%d>%d:%d" % (a, b, n) for (a, b), n in self.steps.items()))
+
 def main():
     types = json.loads(sys.argv[1])
     ret = json.loads(sys.argv[2])
@@ -1008,6 +1101,7 @@ def main():
         fn = getattr(fn, part)
     byte_args = bytes_hints(fn, len(types))
     named = keywords(fn, len(types))
+    trace = Trace(path)
     emit("ready", "", "")
     for line in sys.stdin:
         line = line.rstrip("\n")
@@ -1019,7 +1113,9 @@ def main():
         args = [b(a) if b and a is not None else a for a, b in zip(args, byte_args)]
         before = [held(t, a) for t, a in zip(types, args)] if WATCH else None
         try:
-            r = fn(*[a for i, a in enumerate(args) if i not in named], **{k: args[i] for i, k in named.items()})
+            placed = [a for i, a in enumerate(args) if i not in named]
+            by_name = {k: args[i] for i, k in named.items()}
+            r = trace.run(cid, fn, placed, by_name) if FOLLOW else fn(*placed, **by_name)
             if WATCH:
                 note_changed(cid, types, before, args)
         except Exception as e:
@@ -1305,6 +1401,83 @@ function noteChanged(id, before, args) {
     if (!t.mut && before[i] !== undefined && held(t, args[i]) !== before[i]) note(id, `changed||${i}`);
   });
 }
+// Which pieces of the original each case runs, as V8 counts them.
+async function follow() {
+  const inspector = await import("node:inspector");
+  const s = new inspector.Session();
+  s.connect();
+  const post = (method, params) => {
+    let out;
+    s.post(method, params, (e, r) => {
+      if (e) throw e;
+      out = r;
+    });
+    return out;
+  };
+  post("Debugger.enable");
+  post("Profiler.enable");
+  post("Profiler.startPreciseCoverage", { callCount: true, detailed: true });
+  const url = pathToFileURL(path).href;
+  // The functions seen so far, by script: one that never ran is reported only once.
+  const known = new Map();
+  let told, size;
+  const take = () => {
+    const now = new Map();
+    for (const r of post("Profiler.takePreciseCoverage").result) {
+      if (r.url.split("?")[0] !== url && r.url !== path) continue;
+      for (const f of r.functions) {
+        const [a, b] = [f.ranges[0].startOffset, f.ranges[0].endOffset];
+        // The whole file is no function.
+        if (a === 0 && f.functionName === "") continue;
+        const key = `${r.scriptId} ${a} ${b}`;
+        known.set(key, { script: r.scriptId, a, b });
+        if (f.ranges[0].count > 0) now.set(key, f.ranges);
+      }
+    }
+    return now;
+  };
+  take();
+  // The original's line for each line of the text that runs, which can differ once its types are gone.
+  const describe = (script) => {
+    const text = post("Debugger.getScriptSource", { scriptId: script }).scriptSource;
+    size = text.length;
+    const lines = text.split("\n");
+    const at = /\/\/# sourceMappingURL=data:application\/json;base64,([\w+/=]+)\s*$/.exec(text);
+    let map;
+    if (at) map = new Module.SourceMap(JSON.parse(Buffer.from(at[1], "base64").toString("utf8")));
+    const numbers = lines.map((l, i) => {
+      if (!map) return i + 1;
+      const e = map.findEntry(i, l.length - l.trimStart().length);
+      return e.originalLine === undefined ? 0 : e.originalLine + 1;
+    });
+    return `script|${numbers.join(" ")}|${text}`;
+  };
+  return (id) => {
+    const now = take();
+    if (!now.size) return;
+    const script = [...now.keys()][0].split(" ")[0];
+    if (told !== script) note(id, describe((told = script)));
+    const mine = [...known].filter(([, f]) => f.script === script).sort(([, f], [, g]) => f.a - g.a || g.b - f.b);
+    // How often each character ran, and -1 outside of the functions entered.
+    const times = new Int32Array(size).fill(-1);
+    const entered = [];
+    for (const [key, f] of mine) {
+      const ranges = now.get(key);
+      if (ranges) {
+        entered.push(`${f.a}-${f.b}`);
+        for (const r of ranges) times.fill(r.count, r.startOffset, r.endOffset);
+      } else if (times[f.a] >= 0) times.fill(0, f.a, f.b);
+    }
+    const pieces = [];
+    for (let i = 0; i < size; ) {
+      const from = i;
+      while (i < size && times[i] === times[from]) i++;
+      if (times[from] > 0) pieces.push(`${from}-${i}:${times[from]}`);
+    }
+    note(id, `ran|${pieces.join(" ")}|${entered.join(" ")}`);
+  };
+}
+const followed = process.env.RATTLE_ANYTHING_FOLLOW ? await follow() : () => {};
 emit("ready", "", "");
 const rl = createInterface({ input: process.stdin, terminal: false });
 for await (const line of rl) {
@@ -1322,8 +1495,10 @@ for await (const line of rl) {
   let r;
   try {
     r = fn(...args);
+    followed(id);
     if (watch) noteChanged(id, before, args);
   } catch (e) {
+    followed(id);
     if (watch) {
       noteChanged(id, before, args);
       if (ret.k !== "res") notePlace(id, e);

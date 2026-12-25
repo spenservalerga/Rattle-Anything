@@ -147,6 +147,10 @@ a preview result as verified.
   `bugs` before you write the port, and show the user what it found: a number that wrapped around, a read past the
   end of a list, an endless loop. They decide whether to fix the original and record again, to keep what it does,
   or to leave the input out. Don't fix the original on your own. Finding nothing doesn't prove that it's right.
+  If there is a second implementation, `bugs DIR --against FILE[:FUNCTION]` lists where the two differ.
+- **Read what the inputs don't reach.** `record` and `bugs` list the original's lines that no input ran, and the
+  recording says nothing about those. Work out from the source what gets there and add it with `--inputs FILE`, or tell
+  the user that nothing can.
 - **Write the contract in plain words too.** Put a `//` comment right above each clause, and a `--` comment above
   each definition in `specs/`, that says what it means to someone who can't read AnTT: what they can count on,
   not the notation read aloud. Say what surprises, such as an answer for an empty list. Nothing checks these

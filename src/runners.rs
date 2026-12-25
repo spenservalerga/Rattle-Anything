@@ -3,6 +3,7 @@
 
 use crate::harness;
 use crate::project::Project;
+use crate::reach::{self, Map, Places};
 use crate::runner::Harness;
 use crate::sig::Signature;
 use crate::source;
@@ -42,14 +43,26 @@ fn types_json(sig: &Signature) -> (String, String) {
 }
 
 pub fn original(project: &Project) -> Result<Harness> {
-    let mut h = original_harness(project)?;
+    let mut h = original_harness(project, &project.state().join("harness"))?;
     h.impatient = true;
     Ok(h)
 }
 
-/// The original again, now telling what its answers don't show, as notes. The second value is what that
-/// can't see, for a person.
-pub fn watched(project: &Project) -> Result<(Harness, String)> {
+/// Set for a watched harness that should also say which lines each case went through.
+pub const FOLLOW: &str = "RATTLE_ANYTHING_FOLLOW";
+
+/// The original again, now telling what its answers don't show, as notes.
+pub struct Watched {
+    pub harness: Harness,
+    /// What that can't see, for a person.
+    pub blind: String,
+    /// How it says which of its lines ran.
+    pub map: Map,
+    /// Where each line's code is, for a C original.
+    pub places: Places,
+}
+
+pub fn watched(project: &Project) -> Result<Watched> {
     let sig = project.sig()?;
     let o = &project.manifest.original;
     let dir = project.state().join("harness");
@@ -74,6 +87,8 @@ pub fn watched(project: &Project) -> Result<(Harness, String)> {
     }
     .to_string();
     let mut h = original(project)?;
+    let mut map = Map::None;
+    let mut places = Places::new();
     if let (true, Some(path)) = (built_in, path) {
         let path = std::fs::canonicalize(&path)?;
         let built = match o.lang.as_str() {
@@ -84,6 +99,8 @@ pub fn watched(project: &Project) -> Result<(Harness, String)> {
                 &dir.join(format!("original-c-{}-watched", sig.name)),
             )
             .map(|(bin, cc)| {
+                (map, places) =
+                    reach::blocks(&bin, "main", &path, None).unwrap_or((Map::Told, Places::new()));
                 (
                     bin,
                     if cc == "clang" {
@@ -93,14 +110,32 @@ pub fn watched(project: &Project) -> Result<(Harness, String)> {
                     },
                 )
             }),
-            "go" => crate::native::build_go(
+            "go" => {
+                let dir = dir.join(format!("original-go-{}-watched", sig.name));
+                crate::native::build_go(&sig, &o.function, &path, &dir, true).map(|bin| {
+                    let list = std::fs::read_to_string(dir.join("blocks")).unwrap_or_default();
+                    map = reach::go_blocks(&list, &path);
+                    (bin, "")
+                })
+            }
+            // Without it, the original runs as it is, and doesn't say which lines ran.
+            "rust" => rust_watched(
                 &sig,
                 &o.function,
                 &path,
-                &dir.join(format!("original-go-{}-watched", sig.name)),
-                true,
+                &dir.join(format!("original-rs-{}-watched", sig.name)),
             )
-            .map(|bin| (bin, "")),
+            .map(|(bin, blocks)| {
+                map = blocks;
+                (
+                    bin,
+                    "The original is built with overflow checks. In a release build, the same numbers wrap around with no panic.",
+                )
+            }),
+            "python" | "typescript" | "javascript" => {
+                map = Map::Told;
+                Err(anyhow::anyhow!(""))
+            }
             _ => Err(anyhow::anyhow!("")),
         };
         match built {
@@ -122,23 +157,115 @@ pub fn watched(project: &Project) -> Result<(Harness, String)> {
             Err(_) => {}
         }
     }
+    // Another program would look up the line for each report, which takes far longer than the case.
+    let asan = if places.is_empty() {
+        "detect_leaks=0:hard_rss_limit_mb=4096"
+    } else {
+        "detect_leaks=0:hard_rss_limit_mb=4096:symbolize=0"
+    };
     h.env = [
         ("RATTLE_ANYTHING_WATCH", "1"),
-        ("ASAN_OPTIONS", "detect_leaks=0:hard_rss_limit_mb=4096"),
+        ("ASAN_OPTIONS", asan),
         ("UBSAN_OPTIONS", "print_stacktrace=0"),
     ]
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .to_vec();
-    Ok((h, blind))
+    Ok(Watched {
+        harness: h,
+        blind,
+        map,
+        places,
+    })
 }
 
-fn original_harness(project: &Project) -> Result<Harness> {
+/// How a Rust original is built so that it counts which of its blocks run.
+pub const RUST_COVER: &[&str] = &[
+    "-g",
+    "-Cpasses=sancov-module",
+    "-Cllvm-args=-sanitizer-coverage-level=3",
+    "-Cllvm-args=-sanitizer-coverage-inline-8bit-counters",
+    "-Cllvm-args=-sanitizer-coverage-pc-table",
+    "-Cllvm-args=-sanitizer-coverage-prune-blocks=0",
+];
+
+const RUST_WENT: &str = include_str!("watch/cover.rs");
+
+fn rust_watched(
+    sig: &Signature,
+    function: &str,
+    path: &Path,
+    dir: &Path,
+) -> Result<(PathBuf, Map)> {
+    let bin = std::fs::canonicalize(build_rust_original(sig, function, path, dir, true)?)?;
+    // It says where its blocks are, and the disassembly says which lines those have.
+    let out = Command::new(&bin)
+        .env("RATTLE_ANYTHING_BLOCKS", "1")
+        .output()?;
+    let starts: Vec<u64> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| u64::from_str_radix(l, 16).ok())
+        .collect();
+    let dir = std::fs::canonicalize(dir)?;
+    let copy = [
+        Some(dir.join("original.rs")),
+        crate::package::copy_of(path, &dir),
+    ];
+    let map = copy
+        .iter()
+        .flatten()
+        .filter(|p| p.is_file())
+        .find_map(|p| reach::blocks(&bin, "rattle_anything_base", p, Some(&starts)))
+        .map_or(Map::Told, |(map, _)| map);
+    Ok((bin, map))
+}
+
+/// A second implementation of what the original does: `FILE`, `FILE:FUNCTION` or `cmd:COMMAND`.
+pub fn second(project: &Project, given: &str) -> Result<Harness> {
+    let mut other = project.clone();
+    let o = &mut other.manifest.original;
+    if let Some(cmd) = given.strip_prefix("cmd:") {
+        let words: Vec<String> = cmd.split_whitespace().map(String::from).collect();
+        o.path = None;
+        if o.program.is_some() {
+            o.program = Some(words);
+        } else {
+            o.cmd = Some(words);
+        }
+    } else {
+        let (file, function) = match given.rsplit_once(':') {
+            // Not the colon of `C:\a.c`.
+            Some((f, name)) if !name.contains(['/', '\\']) && !Path::new(given).exists() => {
+                (f, Some(name))
+            }
+            _ => (given, None),
+        };
+        let path = std::fs::canonicalize(file)
+            .with_context(|| format!("the second implementation {file} is missing"))?;
+        if o.program.is_some() {
+            o.program = Some(crate::program::command_for(&path)?);
+        } else {
+            o.lang = crate::scaffold::detect_lang(&path)
+                .with_context(|| format!("can't tell the language of {file}. Give a command that speaks the wire format instead: `--against \"cmd:...\"`"))?
+                .to_string();
+            o.cmd = None;
+            if let Some(name) = function {
+                o.function = name.to_string();
+            }
+        }
+        o.path = Some(path.display().to_string());
+    }
+    let dir = project.state().join("harness").join("second");
+    let mut h = original_harness(&other, &dir).context("running the second implementation")?;
+    h.impatient = true;
+    Ok(h)
+}
+
+fn original_harness(project: &Project, dir: &Path) -> Result<Harness> {
     let sig = project.sig()?;
     let o = &project.manifest.original;
-    let dir = project.state().join("harness");
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(dir)?;
     if let Some(words) = &o.program {
-        return program_original(project, words);
+        return program_original(project, words, dir);
     }
     if let Some(cmd) = &o.cmd {
         let (program, args) = cmd.split_first().context("empty original command")?;
@@ -197,6 +324,7 @@ fn original_harness(project: &Project) -> Result<Harness> {
                 &o.function,
                 &path,
                 &dir.join(format!("original-rs-{}", sig.name)),
+                false,
             )?;
             Ok(Harness::new(bin.display().to_string(), vec![]))
         }
@@ -227,7 +355,7 @@ fn original_harness(project: &Project) -> Result<Harness> {
 }
 
 /// A whole program as the original: `program-harness` runs it once for each case.
-fn program_original(project: &Project, words: &[String]) -> Result<Harness> {
+fn program_original(project: &Project, words: &[String], dir: &Path) -> Result<Harness> {
     let mut cmd = Vec::new();
     for w in words {
         match w.as_str() {
@@ -238,10 +366,7 @@ fn program_original(project: &Project, words: &[String]) -> Result<Harness> {
                 let path = std::fs::canonicalize(&path)
                     .with_context(|| format!("the original {} is missing", path.display()))?;
                 if w == "{binary}" {
-                    let dir = project
-                        .state()
-                        .join("harness")
-                        .join(format!("original-bin-{}", project.manifest.unit));
+                    let dir = dir.join(format!("original-bin-{}", project.manifest.unit));
                     let bin = crate::program::build_rust(&path, &dir)?;
                     cmd.push(std::fs::canonicalize(&bin)?.display().to_string());
                 } else {
@@ -344,12 +469,14 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
     }
 }
 
-/// Compiles a Rust original with the same harness that the Rattle port uses.
+/// Compiles a Rust original with the same harness that the Rattle port uses. With `watch`, it notes which
+/// blocks each case went through.
 fn build_rust_original(
     sig: &Signature,
     function: &str,
     path: &Path,
     dir: &Path,
+    watch: bool,
 ) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let src = std::fs::read_to_string(path)?;
@@ -358,11 +485,27 @@ fn build_rust_original(
     let mut module = without_inner_attributes(&src);
     // The harness is a child module of the original's, so it can reach private functions,
     // methods and fields as they are.
-    let harness = match crate::objects::rust_shim(sig, function, &src) {
+    let mut harness = match crate::objects::rust_shim(sig, function, &src) {
         Some(shim) => harness::rust_calling(sig, crate::objects::CALLEE, "shim", &shim),
         None => harness::rust_calling(sig, &callee, "super", ""),
     }
     .replacen("\nfn main() {", "\npub fn main() {", 1);
+    if watch {
+        for (at, more) in [
+            ("\npub fn main() {\n", "    went::begin();\n"),
+            (
+                "        let id = read_u64(&mut p);\n",
+                "        went::start(id);\n",
+            ),
+            (
+                "        println!(\"{}\", out);\n",
+                "        went::tell();\n",
+            ),
+        ] {
+            harness = harness.replacen(at, &format!("{at}{more}"), 1);
+        }
+        harness.push_str(RUST_WENT);
+    }
     module.push_str(
         "\n\n#[allow(dead_code, unused_imports, clippy::all)]\npub mod rattle_anything_harness {\n",
     );
@@ -376,27 +519,31 @@ fn build_rust_original(
     }
     std::fs::write(dir.join("original.rs"), module)?;
     std::fs::write(dir.join("main.rs"), main)?;
-    let alone = rustc(
-        dir,
-        &[
-            "--edition",
-            "2021",
-            "-O",
-            "-A",
-            "warnings",
-            "-C",
-            "overflow-checks=on",
-            "main.rs",
-            "-o",
-            "original-bin",
-        ],
-    );
+    let mut args = vec![
+        "--edition",
+        "2021",
+        "-A",
+        "warnings",
+        "-C",
+        "overflow-checks=on",
+        "main.rs",
+        "-o",
+        "original-bin",
+    ];
+    if watch {
+        // Not optimized, so that each line stays where it is.
+        args.extend(["-C", "debug-assertions=off"]);
+        args.extend(RUST_COVER);
+    } else {
+        args.push("-O");
+    }
+    let alone = rustc(dir, &args);
     let Err(alone) = alone else {
         std::fs::write(dir.join("stamp"), stamp)?;
         return Ok(bin);
     };
     // It needs its crate: other modules, features or dependencies.
-    match crate::package::build_rust_in_crate(path, &harness, dir)
+    match crate::package::build_rust_in_crate(path, &harness, dir, watch)
         .context("compiling the Rust original in a copy of its crate")?
     {
         Some(bin) => Ok(bin),

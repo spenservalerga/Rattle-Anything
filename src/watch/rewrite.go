@@ -7,6 +7,9 @@
 //	go run rewrite.go DIR NAME FILE [NAME FILE]...
 //
 // Each FILE is rewritten in place. NAME is the original's path, for notes; DIR is its package's folder.
+//
+// Each piece of code without a branch also counts how often it runs. The file `blocks`, beside where this is
+// run, lists them: the number, the first and the last line, and the file and the function.
 package main
 
 import (
@@ -43,6 +46,11 @@ func fail(err error) {
 	os.Exit(1)
 }
 
+// Every block so far.
+var blocks []string
+
+const mostBlocks = 1 << 16
+
 func main() {
 	dir, args := os.Args[1], os.Args[2:]
 	fset := token.NewFileSet()
@@ -67,12 +75,19 @@ func main() {
 	// are left as they are.
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil), Error: func(error) {}, FakeImportC: true}
+	list, err := filepath.Abs("blocks")
+	if err != nil {
+		fail(err)
+	}
 	if err := os.Chdir(dir); err != nil {
 		fail(err)
 	}
 	conf.Check("original", fset, trees, info)
 	for _, f := range files {
 		rewrite(fset, info, f)
+	}
+	if err := os.WriteFile(list, []byte(strings.Join(blocks, "")), 0o644); err != nil {
+		fail(err)
 	}
 }
 
@@ -89,6 +104,39 @@ func integer(t types.Type) (ok, signed bool) {
 		return false, false
 	}
 	return true, b.Info()&types.IsUnsigned == 0
+}
+
+// The last line of a statement that belongs to what comes before it, and whether what follows it may not run
+// each time that it does.
+func straight(s ast.Stmt, line func(token.Pos) int) (int, bool) {
+	switch s := s.(type) {
+	case *ast.IfStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.ForStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.RangeStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.SwitchStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.TypeSwitchStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.SelectStmt:
+		return line(s.Body.Lbrace), true
+	case *ast.LabeledStmt:
+		last, _ := straight(s.Stmt, line)
+		return last, true
+	case *ast.BlockStmt:
+		return line(s.Lbrace), true
+	}
+	last := line(s.End())
+	// The body of a function that is written out here runs once it is called, if ever.
+	ast.Inspect(s, func(n ast.Node) bool {
+		if f, ok := n.(*ast.FuncLit); ok && line(f.Body.Lbrace) < last {
+			last = line(f.Body.Lbrace)
+		}
+		return true
+	})
+	return last, false
 }
 
 func rewrite(fset *token.FileSet, info *types.Info, f *file) {
@@ -144,8 +192,51 @@ func rewrite(fset *token.FileSet, info *types.Info, f *file) {
 		})
 		return ok
 	}
+	cases := map[*ast.BlockStmt]bool{}
+	function := ""
+	line := func(p token.Pos) int { return fset.Position(p).Line }
+	// Counts each run of statements that no branch parts.
+	count := func(list []ast.Stmt) {
+		for i := 0; i < len(list); {
+			first, last := list[i], line(list[i].Pos())
+			for branch := false; i < len(list) && !branch; i++ {
+				last, branch = straight(list[i], line)
+			}
+			if len(blocks) == mostBlocks {
+				return
+			}
+			at(first.Pos()).starts = append(at(first.Pos()).starts, fmt.Sprintf("raHit(%d); ", len(blocks)))
+			blocks = append(blocks, fmt.Sprintf("%d %d %d %s|%s\n", len(blocks), line(first.Pos()), last, f.name, function))
+		}
+	}
 	ast.Inspect(f.tree, func(n ast.Node) bool {
 		switch n := n.(type) {
+		case *ast.FuncDecl:
+			function = n.Name.Name
+			if n.Recv != nil && len(n.Recv.List) > 0 {
+				function = text(n.Recv.List[0].Type) + "." + function
+			}
+			function = strings.Join(strings.Fields(function), "")
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			// Their bodies hold cases, not statements.
+			var body *ast.BlockStmt
+			switch n := n.(type) {
+			case *ast.SwitchStmt:
+				body = n.Body
+			case *ast.TypeSwitchStmt:
+				body = n.Body
+			case *ast.SelectStmt:
+				body = n.Body
+			}
+			cases[body] = true
+		case *ast.BlockStmt:
+			if !cases[n] {
+				count(n.List)
+			}
+		case *ast.CaseClause:
+			count(n.Body)
+		case *ast.CommClause:
+			count(n.Body)
 		case *ast.BinaryExpr:
 			tv := info.Types[n]
 			name := named(n.Op, tv.Type)

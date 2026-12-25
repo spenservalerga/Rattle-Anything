@@ -34,6 +34,11 @@
 - **An image format, proved.** `examples/ports/qoi-rt` is a port of the C reference code of QOI, the "Quite OK Image"
   format. Rattle checked that every picture comes back exactly, whatever is in it, and that no file, however damaged, makes
   the reader crash or hang. `examples/qoi` converts pictures with it.
+- **A search for the inputs that matter.** `record` and `bugs` watch which lines of the original run, in all five languages,
+  and grow new inputs from those that get further, with words and numbers from the source. Both say which lines no input
+  reached. On Go's `html.UnescapeString`, 200 recorded inputs reached 20 of 78 lines before, and 74 now.
+  `record --no-search` leaves it out.
+- **`bugs --against FILE[:FUNCTION]`** runs a second implementation on every input too, and lists where the two differ.
 - C functions that return a list and give its length through a last parameter, `size_t *len`: `Option<Vec<T>>` in the port.
 - A Go `string` can be `&[u8]` in the port, and `Vec<u8>` as a result, since it can hold bytes that aren't UTF-8.
 - Lists of bytes are often text in the generated inputs, whole or damaged. Random bytes hardly ever had a character

@@ -645,20 +645,33 @@ const C_WATCH: &str = r#"
 #include <unistd.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
+void ra_cover_start(void);
+void ra_cover_on(int on);
+int ra_cover_next(uint32_t *k, char *text, size_t size);
+/* Without what a sanitizer does at each fork for programs with threads, which takes most of the time. */
+#if defined(__GLIBC_PREREQ)
+#if __GLIBC_PREREQ(2, 34)
+#define fork _Fork
+#endif
+#endif
 static int ra_child = 0;
 static int ra_done(void) { if (ra_child) { fflush(stdout); _exit(0); } return 0; }
 static int ra_parent(unsigned long long id) {
     int fd[2]; if (pipe(fd)) return 0;
-    fflush(stdout); pid_t pid = fork();
+    ra_cover_start(); fflush(stdout); pid_t pid = fork();
     if (pid == 0) {
         struct rlimit cpu = { 20, 20 }; setrlimit(RLIMIT_CPU, &cpu);
-        close(fd[0]); dup2(fd[1], 2); close(fd[1]); ra_child = 1; return 0;
+        close(fd[0]); dup2(fd[1], 2); close(fd[1]); ra_child = 1; ra_cover_on(1); return 0;
     }
     close(fd[1]); static char said[65536]; size_t n = 0; char more[4096]; ssize_t got;
     while ((got = read(fd[0], more, sizeof more)) > 0)
         for (ssize_t k = 0; k < got && n < sizeof said; k++) said[n++] = more[k];
     close(fd[0]); int status = 0; waitpid(pid, &status, 0);
     if (n) { printf("%llu\tnote\t", id); ra_put_hex("stderr|", 7); ra_put_hex(said, n); printf("\n"); }
+    char block[64]; uint32_t k = 0; int len;
+    printf("%llu\tnote\t", id); ra_put_hex("reach|", 6);
+    while ((len = ra_cover_next(&k, block, sizeof block)) > 0) ra_put_hex(block, (size_t)len);
+    printf("\n");
     if (!WIFEXITED(status) || WEXITSTATUS(status)) ra_fail(id, "err", "it died in the watched build");
     fflush(stdout); return 1;
 }
@@ -960,14 +973,22 @@ const SANITIZERS: [(&str, &[&str]); 2] = [
         "clang",
         &[
             "-fsanitize=address,undefined,float-cast-overflow,unsigned-integer-overflow,implicit-conversion",
-            "-g",
+            "-fsanitize-coverage=trace-pc,no-prune",
+            // With a later version, objdump names the wrong file for some lines.
+            "-gdwarf-4",
         ],
     ),
     (
         "cc",
-        &["-fsanitize=address,undefined,float-cast-overflow", "-g"],
+        &[
+            "-fsanitize=address,undefined,float-cast-overflow",
+            "-fsanitize-coverage=trace-pc",
+            "-gdwarf-4",
+        ],
     ),
 ];
+
+const C_COVER: &str = include_str!("watch/cover.c");
 
 /// The harness built with the sanitizers of a C compiler, and the name of the compiler.
 pub fn build_c_watched(
@@ -984,13 +1005,28 @@ pub fn build_c_watched(
         let dir = dir.join(cc);
         std::fs::create_dir_all(&dir)?;
         // A compiler can lack the sanitizers' libraries, which shows when it links or when the program starts.
-        let probe = dir.join("probe.c");
+        let (probe, cover) = (dir.join("probe.c"), dir.join("cover.c"));
         std::fs::write(&probe, "int main(void) { return 0; }\n")?;
+        std::fs::write(&cover, C_COVER)?;
         let bin = dir.join("probe");
-        let built = run_compiler(
-            Command::new(cc).args(flags).arg("-o").arg(&bin).arg(&probe),
+        let hook = run_compiler(
+            Command::new(cc)
+                .args(["-O1", "-w", "-c", "-o"])
+                .arg(dir.join("cover.o"))
+                .arg(&cover),
             cc,
         );
+        let built = hook.and_then(|()| {
+            run_compiler(
+                Command::new(cc)
+                    .args(flags)
+                    .arg("-o")
+                    .arg(&bin)
+                    .arg(&probe)
+                    .arg(dir.join("cover.o")),
+                cc,
+            )
+        });
         let starts = built.and_then(|()| run_compiler(&mut Command::new(&bin), "a sanitizer"));
         match starts.and_then(|()| build_c_with(sig, function, path, &dir, true)) {
             Ok(bin) => return Ok((bin, cc)),
@@ -1011,7 +1047,8 @@ fn build_c_with(
     let source = std::fs::read_to_string(path)?;
     let proto = c_proto(&c_text(path, &source, function), function)?;
     let main = c_harness(sig, function, &proto, path, watch)?;
-    let stamp = crate::gate::hash(&format!("{main}\n{source}"));
+    let how = if watch { C_COVER } else { "" };
+    let stamp = crate::gate::hash(&format!("{main}\n{source}\n{how}"));
     let bin = dir.join("harness");
     if bin.exists() && std::fs::read_to_string(dir.join("stamp")).is_ok_and(|s| s == stamp) {
         return Ok(bin);
@@ -1025,12 +1062,14 @@ fn build_c_with(
     let build = |more: &[&str]| {
         run_compiler(
             Command::new(cc)
-                .args(["-O1", "-w"])
+                // Watched, each line keeps code of its own.
+                .args([if watch { "-O0" } else { "-O1" }, "-w"])
                 .args(sanitize)
                 .args(more)
                 .arg("-o")
                 .arg(&bin)
                 .arg(dir.join("harness.c"))
+                .args(watch.then(|| dir.join("cover.o")))
                 .arg("-lm"),
             cc,
         )
@@ -1763,6 +1802,11 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto, watch: bool)
     s.push_str(GO_RUNTIME);
     if watch {
         s = s.replacen("\t\"os\"\n", "\t\"os\"\n\t\"runtime\"\n", 1);
+        s = s.replacen(
+            "\t\"strings\"\n",
+            "\t\"strings\"\n\t\"sync\"\n\t\"sync/atomic\"\n",
+            1,
+        );
         s.push_str(GO_WATCH);
     }
     s.push_str("\nfunc raCase(p *raIn) (answer string) {\n\tdefer func() {\n\t\tif r := recover(); r != nil {\n");
@@ -1895,7 +1939,7 @@ pub fn go_harness(sig: &Signature, function: &str, proto: &GoProto, watch: bool)
          \t\t\tp := &raIn{s: line}\n\t\t\tid := p.digits()\n",
     );
     s.push_str(if watch {
-        "\t\t\traNotes, raSeen = nil, map[string]bool{}\n\t\t\tanswer := raCase(p)\n\t\t\tfor _, n := range raNotes {\n\
+        "\t\t\traNotes, raSeen = nil, map[string]bool{}\n\t\t\traStart()\n\t\t\tanswer := raCase(p)\n\t\t\traWent()\n\t\t\tfor _, n := range raNotes {\n\
          \t\t\t\tfmt.Fprintf(out, \"%s\\tnote\\t%s\\n\", id, raHex(n))\n\t\t\t}\n\t\t\tfmt.Fprintf(out, \"%s\\t%s\\n\", id, answer)\n"
     } else {
         "\t\t\tfmt.Fprintf(out, \"%s\\t%s\\n\", id, raCase(p))\n"

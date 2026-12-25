@@ -287,7 +287,12 @@ turns those warnings into checks:
   reads and writes outside an array and other undefined behavior, through the compiler's sanitizers, and in Go
   numbers that wrap around, in a rewritten copy. Each comes with its line and the smallest input found. You decide
   whether to fix the original, keep what it does or leave the input out. `contract review` shows what it found on
-  the recorded inputs. It only sees what its inputs reach, so finding nothing doesn't prove that the original is right.
+  the recorded inputs.
+- **What the inputs reach.** `record` and `bugs` watch which lines of the original run, keep the inputs that reach new
+  ones, and grow more from those, with words and numbers from the source. That finds a bug behind a check that no random
+  input passes. Both say which lines were never reached, so you know what the recording is silent about. With
+  `bugs --against FILE` each input also goes through a second implementation, in any of the five languages, and any
+  difference is listed. A line that ran isn't a line that is right, so finding nothing still proves nothing.
 - **Contract review.** `contract review` is a page to read before you lock, on a phone if need be. It has plain
   words for each clause, which whoever wrote the contract writes above it, and it says which clauses have none.
   Nothing checks those words, so next to them are the notation, what the original really answered to a few
@@ -392,8 +397,8 @@ the parts that matter.
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
-| `record [DIR] [--inputs FILE] [--unit U] [--args A]` | Runs the original on generated inputs, plus real ones from a JSONL file. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
-| `bugs [DIR] [--cases N] [--inputs FILE] [--unit U]` | Where the original itself goes wrong, with the smallest input for each: what a port would copy unless you decide otherwise. |
+| `record [DIR] [--inputs FILE] [--unit U] [--args A] [--no-search]` | Runs the original on generated inputs, plus real ones from a JSONL file, and searches for inputs that reach more of its lines. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
+| `bugs [DIR] [--cases N] [--inputs FILE] [--unit U] [--against FILE[:FN]]` | Where the original itself goes wrong, with the smallest input for each: what a port would copy unless you decide otherwise. `--against` compares it with a second implementation too. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
 | `lint [DIR]` | Rattle traps in the port, specs and BUILD file. |
 | `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
@@ -622,6 +627,8 @@ Version 0.9. What has been run:
   Go's `math/bits`.
 - `bugs`, on 27 small originals in the five languages, most with a planted bug, and on functions of Go's and
   Python's standard libraries. It missed one planted bug, a read of memory that C never set.
+- The search for inputs, on Go's `html.UnescapeString`: 200 recorded inputs reached 20 of its 78 lines without it, and 74
+  with it. The other four need the name of an HTML entity, which is in another file.
 - Bridging real code whole: Go's `unicode/utf8` (17 of 17 functions) and the `strsim` crate
   (the 10 with concrete types) record without changes to the originals.
 - Generated specs, checked with Rattle's AnTT checker against Rattle's prelude.
