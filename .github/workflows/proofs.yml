@@ -33,14 +33,13 @@ env:
   # Its version comes from Rattle's own .bazelversion.
   BAZELISK: https://github.com/bazelbuild/bazelisk/releases/download/v1.27.0/bazelisk-linux-amd64
   BAZELISK_SHA256: e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76
-  # What Bazel keeps of Rattle's own standard library, once it is proved. The weekly run doesn't take it from an
-  # earlier one, and proves the library again.
-  LIBRARY: library-${{ hashFiles('toolchain/rattle.lock') }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || hashFiles('src/scaffold.rs') }}
 
 jobs:
   library:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,12 +54,22 @@ jobs:
       - run: target/release/rattle-anything toolchain install
       - run: target/release/rattle-anything doctor
       - run: tests/writing.sh target/release/rattle-anything
+      # What Bazel keeps of Rattle's own standard library, once it is proved. The weekly run doesn't take it from an
+      # earlier one, and proves the library again.
+      - id: key
+        run: |
+          case $GITHUB_EVENT_NAME in
+            schedule | workflow_dispatch) rattle=once-$GITHUB_RUN_ID ;;
+            *) rattle=library-$(sha256sum < toolchain/rattle.lock | cut -c1-16) ;;
+          esac
+          echo "rattle=$rattle" >> "$GITHUB_OUTPUT"
+          echo "key=$rattle-$(sha256sum < src/scaffold.rs | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ~/.cache/rattle-anything/bazel
-          key: ${{ env.LIBRARY }}
+          key: ${{ steps.key.outputs.key }}
           # One of another version of Rattle would be of no use.
-          restore-keys: library-${{ hashFiles('toolchain/rattle.lock') }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+          restore-keys: ${{ steps.key.outputs.rattle }}-
       # Only the library: whatever is kept of a port would not be checked again.
       - name: Prove Rattle's standard library
         run: |
@@ -99,7 +108,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/rattle-anything/bazel
-          key: ${{ env.LIBRARY }}
+          key: ${{ needs.library.outputs.key }}
           fail-on-cache-miss: true
       - run: tests/proofs.sh target/release/rattle-anything ${{ matrix.part }}/4
       - name: The installed toolchain is unchanged
