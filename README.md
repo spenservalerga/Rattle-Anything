@@ -646,6 +646,9 @@ Version 0.9. What has been run:
     written from Unicode's rules rather than from the code. The proof is some 1,900 lines, 300 of which are
     about the spec itself: that decoding undoes encoding, and that `Valid` agrees with the UTF-8 of Rattle's own
     library. Rattle's `as` must fit, unlike Go's conversions, so the port masks before each cast.
+    `mutate --runner rattle --proofs --max 10` plants 139 mutants, up to 10 in each function and what it calls, so
+    some of them twice. The proofs refuse 137, 24 of which the cases miss. The other two are the same function: they
+    turn `>` into `>=` where the code before has ruled out that the two are equal.
   - three functions from Python that make up Conway's Game of Life, up to a whole board's next
     generation, shipped as `examples/ports/life-rt`. The proof is a loop invariant and one lemma, and
     `mutate --runner rattle --proofs` plants 21 mutants, of which the cases and the proofs refuse all
