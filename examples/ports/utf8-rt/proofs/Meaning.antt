@@ -1,0 +1,324 @@
+-- What the spec comes to. No function needs these: they say that it is the right one.
+from RattleGenerated.Prelude use ThisTarget
+mod Meaning {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, encode_all
+from Rattle.port.crate.proofs.Full {𝓁} use all_pass, either, enough, inside, longer, not_full, padded, past
+from Rattle.port.crate.proofs.Last {𝓁} use chosen, goes_on, long_enough, starts_it
+from Rattle.port.crate.proofs.Runs use all_nil, next_all
+from Rattle.port.crate.proofs.Table {𝓁} use fits, highest, leads, lowest, read, row, sized, sizes, up_to_four
+from Rattle.port.specs use
+    all_runes, byte, decode_last_rune, decode_rune, encode, encode_valid, ending, four, full_rune, is_four, is_one, is_three, is_two, later, rune, size, step, three,
+    two, valid, valid_rune
+from RattleGenerated.Prelude use pos
+from native.Bool use eqb, leb, ltb
+from native.List use drop, drop-eq-get_or-cons, drop_left, get_or, get_or-append, get_or-drop, length, length-append, length-drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌↔◌, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A code point's bytes, whatever follows them, are read as that code point, and just they are.
+sizes_agree : (n : ℕ) (rest : List ℕ) → valid_rune (pos n) ≡ true
+    → (size (encode_valid n ++ rest) ≡ length (encode_valid n)) × (rune (encode_valid n ++ rest) ≡ n)
+unfolding size rune is_one is_two is_three is_four two three four
+sizes_agree n rest good =
+    let cases : (n < 128) ⊎ ((128 ≤ n) × (n < 2048)) ⊎ ((2048 ≤ n) × (n < 65536)) ⊎ (65536 ≤ n) = omega in
+    elim cases [
+      | inl one ↦ (grind_qf, grind_qf)
+      | inr (inl way) ↦ (grind, grind)
+      | inr (inr (inl way)) ↦ (grind, grind)
+      | inr (inr (inr way)) ↦ (grind, grind)
+    ]
+
+coded : (n : ℕ) → valid_rune (pos n) ≡ true → encode (pos n) ≡ encode_valid n
+coded n good = ap (λ v. cond v (encode_valid n) (239 ∷ 191 ∷ 189 ∷ [])) good
+
+some_bytes : (n : ℕ) → 0 < length (encode_valid n)
+some_bytes n = grind_qf
+
+-- Decoding gives back what was encoded.
+pub decode_encode : (n : ℕ) (rest : List ℕ) → valid_rune (pos n) ≡ true
+    → decode_rune (encode (pos n) ++ rest) ≡ (pos n, pos (length (encode (pos n))))
+decode_encode n rest good =
+    let is = sizes_agree n rest good in
+    let c = coded n good in
+    let long = length-append (encode_valid n) rest in
+    let far : step (encode_valid n ++ rest) ≡ length (encode_valid n) =
+      grind_qf only (is.0, some_bytes n, long) in
+    ap (λ e. decode_rune (e ++ rest)) c
+    ∙ (λ i. (pos (is.1 i), pos (far i)))
+    ∙ ap (λ e. (pos n, pos (length e))) (sym c)
+
+spread : (p : List ℕ) (i : ℕ) → i < length p → drop i p ≡ byte p i ∷ drop (suc i) p
+spread p i inside = drop-eq-get_or-cons p i 0 inside
+
+-- The four kinds of runes, in numbers.
+data Kind (p : List ℕ) : Type 0 where
+  kind1 : size p ≡ 1 → rune p ≡ byte p 0 → byte p 0 < 128 → Kind p
+  kind2 : size p ≡ 2 → rune p ≡ (byte p 0 - 192) * 64 + (byte p 1 - 128) → 192 ≤ byte p 0 → byte p 0 < 224
+    → 128 ≤ byte p 1 → byte p 1 < 192 → 128 ≤ rune p → Kind p
+  kind3 : size p ≡ 3 → rune p ≡ (byte p 0 - 224) * 4096 + (byte p 1 - 128) * 64 + (byte p 2 - 128)
+    → 224 ≤ byte p 0 → byte p 0 < 240 → 128 ≤ byte p 1 → byte p 1 < 192 → 128 ≤ byte p 2 → byte p 2 < 192
+    → 2048 ≤ rune p → valid_rune (pos (rune p)) ≡ true → Kind p
+  kind4 : size p ≡ 4
+    → rune p ≡ (byte p 0 - 240) * 262144 + (byte p 1 - 128) * 4096 + (byte p 2 - 128) * 64 + (byte p 3 - 128)
+    → 240 ≤ byte p 0 → byte p 0 < 248 → 128 ≤ byte p 1 → byte p 1 < 192 → 128 ≤ byte p 2 → byte p 2 < 192
+    → 128 ≤ byte p 3 → byte p 3 < 192 → 65536 ≤ rune p → valid_rune (pos (rune p)) ≡ true → Kind p
+
+kind : (p : List ℕ) → 0 < size p → Kind p
+unfolding size rune is_one is_two is_three is_four two three four
+kind p some_size =
+    let few = up_to_four p in
+    let cases : (size p ≡ 1) ⊎ (size p ≡ 2) ⊎ (size p ≡ 3) ⊎ (size p ≡ 4) = omega in
+    elim cases [
+      | inl s ↦ kind1 s grind_qf grind_qf
+      | inr (inl s) ↦ kind2 s grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf
+      | inr (inr (inl s)) ↦
+        kind3 s grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf
+      | inr (inr (inr s)) ↦
+        kind4 s grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf grind_qf
+    ]
+
+good_kind : (p : List ℕ) → Kind p → valid_rune (pos (rune p)) ≡ true
+good_kind p (kind1 s r u) = grind_qf only (r, u)
+good_kind p (kind2 s r l u l1 u1 low) = grind_qf only (r, u, u1)
+good_kind p (kind3 s r l u l1 u1 l2 u2 low good) = good
+good_kind p (kind4 s r l u l1 u1 l2 u2 l3 u3 low good) = good
+
+-- The bytes that it takes, and the rest.
+written : (p : List ℕ) → Kind p → p ≡ encode_valid (rune p) ++ drop (size p) p
+written p (kind1 s r u) =
+    let inside : 0 < length p = omega only (fits p, s) in
+    let bytes : encode_valid (rune p) ≡ byte p 0 ∷ [] = grind_qf only (r, u) in
+    spread p 0 inside ∙ λ i. sym bytes i ++ drop (sym s i) p
+written p (kind2 s r l u l1 u1 low) =
+    let room : 2 ≤ length p = omega only (fits p, s) in
+    let first : 192 + rune p / 64 ≡ byte p 0 = omega only (r, l, u, l1, u1) in
+    let second : 128 + rune p % 64 ≡ byte p 1 = omega only (r, l, u, l1, u1) in
+    let high : rune p < 2048 = omega only (r, l, u, l1, u1) in
+    let bytes : encode_valid (rune p) ≡ byte p 0 ∷ byte p 1 ∷ [] = grind_qf only (first, second, low, high) in
+    spread p 0 (omega only room) ∙ ap (λ t. byte p 0 ∷ t) (spread p 1 (omega only room))
+    ∙ λ i. sym bytes i ++ drop (sym s i) p
+written p (kind3 s r l u l1 u1 l2 u2 low good) =
+    let room : 3 ≤ length p = omega only (fits p, s) in
+    let first : 224 + rune p / 4096 ≡ byte p 0 = omega only (r, l, u, l1, u1, l2, u2) in
+    let second : 128 + rune p / 64 % 64 ≡ byte p 1 = omega only (r, l, u, l1, u1, l2, u2) in
+    let third : 128 + rune p % 64 ≡ byte p 2 = omega only (r, l, u, l1, u1, l2, u2) in
+    let high : rune p < 65536 = omega only (r, l, u, l1, u1, l2, u2) in
+    let bytes : encode_valid (rune p) ≡ byte p 0 ∷ byte p 1 ∷ byte p 2 ∷ [] =
+      grind_qf only (first, second, third, low, high) in
+    spread p 0 (omega only room) ∙ ap (λ t. byte p 0 ∷ t) (spread p 1 (omega only room))
+    ∙ ap (λ t. byte p 0 ∷ byte p 1 ∷ t) (spread p 2 (omega only room))
+    ∙ λ i. sym bytes i ++ drop (sym s i) p
+written p (kind4 s r l u l1 u1 l2 u2 l3 u3 low good) =
+    let room : 4 ≤ length p = omega only (fits p, s) in
+    let first : 240 + rune p / 262144 ≡ byte p 0 = omega only (r, l, u, l1, u1, l2, u2, l3, u3) in
+    let second : 128 + rune p / 4096 % 64 ≡ byte p 1 = omega only (r, l, u, l1, u1, l2, u2, l3, u3) in
+    let third : 128 + rune p / 64 % 64 ≡ byte p 2 = omega only (r, l, u, l1, u1, l2, u2, l3, u3) in
+    let fourth : 128 + rune p % 64 ≡ byte p 3 = omega only (r, l, u, l1, u1, l2, u2, l3, u3) in
+    let bytes : encode_valid (rune p) ≡ byte p 0 ∷ byte p 1 ∷ byte p 2 ∷ byte p 3 ∷ [] =
+      grind_qf only (first, second, third, fourth, low) in
+    spread p 0 (omega only room) ∙ ap (λ t. byte p 0 ∷ t) (spread p 1 (omega only room))
+    ∙ ap (λ t. byte p 0 ∷ byte p 1 ∷ t) (spread p 2 (omega only room))
+    ∙ ap (λ t. byte p 0 ∷ byte p 1 ∷ byte p 2 ∷ t) (spread p 3 (omega only room))
+    ∙ λ i. sym bytes i ++ drop (sym s i) p
+
+-- Encoding gives back what was decoded.
+pub encode_decode : (p : List ℕ) → 0 < size p
+    → (valid_rune (pos (rune p)) ≡ true) × (p ≡ encode (pos (rune p)) ++ drop (size p) p)
+encode_decode p some_size =
+    let k = kind p some_size in
+    let good = good_kind p k in
+    (good, written p k ∙ ap (λ e. e ++ drop (size p) p) (sym (coded (rune p) good)))
+
+-- ---- Valid is true for UTF-8 as Rattle's own library defines it, and for nothing else
+
+scalar : (n : ℕ) → valid_rune (pos n) ≡ true → IsScalar n
+scalar n good =
+    let cases : (n < 55296) ⊎ ((55296 ≤ n) × (n < 57344)) ⊎ (57344 ≤ n) = omega in
+    elim cases [
+      | inl low ↦ inl low
+      | inr (inl gap) ↦ absurd (grind_qf only (gap, good))
+      | inr (inr high) ↦ inr (high, grind_qf only (high, good))
+    ]
+
+scalar_back : (n : ℕ) → IsScalar n → valid_rune (pos n) ≡ true
+scalar_back n (inl low) = grind_qf only (low)
+scalar_back n (inr high) = grind_qf only (high)
+
+to_utf8 : (fuel : ℕ) (p : List ℕ) → length p ≤ fuel → all_runes 0 p ≡ true → IsUtf8 p
+to_utf8 fuel [] _ _ = ([], tt, refl)
+to_utf8 zero (b ∷ rest) short _ = absurd (omega only short)
+to_utf8 (suc fuel) (b ∷ rest) short good =
+    let p = b ∷ rest in
+    let n = next_all p (omega) in
+    let here : 0 < size p = grind_qf only (n, good) in
+    let far : step p ≡ size p = grind_qf only (here) in
+    let after : all_runes 0 (drop (size p) p) ≡ true = ap (λ k. all_runes 0 (drop k p)) (sym far) ∙ grind_qf only (n, good) in
+    let left = length-drop (size p) p in
+    let later_on = to_utf8 fuel (drop (size p) p) (omega only (left, here, short)) after in
+    let e = encode_decode p here in
+    (rune p ∷ later_on.0, (scalar (rune p) e.0, later_on.1),
+     e.1 ∙ (λ i. coded (rune p) e.0 i ++ later_on.2 i))
+
+from_utf8 : (characters : List ℕ) → AreScalars characters → all_runes 0 (encode_all characters) ≡ true
+from_utf8 [] _ = all_nil [] refl
+from_utf8 (c ∷ rest) scalars =
+    let good = scalar_back c scalars.0 in
+    let p = encode_valid c ++ encode_all rest in
+    let is = sizes_agree c (encode_all rest) good in
+    let long = length-append (encode_valid c) (encode_all rest) in
+    let more = some_bytes c in
+    let far : step p ≡ length (encode_valid c) = grind_qf only (is.0, more, long) in
+    let after : drop (step p) p ≡ encode_all rest = ap (λ k. drop k p) far ∙ drop_left (encode_valid c) (encode_all rest) in
+    let n = next_all p (omega only (long, more)) in
+    let rest_good = ap (all_runes 0) after ∙ from_utf8 rest scalars.1 in
+    grind_qf only (n, rest_good, is.0, more)
+
+pub valid_is_utf8 : (p : List ℕ) → (valid p ≡ true) ↔ IsUtf8 p
+valid_is_utf8 p =
+    (to_utf8 (length p) p omega,
+     λ u. ap (all_runes 0) u.2 ∙ from_utf8 u.0 u.1)
+
+-- ---- FullRune is false just where some bytes that could follow make a longer rune
+
+at_least_one : (a : ℕ) → 128 ≤ a → 1 ≤ sizes a
+unfolding sizes
+at_least_one a high = grind_qf
+
+as_padded : (p : List ℕ) (b : ℕ) → length p < size (padded p b) → length p < size (p ++ b ∷ b ∷ b ∷ [])
+unfolding padded
+as_padded p b h = h
+
+one_low : (e : List ℕ) → size e ≡ 1 → byte e 0 < 128
+unfolding size is_one
+one_low e one = grind_qf
+
+last_encode : (n : ℕ) (before : List ℕ) → valid_rune (pos n) ≡ true
+    → decode_last_rune (before ++ encode_valid n) ≡ (pos n, pos (length (encode_valid n)))
+last_encode n before good =
+    let e = encode_valid n in
+    let p = before ++ e in
+    let k = length e in
+    let more = some_bytes n in
+    let is = sizes_agree n [] good in
+    let e_size : size e ≡ k = ap size (sym (append-nil e)) ∙ is.0 in
+    let e_rune : rune e ≡ n = ap rune (sym (append-nil e)) ∙ is.1 in
+    let long = length-append before e in
+    let at_e : length p - k ≡ length before = omega only long in
+    let end_is : ending k p ≡ e = ap (λ i. drop i p) at_e ∙ drop_left before e in
+    let k_size : size (ending k p) ≡ k = ap size end_is ∙ e_size in
+    let four_most : k ≤ 4 = omega only (up_to_four e, e_size) in
+    let others : (m : ℕ) → 2 ≤ m → m ≤ 4 → m ≢ k → size (ending m p) ≢ m =
+      λ m two_m four_m other m_size.
+        let room_m = long_enough p m m_size in
+        let room_k = long_enough p k k_size in
+        let sides : (m < k) ⊎ (k < m) = omega only other in
+        elim sides [
+          | inl shorter ↦
+            omega only (starts_it p m two_m m_size,
+              goes_on p k (length p - m) k_size (omega only (shorter, room_k)) (omega only (two_m, room_m)))
+          | inr longer_m ↦
+            let inner = goes_on p m (length p - k) m_size (omega only (longer_m, room_m)) (omega only (more, room_k)) in
+            let one_or : (k ≡ 1) ⊎ (2 ≤ k) = omega only more in
+            elim one_or [
+              | inl one ↦
+                let e_low = one_low e (e_size ∙ one) in
+                let same : byte (ending k p) 0 ≡ byte p (length p - k) =
+                  let zero_more : length p - k + 0 ≡ length p - k = omega in
+                  get_or-drop (length p - k) p 0 0 ∙ ap (byte p) zero_more in
+                let first_byte = ap (λ l. byte l 0) end_is in
+                omega only (inner, e_low, same, first_byte)
+              | inr many ↦ omega only (inner, starts_it p k many k_size)
+            ]
+        ] in
+    let far : step e ≡ k = grind_qf only (e_size, more) in
+    chosen p k more four_most others (inr k_size) ∙ ap decode_rune end_is ∙ λ i. (pos (e_rune i), pos (far i))
+
+-- A rune of more than one byte: what its bytes passed.
+read_long : (a b c d : ℕ) → 2 ≤ read a b c d
+    → (128 ≤ a) × (2 ≤ sizes a) × (read a b c d ≡ sizes a)
+    × ((ltb b (lowest (row a)) ≡ false) × (ltb (highest (row a)) b ≡ false))
+    × (3 ≤ sizes a → later c ≡ true)
+unfolding read
+read_long a b c d long =
+    let high : 128 ≤ a = grind_qf in
+    let more : 2 ≤ sizes a = grind_qf (at_least_one a high) in
+    (high, more, grind_qf (leads a high more), (grind_qf, grind_qf), λ three_or_more. grind_qf)
+
+waits_for : (p : List ℕ) → 0 < length p → full_rune p ≡ false → (more : List ℕ) × (length p < size (p ++ more))
+waits_for p some_here waiting =
+    let cases : (length p < size (padded p 128)) ⊎ (size (padded p 128) ≤ length p) = omega in
+    elim cases [
+      | inl low ↦ (128 ∷ 128 ∷ 128 ∷ [], as_padded p 128 low)
+      | inr no_low ↦
+        let others : (length p < size (padded p 191)) ⊎ (size (padded p 191) ≤ length p) = omega in
+        elim others [
+          | inl high ↦ (191 ∷ 191 ∷ 191 ∷ [], as_padded p 191 high)
+          | inr no_high ↦
+            let l = enough p 128 some_here no_low in
+            let h = enough p 191 some_here no_high in
+            absurd (grind_qf only (l, h, waiting))
+        ]
+    ]
+
+-- One of the two paddings makes a rune where any bytes do.
+could : (p more : List ℕ) → 0 < length p → length p < size (p ++ more)
+    → (length p < size (padded p 128)) ⊎ (length p < size (padded p 191))
+could p more some_here longer_so =
+    let q = p ++ more in
+    let few = up_to_four q in
+    let old : (i : ℕ) → i < length p → byte q i ≡ byte p i = λ i h. get_or-append p more 0 i h in
+    let a = byte p 0 in
+    let q_long : 0 < length q = omega only (length-append p more, some_here) in
+    let told_q : size q ≡ read a (byte q 1) (byte q 2) (byte q 3) =
+      sized q q_long ∙ ap (λ v. read v (byte q 1) (byte q 2) (byte q 3)) (old 0 some_here) in
+    let told_pad : (b : ℕ) → size (padded p b) ≡ read a (byte (padded p b) 1) (byte (padded p b) 2) (byte (padded p b) 3) =
+      λ b. sized (padded p b) (omega only (longer p b))
+        ∙ ap (λ v. read v (byte (padded p b) 1) (byte (padded p b) 2) (byte (padded p b) 3)) (inside p b 0 some_here) in
+    let r = read_long a (byte q 1) (byte q 2) (byte q 3) (omega only (told_q, longer_so, some_here)) in
+    let n : size q ≡ sizes a = told_q ∙ r.2 in
+    let four_most : sizes a < 5 = omega only (few, n) in
+    let cases : (length p ≡ 1) ⊎ (2 ≤ length p) = omega only (some_here) in
+    elim cases [
+      | inl one ↦
+        let q_is : (b i : ℕ) → 0 < i → i < 4 → byte (padded p b) i ≡ b =
+          λ b i low high. past p b i (omega only (one, low)) (omega only (one, high)) in
+        let same : (b : ℕ) → size (padded p b) ≡ read a b b b =
+          λ b. told_pad b ∙ λ i. read a (q_is b 1 omega omega i) (q_is b 2 omega omega i) (q_is b 3 omega omega i) in
+        elim (either a r.0 r.1) [
+          | inl low ↦ inl (omega only (same 128, low, n, longer_so))
+          | inr high ↦ inr (omega only (same 191, high, n, longer_so))
+        ]
+      | inr two_here ↦
+        let b1 : byte (padded p 128) 1 ≡ byte q 1 = inside p 128 1 two_here ∙ sym (old 1 two_here) in
+        let b3 : byte (padded p 128) 3 ≡ 128 =
+          past p 128 3 (omega only (few, longer_so)) (omega only (some_here)) in
+        let b2 : later (byte (padded p 128) 2) ≡ true =
+          let where_two : (length p ≡ 2) ⊎ (2 < length p) = omega only (two_here) in
+          elim where_two [
+            | inl at_two ↦ ap later (past p 128 2 (omega only at_two) (omega only at_two))
+            | inr three_here ↦
+              ap later (inside p 128 2 three_here ∙ sym (old 2 three_here))
+              ∙ r.4 (omega only (n, longer_so, three_here))
+          ] in
+        let whole : size (padded p 128) ≡ sizes a =
+          told_pad 128 ∙ all_pass a _ _ _ r.0 r.1 four_most (ap (λ b. ltb b (lowest (row a))) b1 ∙ r.3.0)
+            (ap (ltb (highest (row a))) b1 ∙ r.3.1) b2 (ap later b3) in
+        inl (omega only (whole, n, longer_so))
+    ]
+
+pub full_rune_waits : (p : List ℕ) → 0 < length p
+    → (full_rune p ≡ false) ↔ ((more : List ℕ) × (length p < size (p ++ more)))
+full_rune_waits p some_here = (waits_for p some_here, λ m. sym (not_full p (could p m.0 some_here m.1)))
+
+-- ---- DecodeLastRune finds the rune that was put last
+
+pub decode_last_encode : (n : ℕ) (before : List ℕ) → valid_rune (pos n) ≡ true
+    → decode_last_rune (before ++ encode (pos n)) ≡ (pos n, pos (length (encode (pos n))))
+decode_last_encode n before good =
+    ap (λ e. decode_last_rune (before ++ e)) (coded n good)
+    ∙ last_encode n before good
+    ∙ ap (λ e. (pos n, pos (length e))) (sym (coded n good))

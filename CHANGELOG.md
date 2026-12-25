@@ -28,6 +28,12 @@
 - **Trait objects.** A function that takes `&dyn Shape` or `Box<dyn Shape>`, or a base class or interface in Python and
   TypeScript, gets a port that is generic over the trait, with an enum of the original's types for lists that mix
   them. The original still runs with its own objects. `examples/ports/any-type-rt` has both, proved.
+- **A whole library, proved.** `examples/ports/utf8-rt` now has all 15 functions of Go's `unicode/utf8`, against one spec that
+  says what UTF-8 is. Rattle also checked the spec: decoding undoes encoding, and `Valid` is true for UTF-8 as Rattle's
+  own library defines it, and for nothing else.
+- A Go `string` can be `&[u8]` in the port, and `Vec<u8>` as a result, since it can hold bytes that aren't UTF-8.
+- Lists of bytes are often text in the generated inputs, whole or damaged. Random bytes hardly ever had a character
+  of more than one byte in them.
 
 ### Changed
 
@@ -35,6 +41,7 @@
 - `contract review` lists what a trait's ghost members mean for each type.
 - `contract review` shows a program's recorded runs as commands and text, not as lists of bytes.
 - A program's shell is in `shell/NAME/` instead of `shell/src/NAME.rs`. `bridge --refresh DIR` moves it.
+- The gate says once what is the same for five functions or more, and not on a line for each.
 - The gate said "unchanged since the user locked it", which it can't know. Now it says whether the lock is signed.
 
 ## 0.9.0 (2026-12-24)

@@ -1594,6 +1594,10 @@ func raPutF(b *strings.Builder, f float64) {
 }
 "#;
 
+fn is_byte(ty: &Ty) -> bool {
+    *ty == Ty::Int(crate::sig::IntKind::U8)
+}
+
 /// Go code that reads a value of Go type `t` (Rattle type `ty`) from `p`.
 fn go_read(t: &str, ty: &Ty, structs: &[GoStruct]) -> Result<String> {
     let t = t.trim_start_matches('*');
@@ -1604,8 +1608,14 @@ fn go_read(t: &str, ty: &Ty, structs: &[GoStruct]) -> Result<String> {
         Ty::F64 => "raF(p)".into(),
         Ty::Str { .. } => "raS(p)".into(),
         Ty::Char => "raC(p)".into(),
+        // A Go string holds any bytes, UTF-8 or not, so its port may take `&[u8]`.
+        Ty::List { elem, .. } if t == "string" && is_byte(elem) => {
+            format!("string({})", go_read("[]byte", ty, structs)?)
+        }
         Ty::List { elem, .. } => {
-            let et = t.strip_prefix("[]").context("a Go slice")?;
+            let et = t.strip_prefix("[]").with_context(|| {
+                format!("the Go type `{t}` isn't a slice: a `{ty}` stands for one, or `&[u8]` for a string")
+            })?;
             let read = go_read(et, elem, structs)?;
             format!(
                 "func() {t} {{ out := {t}{{}}; p.expect('['); if p.peek() != ']' {{ for {{ out = append(out, {read}); if p.bad {{ break }}; if p.peek() == ',' {{ p.i++; continue }}; break }} }}; p.expect(']'); return out }}()"
@@ -1649,6 +1659,9 @@ fn go_put(t: &str, ty: &Ty, expr: &str, structs: &[GoStruct]) -> Result<String> 
         Ty::Str { .. } => format!("raPutS(&b, {expr})"),
         Ty::Char => format!("b.WriteString(\"c\" + strconv.FormatInt(int64({expr}), 10))"),
         Ty::Unit => "b.WriteByte('u')".into(),
+        Ty::List { elem, .. } if t == "string" && is_byte(elem) => {
+            go_put("[]byte", ty, &format!("[]byte({expr})"), structs)?
+        }
         Ty::List { elem, .. } | Ty::Array { elem, .. } => {
             let et = if let Some(e) = t.strip_prefix("[]") {
                 e
@@ -1936,6 +1949,18 @@ mod tests {
         assert_eq!(snake_case("clampValue"), "clamp_value");
         assert_eq!(snake_case("HTTPServer"), "http_server");
         assert_eq!(snake_case("Type"), "type_");
+    }
+
+    #[test]
+    fn a_go_string_can_be_bytes() {
+        let src = "package p\nfunc Trim(s string) string { return s }\n";
+        let sig = Signature::parse("fn trim(s: &[u8]) -> Vec<u8>").unwrap();
+        let main = go_harness(&sig, "Trim", &go_proto(src, "Trim").unwrap(), false).unwrap();
+        assert!(main.contains("a0 := string(func() []byte"), "{main}");
+        assert!(main.contains("range []byte(r)"), "{main}");
+        let words = Signature::parse("fn trim(s: &[u16]) -> Vec<u8>").unwrap();
+        let e = go_harness(&words, "Trim", &go_proto(src, "Trim").unwrap(), false).unwrap_err();
+        assert!(format!("{e:#}").contains("isn't a slice"), "{e:#}");
     }
 
     #[test]

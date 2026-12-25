@@ -1,0 +1,106 @@
+-- RuneCount counts, and stays in range.
+from RattleGenerated.Prelude use ThisTarget
+mod Counting {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.needs {𝓁} use
+    rune_count-ascii-preserved-goal, rune_count-overflow_add-result-goal, rune_count-returns-goal,
+    rune_count_in_string-returns-goal, rune_count_in_string-runes-preserved-goal
+from Rattle.port.crate.proofs.Runs use all_nil, count_nil, next, next_all
+from Rattle.port.crate.proofs.Table {𝓁} use fits, held
+from Rattle.port.specs use byte, count, is_one, size, step
+from RattleGenerated.Prelude use pos
+from RattleIntegers.Integer use positive_part
+from native.Bool use ltb
+from native.List use drop, drop-drop, get_elem?, get_or, get_or-drop, length, length-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+at_zero : (p : List ℕ) (i : ℕ) → get_or p (i + 0) 0 ≡ byte p i
+at_zero p i = let same : i + 0 ≡ i = omega in ap (λ j. get_or p j 0) same
+
+-- A byte below 128 is a rune.
+pub ascii_one : (p : List ℕ) (i v : ℕ) → i < length p → get_elem? p i ≡ some v → v < 128 → size (drop i p) ≡ 1
+unfolding size is_one
+ascii_one p i v inside found low =
+    let first : byte (drop i p) 0 ≡ v = get_or-drop i p 0 0 ∙ at_zero p i ∙ held p i v found in
+    let more : 0 < length (drop i p) = omega only (length-drop i p, inside) in
+    grind_qf only (first, more, low)
+
+pub steps : (p : List ℕ) (i : ℕ) → i < length p
+    → count 0 (drop i p) ≡ 1 + count 0 (drop (i + step (drop i p)) p)
+steps p i inside =
+    next (drop i p) (omega only (length-drop i p, inside))
+    ∙ ap (λ r. 1 + count 0 r) (drop-drop (step (drop i p)) i p)
+
+pub inside_still : (p : List ℕ) (i : ℕ) → i < length p
+    → (i + step (drop i p) ≤ length p) × (0 < step (drop i p))
+inside_still p i inside =
+    let left : length (drop i p) ≡ length p - i = length-drop i p in
+    let f = fits (drop i p) in
+    (grind_qf only (left, f, inside), grind_qf only (left, inside))
+
+-- One more rune that starts at `i`.
+pub on : (p : List ℕ) (i n : ℕ) → i < length p → n + count 0 (drop i p) ≡ count 0 p
+    → (n + 1) + count 0 (drop (i + step (drop i p)) p) ≡ count 0 p
+on p i n inside so_far = omega only (so_far, steps p i inside)
+
+no_more : (skip : ℕ) (p : List ℕ) → count skip p ≤ length p
+unfolding count
+no_more _ [] = omega
+no_more (suc skip) (b ∷ rest) = omega (no_more skip rest)
+no_more zero (b ∷ rest) = omega (no_more (step (b ∷ rest) - 1) rest)
+
+pub rune_count-ascii-preserved : rune_count-ascii-preserved-goal
+rune_count-ascii-preserved known =
+    let p = known.args.p.now in
+    let i = known.ascii.n in
+    let inside : i < length p = omega only (known.ascii-test.is, known.len-np.ensures.value) in
+    let one : step (drop i p) ≡ 1 =
+      grind_qf only (ascii_one p i _ inside known.element-p.is known.if-p-ge128.is, inside_still p i inside, fits (drop i p)) in
+    let more = on p i i inside known.ascii.invariant.1 in
+    let same : i + step (drop i p) ≡ known.n.result = omega only (one, known.n.is) in
+    (omega only (known.n.is, inside),
+     omega only (more, ap (λ j. count 0 (drop j p)) same, known.n.is))
+
+nothing_left : (p : List ℕ) (i n : ℕ) → length p ≤ i → n + count 0 (drop i p) ≡ count 0 p → n ≡ count 0 p
+nothing_left p i n past so_far =
+    omega only (so_far, count_nil (drop i p) (omega only (length-drop i p, past)))
+
+pub rune_count-returns : rune_count-returns-goal
+rune_count-returns known =
+    ap pos (nothing_left known.args.p.now _ _
+      (omega only (known.ascii-test.is, known.len-np.ensures.value)) known.ascii.invariant.1)
+
+pub rune_count-overflow_add-result : rune_count-overflow_add-result-goal
+rune_count-overflow_add-result known =
+    let p = known.args.p.now in
+    let rest : known.index.result.now ≡ drop known.ascii.n p = grind_qf only (known.index.ensures.value) in
+    let total : known.rune_count_in_string.result ≡ pos (count 0 (drop known.ascii.n p)) =
+      known.rune_count_in_string.ensures.value ∙ ap (λ r. pos (count 0 r)) rest in
+    let few : known.ascii.n + count 0 (drop known.ascii.n p) ≤ length p =
+      omega only (known.ascii.invariant.1, no_more 0 p) in
+    let range : known.ascii.n + count 0 (drop known.ascii.n p) < 2 ^ 63 =
+      omega only (few, known.ranges.p-length, known.wide_words.address_space) in
+    grind only (total, range)
+
+pub rune_count_in_string-runes-preserved : rune_count_in_string-runes-preserved-goal
+rune_count_in_string-runes-preserved known =
+    let s = known.args.s.now in
+    let i = known.runes.i in
+    let inside : i < length s = omega only (known.runes-test.is, known.len.ensures.value) in
+    let rest : known.index.result.now ≡ drop i s = grind_qf only (known.index.ensures.value) in
+    let far : known.i.result ≡ i + step (drop i s) =
+      known.i.is ∙ ap (λ r. i + positive_part r.1) known.decode_rune-size.ensures.value ∙ ap (λ r. i + step r) rest in
+    let still = inside_still s i inside in
+    let more = on s i known.runes.n inside known.runes.invariant.2 in
+    (omega only (far, still.0),
+     omega only (far, still.1, known.n.is, known.runes.invariant.1),
+     omega only (more, ap (λ j. count 0 (drop j s)) far, known.n.is))
+
+pub rune_count_in_string-returns : rune_count_in_string-returns-goal
+rune_count_in_string-returns known =
+    ap pos (nothing_left known.args.s.now _ _
+      (omega only (known.runes-test.is, known.len.ensures.value)) known.runes.invariant.2)

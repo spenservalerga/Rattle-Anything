@@ -47,3 +47,99 @@ encode r = cond (valid_rune r) (encode_valid (magnitude r)) (239 ∷ 191 ∷ 189
 -- Go's AppendRune: the bytes, then the rune's encoding.
 abbrev pub append_rune : List ℕ → ℤ → List ℕ
 append_rune p r = p ++ encode r
+
+-- Go's EncodeRune: how many bytes the encoding has, and the slice with them at its start.
+abbrev pub encode_rune : List ℕ → ℤ → ℤ × List ℕ
+encode_rune p r = (pos (length (encode r)), encode r ++ drop (length (encode r)) p)
+
+-- ---- Decoding. The bytes of a rune are its bits after markers, as few bytes as hold them, and what they
+-- spell is a code point. That is all there is to say, and Go's tables of bytes should follow from it.
+
+-- A byte, or 0 past the end. No rune has a 0 after its first byte, so a missing byte is a wrong one.
+abbrev pub byte : List ℕ → ℕ → ℕ
+byte p i = get_or p i 0
+
+-- A byte that continues a rune, and brings it six bits.
+abbrev pub later : ℕ → Bool
+later b = leb 128 b && ltb b 192
+
+-- What the first two, three or four bytes spell, less their markers.
+unfoldable pub two : List ℕ → ℕ
+two p = (byte p 0 - 192) * 64 + (byte p 1 - 128)
+
+unfoldable pub three : List ℕ → ℕ
+three p = (byte p 0 - 224) * 4096 + (byte p 1 - 128) * 64 + (byte p 2 - 128)
+
+unfoldable pub four : List ℕ → ℕ
+four p = (byte p 0 - 240) * 262144 + (byte p 1 - 128) * 4096 + (byte p 2 - 128) * 64 + (byte p 3 - 128)
+
+-- Whether a rune of one, two, three or four bytes starts here. The number must need that many.
+unfoldable pub is_one : List ℕ → Bool
+is_one p = ltb 0 (length p) && ltb (byte p 0) 128
+
+unfoldable pub is_two : List ℕ → Bool
+is_two p = leb 192 (byte p 0) && ltb (byte p 0) 224 && later (byte p 1) && leb 128 (two p)
+
+unfoldable pub is_three : List ℕ → Bool
+is_three p =
+    leb 224 (byte p 0) && ltb (byte p 0) 240 && later (byte p 1) && later (byte p 2)
+    && leb 2048 (three p) && valid_rune (pos (three p))
+
+unfoldable pub is_four : List ℕ → Bool
+is_four p =
+    leb 240 (byte p 0) && ltb (byte p 0) 248 && later (byte p 1) && later (byte p 2) && later (byte p 3)
+    && leb 65536 (four p) && valid_rune (pos (four p))
+
+-- How many bytes the rune has that starts here: 0 if none does.
+unfoldable pub size : List ℕ → ℕ
+size p = cond (is_one p) 1 (cond (is_two p) 2 (cond (is_three p) 3 (cond (is_four p) 4 0)))
+
+-- The rune itself: U+FFFD if none does.
+unfoldable pub rune : List ℕ → ℕ
+rune p =
+    cond (is_one p) (byte p 0) (cond (is_two p) (two p) (cond (is_three p) (three p) (cond (is_four p) (four p) 65533)))
+
+-- How far to go on: past the rune, or past one byte that starts none. At the end, nowhere.
+abbrev pub step : List ℕ → ℕ
+step p = cond (eqb (length p) 0) 0 (max 1 (size p))
+
+-- Go's DecodeRune: the rune that starts here, and how far to go on.
+abbrev pub decode_rune : List ℕ → ℤ × ℤ
+decode_rune p = (pos (rune p), pos (step p))
+
+-- Go's FullRune: false if more bytes could make a longer rune of these. Trying the lowest and the highest
+-- bytes that continue a rune is enough.
+abbrev pub full_rune : List ℕ → Bool
+full_rune p =
+    leb (step (p ++ 128 ∷ 128 ∷ 128 ∷ [])) (length p) && leb (step (p ++ 191 ∷ 191 ∷ 191 ∷ [])) (length p)
+
+-- The last n bytes, or all if there are fewer.
+abbrev pub ending : ℕ → List ℕ → List ℕ
+ending n p = drop (length p - n) p
+
+-- Go's DecodeLastRune: the rune that the last bytes are, all of them. If they are none, the last byte is
+-- taken for itself.
+abbrev pub decode_last_rune : List ℕ → ℤ × ℤ
+decode_last_rune p =
+    cond (eqb (size (ending 4 p)) 4) (decode_rune (ending 4 p))
+    (cond (eqb (size (ending 3 p)) 3) (decode_rune (ending 3 p))
+    (cond (eqb (size (ending 2 p)) 2) (decode_rune (ending 2 p)) (decode_rune (ending 1 p))))
+
+-- The runes from the first byte to the last. `skip` is how many more bytes belong to the one before.
+unfoldable pub count : (skip : ℕ) → List ℕ → ℕ
+count _ [] = 0
+count (suc skip) (b ∷ rest) = count skip rest
+count zero (b ∷ rest) = 1 + count (step (b ∷ rest) - 1) rest
+
+unfoldable pub all_runes : (skip : ℕ) → List ℕ → Bool
+all_runes _ [] = true
+all_runes (suc skip) (b ∷ rest) = all_runes skip rest
+all_runes zero (b ∷ rest) = ltb 0 (size (b ∷ rest)) && all_runes (step (b ∷ rest) - 1) rest
+
+-- Go's RuneCount: how many there are, where a byte that starts none counts as one.
+abbrev pub rune_count : List ℕ → ℤ
+rune_count p = pos (count 0 p)
+
+-- Go's Valid: whether a rune starts wherever the one before ends.
+abbrev pub valid : List ℕ → Bool
+valid p = all_runes 0 p

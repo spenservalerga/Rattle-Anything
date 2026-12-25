@@ -822,7 +822,11 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let _ = writeln!(
         text,
         "Gate for {} at {level}: {}\n",
-        names.join(", "),
+        match &names[..] {
+            [first, rest @ ..] if rest.len() >= MANY =>
+                format!("{first} and {} others", rest.len()),
+            _ => names.join(", "),
+        },
         level.claim()
     );
     for s in &steps {
@@ -831,8 +835,13 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
             "note" => "NOTE",
             _ => "FAIL",
         };
-        let mut lines = s.detail.lines();
-        let _ = writeln!(text, "{mark}  {:<9} {}", s.name, lines.next().unwrap_or(""));
+        let mut lines = together(&s.detail).into_iter();
+        let _ = writeln!(
+            text,
+            "{mark}  {:<9} {}",
+            s.name,
+            lines.next().unwrap_or_default()
+        );
         for l in lines {
             let _ = writeln!(text, "                {l}");
         }
@@ -973,4 +982,61 @@ pub fn set_level(project: &mut Project, to: Level) -> Result<Report> {
         ok: true,
         json: json!({"from": from.name(), "to": to.name()}),
     })
+}
+/// From how many functions on the gate's text names the first and counts the others.
+const MANY: usize = 4;
+
+/// The lines of a step, with one for all the functions of which it says the same, if there are many.
+/// Whatever differs keeps a line of its own.
+fn together(detail: &str) -> Vec<String> {
+    let split = |l: &str| -> Option<(String, String)> {
+        let (name, said) = l.strip_prefix('`')?.split_once("`: ")?;
+        Some((name.to_string(), said.to_string()))
+    };
+    let lines: Vec<(&str, Option<(String, String)>)> =
+        detail.lines().map(|l| (l, split(l))).collect();
+    let mut out = vec![];
+    let mut told: Vec<&str> = vec![];
+    for (line, parts) in &lines {
+        let Some((name, said)) = parts else {
+            out.push(line.to_string());
+            continue;
+        };
+        if told.contains(&said.as_str()) {
+            continue;
+        }
+        let same = lines
+            .iter()
+            .filter(|(_, p)| p.as_ref().is_some_and(|(_, s)| s == said))
+            .count();
+        if same > MANY {
+            told.push(said);
+            out.push(format!("`{name}` and {} others: {said}", same - 1));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_of_many_functions_is_said_once() {
+        let mut detail: Vec<String> = (0..6).map(|i| format!("`f{i}`: 200/200 match")).collect();
+        detail.insert(3, "`odd`: 199/200 match".into());
+        detail.insert(4, "      input 7: [1]".into());
+        assert_eq!(
+            together(&detail.join("\n")),
+            [
+                "`f0` and 5 others: 200/200 match",
+                "`odd`: 199/200 match",
+                "      input 7: [1]"
+            ]
+        );
+        // A few keep a line each.
+        assert_eq!(together("`a`: ok\n`b`: ok").len(), 2);
+    }
 }

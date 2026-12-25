@@ -27,6 +27,10 @@ typed `char` is never tried with a negative value, a surrogate or one past `0x10
 bridge says so. For a function that checks or encodes runes, such as `utf8.ValidRune`, bridge
 with `--sig` and `i32` in place of `char`.
 
+A Go `string` can hold any bytes, and `&str` only UTF-8. A string parameter typed `&str` is only tried with
+valid text. For a function that has to cope with other bytes, such as `utf8.ValidString`, bridge with
+`--sig` and `&[u8]` for the string, or `Vec<u8>` where it is the result.
+
 A struct's fields must have the types above (another of the file's structs included). Field
 tags are ignored, and `X, Y int` is two fields. The struct is written and read by field name,
 so unexported fields work: the harness is in the same package.

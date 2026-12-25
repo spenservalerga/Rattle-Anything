@@ -206,29 +206,39 @@ is proved. Each time, Rattle says what no longer holds.
 [What is wrong with the original?](examples/README.md#what-is-wrong-with-the-original) A faithful port copies its
 bugs too, so `bugs` finds them first, and you decide what the port does.
 
-### A proved example from Go's standard library
+### A proved library from Go's standard library
 
-[`examples/ports/utf8-rt`](examples/ports/utf8-rt) ports four functions of Go's
-`unicode/utf8` as one crate: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`. With
-Rattle's toolchain its gate passes, proofs included. Its specs say what UTF-8 is, not how Go
-computes it. `AppendRune` builds the encoding with shifts and masks; its spec says the same
-with `/` and `%`:
+[`examples/ports/utf8-rt`](examples/ports/utf8-rt) is the whole of Go's `unicode/utf8`, which much of Go's own library
+builds on: all 15 functions, in one crate. With Rattle's toolchain its gate passes, proofs included. They share one spec,
+which says what UTF-8 is and not how Go computes it. Here is all that it says of a rune of two bytes:
 
 ```text
-encode_valid n =
-    cond (ltb n 128) (n ∷ [])
-    (cond (ltb n 2048) ((192 + n / 64) ∷ (128 + n % 64) ∷ [])
-    ...
-append_rune p r = p ++ encode r
+later b = leb 128 b && ltb b 192
+two p = (byte p 0 - 192) * 64 + (byte p 1 - 128)
+is_two p = leb 192 (byte p 0) && ltb (byte p 0) 224 && later (byte p 1) && leb 128 (two p)
 ```
 
-The proof connects them with four two-line lemmas in `proofs/Lib.antt`, such as `bit_or 192 y
-≡ 192 + y` for `y < 32`, which the default tactic then uses. To try it, run
-`rattle-anything toolchain install`, then
+Go decodes with a table of 256 entries, a second table of what may come next, shifts and masks. Rattle checked that this
+comes to the spec for every slice of bytes. So do the mask with which `Valid` tests eight bytes at once, and
+the walk back from the end in `DecodeLastRune`.
+
+The spec could be wrong too, and then the proofs would be of the wrong thing. So
+[`proofs/Meaning.antt`](examples/ports/utf8-rt/proofs/Meaning.antt) has Rattle check what the spec comes to:
+
+- Decoding gives back every rune that was encoded, whatever bytes follow it, and `DecodeLastRune` does whatever comes before.
+- Encoding gives back the bytes that were decoded.
+- `Valid` is true for the texts that Rattle's own library calls UTF-8, and for no others.
+- `FullRune` is false just where some more bytes would make a longer rune.
+
+To try it, run `rattle-anything toolchain install`, then
 `rattle-anything bridge --refresh examples/ports/utf8-rt` (it writes this machine's paths
 into `MODULE.bazel` and `.bazelrc`), then `rattle-anything gate examples/ports/utf8-rt --runner
 rattle`. The original, [`examples/originals/utf8.go`](examples/originals/utf8.go), is Go 1.24.7's,
 under [Go's BSD license](examples/originals/LICENSE-go), and so is the port derived from it.
+
+Three things differ from Go. A Go string can hold any bytes, so the functions on strings take `&[u8]` here and call their
+twins. `EncodeRune` panics in Go if the buffer is too short, and here a caller has to prove that it isn't.
+And where Go saves a branch with a mask of all ones or none, the port has an `if`.
 
 ## Why a lock, lint and mutants
 
@@ -632,16 +642,10 @@ Version 0.9. What has been run:
     its arguments name, just those and whole, and prints what the spec says of them. All 200 recorded runs match.
     `mutate --runner rattle --proofs --max 60` plants all 60 mutants there are. Five don't compile, and the proofs refuse
     the other 55, 6 of which the cases miss.
-  - four functions of Go's `unicode/utf8`, ported as written, as one crate, shipped as
-    `examples/ports/utf8-rt`: `ValidRune`, `RuneLen`, `RuneStart` and `AppendRune`, against
-    specs written from Unicode's rules rather than from the code. `AppendRune` copies a slice
-    and encodes a code point with shifts and masks; its spec says the same with `/` and `%`.
-    It proved with four two-line lemmas (`192 | y ≡ 192 + y` for `y < 32`, and so on) added
-    to the default tactic, and `RuneStart`'s `b & 0xC0 != 0x80` with a 14-line lemma that the
-    mask leaves `b / 64`. Rattle's `as` must fit, unlike Go's conversions, so the port masks
-    before each cast. `mutate --runner rattle --proofs` plants 43 mutants, and the cases and
-    the proofs refuse all but one, which is the same function: a guard that Go's own code
-    makes redundant.
+  - the whole of Go's `unicode/utf8`, 15 functions in one crate, shipped as `examples/ports/utf8-rt`, against a spec
+    written from Unicode's rules rather than from the code. The proof is some 1,900 lines, 300 of which are
+    about the spec itself: that decoding undoes encoding, and that `Valid` agrees with the UTF-8 of Rattle's own
+    library. Rattle's `as` must fit, unlike Go's conversions, so the port masks before each cast.
   - three functions from Python that make up Conway's Game of Life, up to a whole board's next
     generation, shipped as `examples/ports/life-rt`. The proof is a loop invariant and one lemma, and
     `mutate --runner rattle --proofs` plants 21 mutants, of which the cases and the proofs refuse all
@@ -698,13 +702,11 @@ Version 0.9. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Twenty-seven functions have been proved end to end at L3, four of them from
-  Go's standard library (one builds a byte list), three that make up the Game of Life, a fast
-  version of it, two that pack and unpack recordings of it, three
+- **Larger proofs.** Thirty-eight functions have been proved end to end at L3: the 15 of Go's `unicode/utf8`, three that make
+  up the Game of Life, a fast version of it, two that pack and unpack recordings of it, three
   that keep a world as its seed and changes, four famous for their bugs, one over strings, and three that
-  work for any type, and two
-  whole programs, a small `wc` and a small `grep -F`. No library has been proved whole, nor a program longer
-  than about two hundred lines.
+  work for any type, among others. So have two whole programs, a small `wc` and a small `grep -F`. One library has been
+  proved whole, `unicode/utf8`, and it is a small one. No program longer than about two hundred lines has been.
 
 Known limits: a whole program reads stdin and the files that its arguments name, not files that other files name. It writes no
 files, and prints once it has read everything.

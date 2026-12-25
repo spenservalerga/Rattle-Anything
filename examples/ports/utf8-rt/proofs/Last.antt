@@ -1,0 +1,296 @@
+-- DecodeLastRune looks back for the byte that a rune at the end would start with.
+from RattleGenerated.Prelude use ThisTarget
+mod Last {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.port.crate.needs {𝓁} use
+    decode_last_rune-back-preserved-goal, decode_last_rune-returns-goal,
+    decode_last_rune-returns-then-end-eq0-goal, decode_last_rune-returns-then-p-lt128-goal,
+    decode_last_rune-returns-then-start-end-goal
+from Rattle.port.crate.proofs.Table {𝓁} use first_of, fits, held, made_of, spelled, up_to_four
+from Rattle.port.specs use byte, decode_last_rune, decode_rune, ending, is_one, later, rune, rune_start, size, step
+from RattleGenerated.Prelude use pos, ℤ
+from RattleIntegers.Integer use positive_part
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_or, get_or-drop, length, length-drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A slice of n bytes or fewer that are one rune of n bytes has just these.
+pub long_enough : (p : List ℕ) (n : ℕ) → size (ending n p) ≡ n → n ≤ length p
+long_enough p n is =
+    omega only (is, fits (ending n p), length-drop (length p - n) p)
+
+-- What the bytes are, if the last n are one rune.
+pub starts_it : (p : List ℕ) (n : ℕ) → 2 ≤ n → size (ending n p) ≡ n → 192 ≤ byte p (length p - n)
+starts_it p n two is =
+    let first = first_of (ending n p) (omega only (two, is)) in
+    let where_it_is : byte (ending n p) 0 ≡ byte p (length p - n) =
+      let same : length p - n + 0 ≡ length p - n = omega in
+      get_or-drop (length p - n) p 0 0 ∙ ap (byte p) same in
+    omega only (first, where_it_is)
+
+pub goes_on : (p : List ℕ) (n i : ℕ) → size (ending n p) ≡ n → length p - n < i → i < length p
+    → (128 ≤ byte p i) × (byte p i < 192)
+goes_on p n i is after inside =
+    let room = long_enough p n is in
+    let j = i - (length p - n) in
+    let m = made_of (ending n p) j (omega only after) (omega only (is, room, after, inside)) in
+    let same : length p - n + j ≡ i = omega only after in
+    let where_it_is : byte (ending n p) j ≡ byte p i = get_or-drop (length p - n) p j 0 ∙ ap (byte p) same in
+    (omega only (m.0, where_it_is), omega only (m.1, where_it_is))
+
+-- The spec, when no other number of bytes will do.
+pub chosen : (p : List ℕ) (k : ℕ)
+    → 1 ≤ k
+    → k ≤ 4
+    → ((n : ℕ) → 2 ≤ n → n ≤ 4 → n ≢ k → size (ending n p) ≢ n)
+    → (k ≡ 1) ⊎ (size (ending k p) ≡ k)
+    → decode_last_rune p ≡ decode_rune (ending k p)
+chosen p zero low _ _ _ = absurd (omega only low)
+chosen p (suc zero) _ _ others _ =
+    let o4 = others 4 omega omega omega in
+    let o3 = others 3 omega omega omega in
+    let o2 = others 2 omega omega omega in
+    grind_qf only (o4, o3, o2)
+chosen p (suc (suc zero)) _ _ others (inl one) = absurd (omega only one)
+chosen p (suc (suc zero)) _ _ others (inr this) =
+    let o4 = others 4 omega omega omega in
+    let o3 = others 3 omega omega omega in
+    grind_qf only (o4, o3, this)
+chosen p (suc (suc (suc zero))) _ _ others (inl one) = absurd (omega only one)
+chosen p (suc (suc (suc zero))) _ _ others (inr this) =
+    let o4 = others 4 omega omega omega in
+    grind_qf only (o4, this)
+chosen p (suc (suc (suc (suc zero)))) _ _ others (inl one) = absurd (omega only one)
+chosen p (suc (suc (suc (suc zero)))) _ _ others (inr this) = grind_qf only (this)
+chosen p (suc (suc (suc (suc (suc k))))) _ high _ _ = absurd (omega only high)
+
+nothing_at_all : (p : List ℕ) → length p ≡ 0 → (pos 65533, pos 0) ≡ decode_rune p
+nothing_at_all p empty = grind_qf only (empty, spelled p, fits p)
+
+pub decode_last_rune-returns-then-end-eq0 : decode_last_rune-returns-then-end-eq0-goal
+decode_last_rune-returns-then-end-eq0 known =
+    let p = known.args.p.now in
+    let empty : length p ≡ 0 = omega only (known.if-end-eq0.is, known.len-end.ensures.value) in
+    let c = chosen p 1 omega omega (λ n two four other is. omega only (long_enough p n is, two, empty)) (inl refl) in
+    nothing_at_all (ending 1 p) (omega only (length-drop (length p - 1) p, empty)) ∙ sym c
+
+last_byte : (p : List ℕ) (v : ℕ) → 0 < length p → get_elem? p (length p - 1) ≡ some v → byte (ending 1 p) 0 ≡ v
+last_byte p v more found =
+    let same : length p - 1 + 0 ≡ length p - 1 = omega in
+    get_or-drop (length p - 1) p 0 0 ∙ ap (byte p) same ∙ held p _ v found
+
+last_alone : (p : List ℕ) (v : ℕ) → 0 < length p → byte (ending 1 p) 0 ≡ v → v < 128
+    → (pos v, pos 1) ≡ decode_rune (ending 1 p)
+unfolding size is_one
+last_alone p v more first low =
+    let long : length (ending 1 p) ≡ 1 = omega only (length-drop (length p - 1) p, more) in
+    let is : size (ending 1 p) ≡ 1 = grind_qf only (long, first, low) in
+    grind_qf only (long, is, first, spelled (ending 1 p))
+
+pub decode_last_rune-returns-then-p-lt128 : decode_last_rune-returns-then-p-lt128-goal
+decode_last_rune-returns-then-p-lt128 known =
+    let p = known.args.p.now in
+    let e : known.len-end.result ≡ length p = known.len-end.ensures.value in
+    let more : 0 < length p = omega only (known.if-end-eq0.is, e) in
+    let v = known.element-p.value in
+    let low = known.if-p-lt128.is in
+    let found : get_elem? p (length p - 1) ≡ some v = ap (λ n. get_elem? p (n - 1)) (sym e) ∙ known.element-p.is in
+    let b = held p _ v found in
+    let c = chosen p 1 omega omega
+      (λ n two four other is.
+        omega only (goes_on p n (length p - 1) is (omega only (two, more, long_enough p n is)) (omega only more), b, low))
+      (inl refl) in
+    last_alone p v more (last_byte p v more found) low ∙ sym c
+
+pub decode_last_rune-back-preserved : decode_last_rune-back-preserved-goal
+decode_last_rune-back-preserved known =
+    let p = known.args.p.now in
+    let s = known.back.start in
+    let inv = known.back.invariant in
+    let one_less : suc known.start-2.result ≡ s = omega only (known.start-2.is, known.back-test.is) in
+    let here : byte p known.start-2.result ≡ known.element-p-2.value = held p _ _ known.element-p-2.is in
+    let goes : later (byte p known.start-2.result) ≡ true =
+      grind_qf only (here, known.rune_start.ensures.value, known.if-rune_start.is) in
+    (omega only (one_less, inv.0), omega only (one_less, known.back-test.is),
+     λ j low inside.
+       let cases : (j ≡ known.start-2.result) ⊎ (s ≤ j) = omega only (one_less, low) in
+       elim cases [
+         | inl this ↦ ap (λ i. later (byte p i)) this ∙ goes
+         | inr before ↦ inv.2 j before inside
+       ])
+
+-- Where the search ends: no rune at the end starts earlier, and none starts later but at the last byte.
+Found : (p : List ℕ) (s : ℕ) → Type 0
+Found p s =
+    (s < length p) × (length p ≤ s + 4)
+    × ((n : ℕ) → n ≤ 4 → length p < s + n → size (ending n p) ≢ n)
+    × ((j : ℕ) → s < j → suc j < length p → later (byte p j) ≡ true)
+
+only_there : (p : List ℕ) (s : ℕ) → Found p s → (n : ℕ) → 2 ≤ n → n ≤ 4 → n ≢ length p - s → size (ending n p) ≢ n
+unfolding Found
+only_there p s found n two four other is =
+    let room = long_enough p n is in
+    let cases : (length p < s + n) ⊎ (s < length p - n) = omega only (other, room, found.0) in
+    elim cases [
+      | inl earlier ↦ found.2 n four earlier is
+      | inr after ↦
+        let goes = found.3 (length p - n) after (omega only (two, room)) in
+        let first = starts_it p n two is in
+        grind_qf only (goes, first)
+    ]
+
+abbrev Back : (p : List ℕ) (lim s : ℕ) → Type 0
+Back p lim s = (s < length p) × (lim ≤ s) × ((j : ℕ) → s ≤ j → suc j < length p → later (byte p j) ≡ true)
+
+at_limit : (p : List ℕ) (lim s : ℕ)
+    → ((length p < 4) × (lim ≡ 0)) ⊎ ((4 ≤ length p) × (lim ≡ length p - 4))
+    → Back p lim s
+    → s ≤ lim
+    → Found p s
+unfolding Found
+at_limit p lim s limit inv low =
+    (inv.0, omega only (limit, inv.1),
+     λ n four early is. omega only (limit, inv.1, low, four, early, long_enough p n is),
+     λ j after inside. inv.2 j (omega only after) inside)
+
+at_start : (p : List ℕ) (lim s : ℕ)
+    → ((length p < 4) × (lim ≡ 0)) ⊎ ((4 ≤ length p) × (lim ≡ length p - 4))
+    → Back p lim (suc s)
+    → lim < suc s
+    → rune_start (byte p s) ≡ true
+    → Found p s
+unfolding Found
+at_start p lim s limit inv more start =
+    (omega only (inv.0), omega only (limit, more),
+     λ n four early is.
+       let goes = goes_on p n s is (omega only (early, long_enough p n is)) (omega only (inv.0)) in
+       grind_qf only (goes, start),
+     λ j after inside. inv.2 j after inside)
+
+-- As long as the search says.
+whole : (p : List ℕ) (s : ℕ) → s < length p → ending (length p - s) p ≡ drop s p
+whole p s inside = let same : length p - (length p - s) ≡ s = omega only inside in ap (λ i. drop i p) same
+
+fit_there : (p : List ℕ) (s : ℕ) → Found p s → s + step (drop s p) ≡ length p
+    → decode_last_rune p ≡ decode_rune (drop s p)
+unfolding Found
+fit_there p s found fit =
+    let k = length p - s in
+    let w = whole p s found.0 in
+    let is : (k ≡ 1) ⊎ (size (ending k p) ≡ k) =
+      let same = ap size w in
+      let far : step (drop s p) ≡ k = omega only fit in
+      let cases : (k ≡ 1) ⊎ (2 ≤ k) = omega only (found.0) in
+      elim cases [ inl one ↦ inl one | inr more ↦ inr (grind_qf only (same, far, more)) ] in
+    chosen p k (omega only (found.0)) (omega only (found.1)) (only_there p s found) is ∙ ap decode_rune w
+
+no_fit : (p : List ℕ) (s v : ℕ) → Found p s → s + step (drop s p) ≢ length p
+    → get_elem? p (length p - 1) ≡ some v → 128 ≤ v
+    → decode_last_rune p ≡ (pos 65533, pos 1)
+unfolding Found size is_one
+no_fit p s v found unfit last high =
+    let k = length p - s in
+    let more : 0 < length p = omega only (found.0) in
+    let left = length-drop s p in
+    let step_in : (step (drop s p) ≤ k) × (0 < step (drop s p)) =
+      let f = fits (drop s p) in (grind_qf only (left, f, found.0), grind_qf only (left, found.0)) in
+    let not_this : 2 ≤ k → size (ending k p) ≢ k =
+      λ two is.
+        let same = ap size (whole p s found.0) in
+        let far : step (drop s p) ≡ k = grind_qf only (same, is, two, left) in
+        unfit (omega only (far, found.0)) in
+    let none_is : (n : ℕ) → 2 ≤ n → n ≤ 4 → n ≢ 1 → size (ending n p) ≢ n =
+      λ n two four _ is.
+        let cases : (n ≡ k) ⊎ (n ≢ k) = omega in
+        elim cases [
+          | inl this ↦ not_this (omega only (this, two)) (ap (λ m. size (ending m p)) (sym this) ∙ is ∙ this)
+          | inr other ↦ only_there p s found n two four other is
+        ] in
+    let first = last_byte p v more last in
+    let long : length (ending 1 p) ≡ 1 = omega only (length-drop (length p - 1) p, more) in
+    let gone : size (ending 1 p) ≡ 0 =
+      let few = fits (ending 1 p) in
+      let not_one : size (ending 1 p) ≢ 1 = λ one. absurd (omega only (ascii p v first one, high)) in
+      omega only (few, long, not_one) in
+    chosen p 1 omega omega none_is (inl refl) ∙ grind_qf only (long, gone, spelled (ending 1 p))
+  where
+    ascii : (p : List ℕ) (v : ℕ) → byte (ending 1 p) 0 ≡ v → size (ending 1 p) ≡ 1 → v < 128
+    ascii p v first one = grind_qf only (first, one)
+
+-- The search, from what is known after its loop.
+searched : (p : List ℕ) (lim s before : ℕ)
+    → ((length p < 4) × (lim ≡ 0)) ⊎ ((4 ≤ length p) × (lim ≡ length p - 4))
+    → Back p lim before
+    → ((lim < before) × (s ≡ before - 1) × (rune_start (byte p s) ≡ true)) ⊎ ((before ≤ lim) × (s ≡ before))
+    → Found p s
+searched p lim s before limit inv (inl way) =
+    let one_less : before ≡ suc s = omega only (way.0, way.1) in
+    at_start p lim s limit (subst (Back p lim) one_less inv) (omega only (way.0, one_less)) way.2
+searched p lim s before limit inv (inr way) =
+    at_limit p lim s limit (subst (Back p lim) (sym way.1) inv) (omega only (way.0, way.1))
+
+abbrev Limited : (p : List ℕ) (lim : ℕ) → Type 0
+Limited p lim = ((length p < 4) × (lim ≡ 0)) ⊎ ((4 ≤ length p) × (lim ≡ length p - 4))
+
+abbrev Ended : (p : List ℕ) (lim s before : ℕ) → Type 0
+Ended p lim s before =
+    ((lim < before) × (s ≡ before - 1) × (rune_start (byte p s) ≡ true)) ⊎ ((before ≤ lim) × (s ≡ before))
+
+pub decode_last_rune-returns : decode_last_rune-returns-goal
+decode_last_rune-returns known =
+    let p = known.args.p.now in
+    let s = known.after-back.start in
+    let e : known.len-end.result ≡ length p = known.len-end.ensures.value in
+    let limit : Limited p known.if-end-lt4.lim =
+      elim known.if-end-lt4.branch [
+        | inl way ↦ inl (omega only (e, way.if-end-lt4.is), way.lim-is)
+        | inr way ↦ inr (omega only (e, way.if-end-lt4.is), omega only (way.lim-is, way.lim.is, e))
+      ] in
+    let ended : Ended p known.if-end-lt4.lim s known.back.start =
+      elim known.after-back.branch [
+        | inl way ↦
+          inl (way.back-test.is, way.start-is ∙ way.start-2.is,
+            (let here : byte p s ≡ way.element-p-2.value = ap (byte p) way.start-is ∙ held p _ _ way.element-p-2.is in
+             ap rune_start here ∙ sym way.rune_start.ensures.value ∙ way.if-rune_start.is))
+        | inr way ↦ inr (way.back-test.is, way.start-is)
+      ] in
+    let found = searched p _ s known.back.start limit known.back.invariant ended in
+    let rest : known.index.result.now ≡ drop s p = grind_qf only (known.index.ensures.value) in
+    let answer : known.decode_rune-r.result ≡ decode_rune (drop s p) =
+      known.decode_rune-r.ensures.value ∙ ap decode_rune rest in
+    let far : s + step (drop s p) ≡ length p =
+      ap (λ r. s + positive_part r.1) (sym answer) ∙ known.if-start-end.is ∙ e in
+    answer ∙ sym (fit_there p s found far)
+
+pub decode_last_rune-returns-then-start-end : decode_last_rune-returns-then-start-end-goal
+decode_last_rune-returns-then-start-end known =
+    let p = known.args.p.now in
+    let s = known.after-back.start in
+    let e : known.len-end.result ≡ length p = known.len-end.ensures.value in
+    let limit : Limited p known.if-end-lt4.lim =
+      elim known.if-end-lt4.branch [
+        | inl way ↦ inl (omega only (e, way.if-end-lt4.is), way.lim-is)
+        | inr way ↦ inr (omega only (e, way.if-end-lt4.is), omega only (way.lim-is, way.lim.is, e))
+      ] in
+    let ended : Ended p known.if-end-lt4.lim s known.back.start =
+      elim known.after-back.branch [
+        | inl way ↦
+          inl (way.back-test.is, way.start-is ∙ way.start-2.is,
+            (let here : byte p s ≡ way.element-p-2.value = ap (byte p) way.start-is ∙ held p _ _ way.element-p-2.is in
+             ap rune_start here ∙ sym way.rune_start.ensures.value ∙ way.if-rune_start.is))
+        | inr way ↦ inr (way.back-test.is, way.start-is)
+      ] in
+    let found = searched p _ s known.back.start limit known.back.invariant ended in
+    let rest : known.index.result.now ≡ drop s p = grind_qf only (known.index.ensures.value) in
+    let answer : known.decode_rune-r.result ≡ decode_rune (drop s p) =
+      known.decode_rune-r.ensures.value ∙ ap decode_rune rest in
+    let unfit : s + step (drop s p) ≢ length p =
+      λ fit. known.if-start-end.is (ap (λ r. s + positive_part r.1) answer ∙ fit ∙ sym e) in
+    let last : get_elem? p (length p - 1) ≡ some known.element-p.value =
+      ap (λ n. get_elem? p (n - 1)) (sym e) ∙ known.element-p.is in
+    sym (no_fit p s _ found unfit last known.if-p-lt128.is)

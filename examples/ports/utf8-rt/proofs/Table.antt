@@ -1,0 +1,219 @@
+-- What Go's tables say, and that it is what Unicode's rules come to.
+from RattleGenerated.Prelude use ThisTarget
+mod Table {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use
+    byte, four, is_four, is_one, is_three, is_two, later, rune, size, step, three, two, valid_rune
+from Rattle.port.crate.contracts {𝓁} use ACCEPT_RANGES-value, FIRST-value
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.Bool use all_below, eqb, eqb-eq-true_iff, leb, ltb, of_all_below
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-eq_default, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- How long a rune is by its first byte, where 0 stands for ASCII and 1 for none.
+unfoldable pub sizes : ℕ → ℕ
+sizes a = cond (ltb a 128) 0 (cond (ltb a 194) 1 (cond (ltb a 224) 2 (cond (ltb a 240) 3 (cond (ltb a 245) 4 1))))
+
+-- Where in the second table to look for what may come second.
+unfoldable pub row : ℕ → ℕ
+row a =
+    cond (ltb a 194 || leb 245 a) 15
+    (cond (eqb a 224) 1 (cond (eqb a 237) 2 (cond (eqb a 240) 3 (cond (eqb a 244) 4 0))))
+
+few_sizes : (a : ℕ) → sizes a < 16
+unfolding sizes
+few_sizes a = grind_qf
+
+agrees : ℕ → Bool
+agrees a =
+    let x = get_or FIRST-value a 0 in
+    eqb x (row a * 16 + sizes a) && eqb (bit_and x 7) (sizes a)
+
+all_agree : all_below 256 agrees ≡ true
+unfolding agrees sizes row
+all_agree = refl
+
+pub entry : (a x : ℕ)
+    → a < 256
+    → get_elem? FIRST-value a ≡ some x
+    → (x ≡ row a * 16 + sizes a) × (bit_and x 7 ≡ sizes a) × (x / 16 ≡ row a)
+unfolding agrees
+entry a x small found =
+    let both = of_all_below 256 agrees all_agree a small in
+    let here : get_or FIRST-value a 0 ≡ x = grind_qf only (get_elem?-eq-get_or FIRST-value 0 {n = a} small, found) in
+    let whole : x ≡ row a * 16 + sizes a = grind_qf only (both, here) in
+    let low : bit_and x 7 ≡ sizes a = grind_qf only (both, here) in
+    let few : sizes a < 16 = few_sizes a in
+    (whole, low, omega only (whole, few))
+
+-- The second table holds the lowest and the highest second byte.
+unfoldable pub lowest : ℕ → ℕ
+lowest k = cond (eqb k 1) 160 (cond (eqb k 3) 144 128)
+
+unfoldable pub highest : ℕ → ℕ
+highest k = cond (eqb k 2) 159 (cond (eqb k 4) 143 191)
+
+pub second : (k : ℕ) (v : _) → get_elem? ACCEPT_RANGES-value k ≡ some v → (v.lo ≡ lowest k) × (v.hi ≡ highest k)
+unfolding lowest highest
+second zero v found = grind_qf only (found)
+second (suc zero) v found = grind_qf only (found)
+second (suc (suc zero)) v found = grind_qf only (found)
+second (suc (suc (suc zero))) v found = grind_qf only (found)
+second (suc (suc (suc (suc zero)))) v found = grind_qf only (found)
+second (suc (suc (suc (suc (suc k))))) v found = grind_qf only (found)
+
+pub ranges : (a : ℕ) → 128 ≤ a → (sizes a ≡ 1) ⊎ (row a < 5)
+unfolding sizes row
+ranges a high = grind_qf
+
+-- ---- Go's way to read a sequence
+
+unfoldable pub read : (a b c d : ℕ) → ℕ
+read a b c d =
+    cond (ltb a 128) 1
+    (cond (eqb (sizes a) 1) 0
+    (cond (ltb b (lowest (row a)) || ltb (highest (row a)) b) 0
+    (cond (eqb (sizes a) 2) 2
+    (cond (later c) (cond (eqb (sizes a) 3) 3 (cond (later d) 4 0)) 0))))
+
+-- It comes to Unicode's rules.
+pub sized : (p : List ℕ) → 0 < length p → size p ≡ read (byte p 0) (byte p 1) (byte p 2) (byte p 3)
+unfolding size is_one is_two is_three is_four two three four read sizes row lowest highest
+sized p more = grind_qf
+
+-- ---- Facts for the functions
+
+pub held : (p : List ℕ) (i v : ℕ) → get_elem? p i ≡ some v → byte p i ≡ v
+held p i v found =
+    let cases : (i < length p) ⊎ (length p ≤ i) = omega in
+    elim cases [
+      | inl inside ↦ grind_qf only (get_elem?-eq-get_or p 0 {n = i} inside, found)
+      | inr past ↦ grind_qf only (get_elem?-eq-none p {n = i} past, found)
+    ]
+
+pub missing : (p : List ℕ) (i : ℕ) → length p ≤ i → byte p i ≡ 0
+missing p i past = get_or-eq_default p 0 past
+
+pub up_to_four : (p : List ℕ) → size p < 5
+unfolding size
+up_to_four p = grind_qf
+
+-- What a rune of more than one byte is made of.
+pub first_of : (p : List ℕ) → 2 ≤ size p → 192 ≤ byte p 0
+unfolding size is_two is_three is_four
+first_of p long = grind_qf
+
+pub made_of : (p : List ℕ) (i : ℕ) → 0 < i → i < size p → (128 ≤ byte p i) × (byte p i < 192)
+unfolding size is_two is_three is_four
+made_of p zero h _ = absurd (omega only h)
+made_of p (suc zero) _ inside = grind_qf
+made_of p (suc (suc zero)) _ inside = grind_qf
+made_of p (suc (suc (suc zero))) _ inside = grind_qf
+made_of p (suc (suc (suc (suc i)))) _ inside = absurd (omega only (inside, up_to_four p))
+
+none_of_none : (p : List ℕ) → length p ≡ 0 → size p ≡ 0
+unfolding size is_one is_two is_three is_four
+none_of_none p empty = grind_qf only (empty, missing p 0 (omega only empty))
+
+-- A rune's bytes are all there.
+pub fits : (p : List ℕ) → size p ≤ length p
+fits p =
+    let cases : (length p ≡ 0) ⊎ (size p ≤ length p) ⊎ ((0 < length p) × (length p < size p)) = omega in
+    elim cases [
+      | inl empty ↦ omega only (none_of_none p empty)
+      | inr (inl fine) ↦ fine
+      | inr (inr short) ↦
+        absurd (omega only (made_of p (length p) short.0 short.1, missing p (length p) (omega)))
+    ]
+
+pub spelled : (p : List ℕ)
+    → rune p ≡ cond (eqb (size p) 1) (byte p 0) (cond (eqb (size p) 2) (two p)
+      (cond (eqb (size p) 3) (three p) (cond (eqb (size p) 4) (four p) 65533)))
+unfolding size rune
+spelled p = grind_qf
+
+-- ---- Bits put side by side add up
+
+join : (k x y : ℕ) → y < 2 ^ k → x * 2 ^ k < 2 ^ 32 → bit_or (x * 2 ^ k % 2 ^ 32) y ≡ x * 2 ^ k + y
+join k x y low high =
+    let whole : x * 2 ^ k % 2 ^ 32 ≡ x * 2 ^ k = omega only high in
+    ap (λ z. bit_or z y) whole ∙ mul-two-pow-bit_or k x y low
+
+pub bits6 : (b : ℕ) → 128 ≤ b → b < 192 → bit_and b 63 ≡ b - 128
+bits6 b low high = omega (bit_and-two-pow-sub-one 6 b)
+
+pub join2 : (x y : ℕ) → x < 32 → y < 64 → bit_or (x * 2 ^ 6 % 2 ^ 32) y ≡ x * 64 + y
+join2 x y hx hy = join 6 x y (omega) (omega)
+
+pub join3 : (x y z : ℕ)
+    → x < 16
+    → y < 64
+    → z < 64
+    → bit_or (bit_or (x * 2 ^ 12 % 2 ^ 32) (y * 2 ^ 6 % 2 ^ 32)) z ≡ x * 4096 + y * 64 + z
+join3 x y z hx hy hz =
+    let small : y * 2 ^ 6 % 2 ^ 32 ≡ y * 64 = omega in
+    let top : bit_or (x * 2 ^ 12 % 2 ^ 32) (y * 64) ≡ (x * 64 + y) * 64 = omega (join 12 x (y * 64) (omega) (omega)) in
+    ap (λ w. bit_or (bit_or (x * 2 ^ 12 % 2 ^ 32) w) z) small
+    ∙ ap (λ w. bit_or w z) top
+    ∙ mul-two-pow-bit_or 6 (x * 64 + y) z hz
+    ∙ omega
+
+pub join4 : (x y z w : ℕ)
+    → x < 8
+    → y < 64
+    → z < 64
+    → w < 64
+    → bit_or (bit_or (bit_or (x * 2 ^ 18 % 2 ^ 32) (y * 2 ^ 12 % 2 ^ 32)) (z * 2 ^ 6 % 2 ^ 32)) w
+      ≡ x * 262144 + y * 4096 + z * 64 + w
+join4 x y z w hx hy hz hw =
+    let smally : y * 2 ^ 12 % 2 ^ 32 ≡ y * 4096 = omega in
+    let smallz : z * 2 ^ 6 % 2 ^ 32 ≡ z * 64 = omega in
+    let top : bit_or (x * 2 ^ 18 % 2 ^ 32) (y * 4096) ≡ (x * 64 + y) * 4096 =
+      omega (join 18 x (y * 4096) (omega) (omega)) in
+    let mid : bit_or ((x * 64 + y) * 4096) (z * 64) ≡ ((x * 64 + y) * 64 + z) * 64 =
+      omega (mul-two-pow-bit_or 12 (x * 64 + y) (z * 64) (omega)) in
+    ap (λ v. bit_or (bit_or (bit_or (x * 2 ^ 18 % 2 ^ 32) v) (z * 2 ^ 6 % 2 ^ 32)) w) smally
+    ∙ ap (λ v. bit_or (bit_or (bit_or (x * 2 ^ 18 % 2 ^ 32) (y * 4096)) v) w) smallz
+    ∙ ap (λ v. bit_or (bit_or v (z * 64)) w) top
+    ∙ ap (λ v. bit_or v w) mid
+    ∙ mul-two-pow-bit_or 6 ((x * 64 + y) * 64 + z) w hw
+    ∙ omega
+
+-- What DecodeRune puts together.
+pub spell2 : (a b : ℕ) → 192 ≤ a → a < 224 → 128 ≤ b → b < 192
+    → bit_or (bit_and a 31 * 2 ^ 6 % 2 ^ 32) (bit_and b 63) ≡ (a - 192) * 64 + (b - 128)
+spell2 a b a1 a2 b1 b2 =
+    let top : bit_and a 31 ≡ a - 192 = omega (bit_and-two-pow-sub-one 5 a) in
+    (λ i. bit_or (top i * 2 ^ 6 % 2 ^ 32) (bits6 b b1 b2 i)) ∙ join2 (a - 192) (b - 128) (omega) (omega)
+
+pub spell3 : (a b c : ℕ) → 224 ≤ a → a < 240 → 128 ≤ b → b < 192 → 128 ≤ c → c < 192
+    → bit_or (bit_or (bit_and a 15 * 2 ^ 12 % 2 ^ 32) (bit_and b 63 * 2 ^ 6 % 2 ^ 32)) (bit_and c 63)
+      ≡ (a - 224) * 4096 + (b - 128) * 64 + (c - 128)
+spell3 a b c a1 a2 b1 b2 c1 c2 =
+    let top : bit_and a 15 ≡ a - 224 = omega (bit_and-two-pow-sub-one 4 a) in
+    (λ i. bit_or (bit_or (top i * 2 ^ 12 % 2 ^ 32) (bits6 b b1 b2 i * 2 ^ 6 % 2 ^ 32)) (bits6 c c1 c2 i))
+    ∙ join3 (a - 224) (b - 128) (c - 128) (omega) (omega) (omega)
+
+pub spell4 : (a b c d : ℕ) → 240 ≤ a → a < 248 → 128 ≤ b → b < 192 → 128 ≤ c → c < 192 → 128 ≤ d → d < 192
+    → bit_or (bit_or (bit_or (bit_and a 7 * 2 ^ 18 % 2 ^ 32) (bit_and b 63 * 2 ^ 12 % 2 ^ 32))
+        (bit_and c 63 * 2 ^ 6 % 2 ^ 32)) (bit_and d 63)
+      ≡ (a - 240) * 262144 + (b - 128) * 4096 + (c - 128) * 64 + (d - 128)
+spell4 a b c d a1 a2 b1 b2 c1 c2 d1 d2 =
+    let top : bit_and a 7 ≡ a - 240 = omega (bit_and-two-pow-sub-one 3 a) in
+    (λ i. bit_or (bit_or (bit_or (top i * 2 ^ 18 % 2 ^ 32) (bits6 b b1 b2 i * 2 ^ 12 % 2 ^ 32))
+        (bits6 c c1 c2 i * 2 ^ 6 % 2 ^ 32)) (bits6 d d1 d2 i))
+    ∙ join4 (a - 240) (b - 128) (c - 128) (d - 128) (omega) (omega) (omega) (omega)
+
+-- The first byte's range, by how long it says the rune is.
+pub leads : (a : ℕ) → 128 ≤ a → 2 ≤ sizes a
+    → (sizes a < 5)
+    × (sizes a ≡ 2 → (192 ≤ a) × (a < 224))
+    × (sizes a ≡ 3 → (224 ≤ a) × (a < 240))
+    × (sizes a ≡ 4 → (240 ≤ a) × (a < 248))
+unfolding sizes
+leads a high long = (grind_qf, λ e. (grind_qf, grind_qf), λ e. (grind_qf, grind_qf), λ e. (grind_qf, grind_qf))
