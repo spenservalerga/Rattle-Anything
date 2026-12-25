@@ -59,6 +59,8 @@ pub struct Harness {
     pub impatient: bool,
     /// After so many cases without an answer, the rest are left out.
     pub most_timeouts: usize,
+    /// How long all of the cases may take. Those that are left then get no outcome.
+    pub budget: Option<Duration>,
     /// Cases that the program has to answer: when it dies or hangs on one, the rest is left out. That is
     /// enough to tell that a mutant is wrong, and one that runs wild would do it on each case.
     pub must_answer: HashSet<u64>,
@@ -79,6 +81,7 @@ impl Harness {
             prelude: None,
             impatient: false,
             most_timeouts: usize::MAX,
+            budget: None,
             must_answer: HashSet::new(),
             env: Vec::new(),
         }
@@ -159,11 +162,12 @@ pub fn run_noting(
     let mut restarts = 0usize;
     let mut timeouts = 0usize;
     let mut slowest = Duration::ZERO;
+    let until = h.budget.map(|b| Instant::now() + b);
     while next < cases.len() {
         let batch = &cases[next..];
         let input: String = h.prelude.clone().unwrap_or_default() + &lines[next..].concat();
         let limit = h.limit(timeouts, slowest);
-        let run = spawn_once(h, input, limit)?;
+        let run = spawn_once(h, input, limit, until)?;
         slowest = slowest.max(run.slowest);
         if !run.ready {
             // The harness's own words, when it knows what's wrong.
@@ -203,6 +207,9 @@ pub fn run_noting(
                 other => Outcome::Range(format!("unknown status `{other}`")),
             };
             results.insert(id, outcome);
+        }
+        if run.cut {
+            break;
         }
         match batch.iter().position(|c| !results.contains_key(&c.id)) {
             None => break,
@@ -249,11 +256,18 @@ struct RunOnce {
     code: Option<i32>,
     ready: bool,
     timed_out: bool,
+    /// Stopped because the time for all of the cases was up.
+    cut: bool,
     /// The longest wait for an answer that came.
     slowest: Duration,
 }
 
-fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnce> {
+fn spawn_once(
+    h: &Harness,
+    input: String,
+    case_limit: Duration,
+    until: Option<Instant>,
+) -> Result<RunOnce> {
     let mut cmd = Command::new(&h.program);
     cmd.args(&h.args)
         .stdin(Stdio::piped())
@@ -311,6 +325,7 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
     // Starting can take longer than a case: an interpreter loads, or a binary is first paged in.
     let start_limit = h.case_timeout.max(Duration::from_secs(30));
     let mut timed_out = false;
+    let mut cut = false;
     let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait()? {
@@ -322,8 +337,10 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
         } else {
             start_limit
         };
-        if quiet > limit {
-            timed_out = true;
+        let is_ready = *ready.lock().unwrap();
+        cut = is_ready && until.is_some_and(|u| Instant::now() > u);
+        if quiet > limit || cut {
+            timed_out = !cut;
             let _ = child.kill();
             break child.wait()?;
         }
@@ -352,6 +369,7 @@ fn spawn_once(h: &Harness, input: String, case_limit: Duration) -> Result<RunOnc
         code: status.code(),
         ready,
         timed_out,
+        cut,
         slowest,
     })
 }

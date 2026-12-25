@@ -1038,6 +1038,113 @@ fn python_failures_are_excluded_at_total() {
     assert!(!o.status.success(), "{}", text(&o));
 }
 
+/// Bridges `source` as `f`, builds the preview of `port` in it, and gives its folder.
+#[cfg(target_os = "linux")]
+fn preview_of(dir: &Path, sig: &str, port: &str) -> std::path::PathBuf {
+    std::fs::write(dir.join("f.py"), "def f(xs):\n    return 0\n").unwrap();
+    let o = run(&["bridge", "f.py", "f", "--sig", sig, "--out", "p"], dir);
+    assert!(o.status.success(), "{}", text(&o));
+    let p = dir.join("p");
+    std::fs::write(p.join("src/lib.rs"), port).unwrap();
+    let o = run(&["stress", ".", "--runner", "cmd:false"], &p);
+    assert!(text(&o).contains("f"), "{}", text(&o));
+    p
+}
+
+/// `stress` compares two builds. Without Rattle's compiler, the other is rustc's build of a port with a bug.
+#[test]
+#[cfg(target_os = "linux")]
+fn stress_finds_what_two_builds_differ_on() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let wrong =
+        "pub fn f(xs: &[u8]) -> u8 {\n    if xs.len() > 2 && xs[1] == 77 { 1 } else { 0 }\n}\n";
+    let p = preview_of(tmp.path(), "fn f(xs: &[u8]) -> u8", wrong);
+    let other = tmp.path().join("other");
+    std::fs::copy(p.join(".rattle-anything/preview/harness"), &other).unwrap();
+    let runner = format!("cmd:{}", other.display());
+    let o = run(&["stress", ".", "--runner", &runner], &p);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(
+        text(&o).contains("gave the same answer to all"),
+        "{}",
+        text(&o)
+    );
+
+    let right = "pub fn f(xs: &[u8]) -> u8 {\n    let _ = xs;\n    0\n}\n";
+    std::fs::write(p.join("src/lib.rs"), right).unwrap();
+    std::fs::write(tmp.path().join("in.jsonl"), "[[5, 77, 5, 6]]\n").unwrap();
+    let args = [
+        "stress",
+        ".",
+        "--runner",
+        &runner,
+        "--inputs",
+        "../in.jsonl",
+    ];
+    let o = run(&args, &p);
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{said}");
+    assert!(said.contains("`f([0, 77, 0])`"), "{said}");
+    let said = text(&run(&["trust", "."], &p));
+    assert!(said.contains("the two compilers' builds differ"), "{said}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn stress_sees_the_stack_grow() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port =
+        "pub fn f(xs: &[u8]) -> usize {\n    if xs.is_empty() { 0 } else { 1 + f(&xs[1..]) }\n}\n";
+    let p = preview_of(tmp.path(), "fn f(xs: &[u8]) -> usize", port);
+    let runner = format!(
+        "cmd:{}",
+        p.join(".rattle-anything/preview/harness").display()
+    );
+    let o = run(&["stress", ".", "--runner", &runner, "--json"], &p);
+    assert!(o.status.success(), "{}", text(&o));
+    let json: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let grows = &json["result"]["stack"]["grows"];
+    assert_eq!(grows["param"], "xs", "{json}");
+    let at = grows["runs_out_at"].as_u64().unwrap();
+    assert!((1_000..2_000_000).contains(&at), "{at}");
+    let said = text(&run(&["trust", "."], &p));
+    assert!(said.contains("out of stack with about"), "{said}");
+}
+
+#[test]
+fn bridge_and_analyze_warn_about_what_rattle_lacks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = "import re\n\ndef slug(s: str) -> str:\n    return clean(s)\n\ndef clean(s: str) -> str:\n    return re.sub('a', '', s)\n\ndef up(s: str) -> str:\n    return s.upper()\n";
+    std::fs::write(tmp.path().join("slug.py"), src).unwrap();
+    let said = text(&run(
+        &["bridge", "slug.py", "slug", "--out", "a"],
+        tmp.path(),
+    ));
+    let warning = "**regular expressions** (`slug` through `clean`, line 7";
+    assert!(
+        said.contains("Before you start") && said.contains(warning),
+        "{said}"
+    );
+    let said = text(&run(&["bridge", "slug.py", "up", "--out", "b"], tmp.path()));
+    assert!(!said.contains("Before you start"), "{said}");
+    let said = text(&run(
+        &["bridge", "slug.py", "--all", "--out", "c"],
+        tmp.path(),
+    ));
+    assert!(said.contains(warning), "{said}");
+    let said = text(&run(&["analyze", "slug.py"], tmp.path()));
+    assert!(
+        said.contains("`slug` through `clean`, line 7") && said.contains("Start with `up`"),
+        "{said}"
+    );
+}
+
 #[test]
 fn mcp_lists_tools_without_a_lock_tool() {
     let mut child = bin()
@@ -1070,6 +1177,7 @@ fn mcp_lists_tools_without_a_lock_tool() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     assert!(tools.contains(&"gate"));
+    assert!(tools.contains(&"stress"));
     assert!(!tools.iter().any(|t| t.contains("lock")));
 }
 

@@ -12,6 +12,7 @@ mod goals;
 mod harness;
 mod improve;
 mod inputs;
+mod lacks;
 mod lint;
 mod mcp;
 mod mutate;
@@ -35,6 +36,7 @@ mod sign;
 mod source;
 mod status;
 mod strength;
+mod stress;
 mod strip;
 mod toolchain;
 mod trust;
@@ -211,6 +213,25 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// auto, rattle, unproved, preview or cmd:<command>
+        #[arg(long, default_value = "auto")]
+        runner: String,
+        /// One unit of a project with several (default: every unit).
+        #[arg(long)]
+        unit: Option<String>,
+    },
+    /// Try what the proofs leave out: whether rustc's build of the port answers as Rattle's does, and how much stack it takes.
+    Stress {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// How many new inputs to try, besides the recorded ones and those that the search finds.
+        #[arg(long, default_value_t = 2000)]
+        cases: usize,
+        #[arg(long)]
+        seed: Option<u64>,
+        /// Real inputs to try too: a JSONL file with one JSON array of arguments per line.
+        #[arg(long)]
+        inputs: Option<PathBuf>,
+        /// Rattle's side: auto, rattle, unproved or cmd:<command>
         #[arg(long, default_value = "auto")]
         runner: String,
         /// One unit of a project with several (default: every unit).
@@ -676,6 +697,24 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let p = Project::load(&dir)?;
             let r = PortRunner::parse(&runner, &p)?;
             check::each_unit(&p, unit.as_deref(), |v| check::diff(v, &r))?
+        }
+        Cmd::Stress {
+            dir,
+            cases,
+            seed,
+            inputs,
+            runner,
+            unit,
+        } => {
+            let p = Project::load(&dir)?;
+            let runner = stress::runner(&runner, &p)?;
+            let look = stress::Look {
+                count: cases,
+                seed: seed.unwrap_or(p.manifest.seed),
+                given: inputs.as_deref(),
+                runner: &runner,
+            };
+            stress::stress(&p, unit.as_deref(), look)?
         }
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
         Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,

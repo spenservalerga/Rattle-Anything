@@ -60,6 +60,8 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": runner, "at": {"type": "array", "description": "The arguments to time it on, e.g. [1000000]. Default: the last ones"}, "note": {"type": "string", "description": "A few words on what is new, for the log"}}, "required": ["dir"]}},
         {"name": "gate", "description": "Decide whether the port is done: level, lint, locked contract, recorded and held-out cases, Rattle's proofs, and whether the contract leaves room for other answers.",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "runner": runner, "held_out": {"type": "integer"}}, "required": ["dir"]}},
+        {"name": "stress", "description": "Look for what the proofs leave out: inputs where Rattle's build of the port and rustc's differ, and how much stack the port takes, with the size of argument at which it runs out and dies. Show the user what it finds.",
+         "inputSchema": {"type": "object", "properties": {"dir": dir, "unit": unit, "runner": {"type": "string", "description": "auto, rattle or unproved"}, "cases": {"type": "integer"}, "seed": {"type": "integer"}, "inputs": {"type": "string", "description": "A JSON file of inputs to add"}}, "required": ["dir"]}},
         {"name": "raise_level", "description": "Raise the unit's target level (lowering is the user's decision).",
          "inputSchema": {"type": "object", "properties": {"dir": dir, "level": {"type": "string"}}, "required": ["dir", "level"]}},
         {"name": "status", "description": "Where a port stands: each unit's recording and port, the last diff and gate, the contract lock, and the next step.",
@@ -277,6 +279,17 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                     signers: crate::sign::signers(None),
                 },
             )
+        }
+        "stress" => {
+            let p = project(args)?;
+            let r = crate::stress::runner(s(args, "runner").unwrap_or("auto"), &p)?;
+            let look = crate::stress::Look {
+                count: n(args, "cases").unwrap_or(2000) as usize,
+                seed: n(args, "seed").unwrap_or(p.manifest.seed),
+                given: s(args, "inputs").map(Path::new),
+                runner: &r,
+            };
+            crate::stress::stress(&p, s(args, "unit"), look)
         }
         "raise_level" => {
             let mut p = project(args)?;

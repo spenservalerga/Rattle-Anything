@@ -46,6 +46,7 @@ rattle-anything diff rattle/FN-rt              # through Rattle's own build
 rattle-anything mutate rattle/FN-rt --proofs   # planted bugs: each must fail the cases or the proof
 rattle-anything contract review rattle/FN-rt   # the contract in plain words, for the user to read and lock
 rattle-anything gate rattle/FN-rt              # done only when this passes
+rattle-anything stress rattle/FN-rt            # what no proof covers: the stack, and mistakes of Rattle's compiler
 rattle-anything improve rattle/FN-rt --at '[1000000]'   # then: keep a rewrite only if it is proved and faster
 rattle-anything status rattle/FN-rt            # at any point: where the port stands, and the next step
 ```
@@ -148,6 +149,12 @@ a preview result as verified.
   end of a list, an endless loop. They decide whether to fix the original and record again, to keep what it does,
   or to leave the input out. Don't fix the original on your own. Finding nothing doesn't prove that it's right.
   If there is a second implementation, `bugs DIR --against FILE[:FUNCTION]` lists where the two differ.
+- **Say early what Rattle lacks.** `analyze` and `bridge` list what the original uses that Rattle has nothing for, such as a
+  package, regular expressions or `async`, and what to do instead. Settle that with the user before you write the port.
+  They read the text, so look for more yourself.
+- **Run `stress` once the gate passes.** No proof covers the stack: a function that calls itself for each item can be proved
+  right and die on a long list. Write a loop instead, or tell the user the size. If Rattle's build and rustc's
+  differ, show the user the input and write that line in another way.
 - **Read what the inputs don't reach.** `record` and `bugs` list the original's lines that no input ran, and the
   recording says nothing about those. Work out from the source what gets there and add it with `--inputs FILE`, or tell
   the user that nothing can.
@@ -173,8 +180,8 @@ a preview result as verified.
 ## Tools
 
 The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
-`record`, `bugs`, `diff`, `lint`, `goals`, `prove`, `contract` (show only), `review`, `mutate`, `gate`, `improve`, `raise_level`, `doctor`,
-`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff` and `mutate` take `unit`. If neither is available, ask the user to install it:
+`record`, `bugs`, `diff`, `lint`, `goals`, `prove`, `contract` (show only), `review`, `mutate`, `gate`, `stress`, `improve`, `raise_level`, `doctor`,
+`explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff`, `mutate` and `stress` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
 `rattle-anything setup` to add the MCP tools, then restart the agent.
 

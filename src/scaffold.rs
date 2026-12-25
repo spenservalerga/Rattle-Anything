@@ -316,6 +316,8 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     let _ = writeln!(text, "  signature  {sig}");
     let _ = writeln!(text, "  port       {}", root.display());
     text.push_str(&type_notes(&a, &lang, &sig, source_text.as_deref()));
+    let (lacks, lacks_json) = lacks_note(&a, &lang, source_text.as_deref());
+    text.push_str(&lacks);
     if project.manifest.lock.is_some() {
         let _ = writeln!(
             text,
@@ -331,7 +333,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
     Ok(Report {
         text,
         ok: true,
-        json: json!({"dir": dir, "unit": sig.name, "signature": sig.to_string(), "units": project.all_units().len()}),
+        json: json!({"dir": dir, "unit": sig.name, "signature": sig.to_string(), "units": project.all_units().len(), "lacks": lacks_json}),
     })
 }
 
@@ -400,6 +402,7 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
     }
     let mut dir = into;
     let mut ported: Vec<String> = Vec::new();
+    let mut joined: Vec<String> = Vec::new();
     let mut skipped: Vec<(String, String)> = Vec::new();
     for name in names {
         let mut one = a.clone();
@@ -427,6 +430,7 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
             Ok(_) => {
                 dir.get_or_insert_with(|| out.clone());
                 ported.push(sig.to_string());
+                joined.push(name);
             }
             Err(e) => skipped.push((name, first_line(&format!("{e:#}")))),
         }
@@ -470,6 +474,11 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
             dir.display()
         );
     }
+    let mut lacks = crate::analyze::lacks_of(&lang, &path, &text, None);
+    // Of those that joined, or that one of them calls.
+    lacks.retain(|(f, _)| joined.iter().any(|n| n.rsplit('.').next() == Some(f)));
+    let (note, lacks_json) = lacks_text(&lacks);
+    report.push_str(&note);
     let _ = writeln!(
         report,
         "\nNext: rattle-anything record {} (every unit)",
@@ -478,7 +487,7 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
     Ok(Report {
         text: report,
         ok: true,
-        json: json!({"dir": dir, "ported": ported, "skipped": skipped_json(&skipped)}),
+        json: json!({"dir": dir, "ported": ported, "skipped": skipped_json(&skipped), "lacks": lacks_json}),
     })
 }
 
@@ -526,6 +535,29 @@ fn type_notes(a: &BridgeArgs, lang: &str, sig: &Signature, source: Option<&str>)
         out.push_str("\nA Go `rune` parameter is typed `char`, so the recording tries only Unicode scalar values. A rune can be any int32: if the function handles negative values, surrogates (0xD800 to 0xDFFF) or values past 0x10FFFF, bridge it again with --sig and `i32` in place of `char`.\n");
     }
     out
+}
+
+/// What the original uses that Rattle has nothing for, as a warning and as JSON. A program is all of its file.
+fn lacks_note(a: &BridgeArgs, lang: &str, source: Option<&str>) -> (String, serde_json::Value) {
+    let (Some(path), Some(source)) = (&a.original, source) else {
+        return (String::new(), json!([]));
+    };
+    let function = (!a.program).then_some(a.function.as_str());
+    let found = crate::analyze::lacks_of(lang, path, source, function);
+    lacks_text(&found)
+}
+
+fn lacks_text(found: &[(String, Vec<crate::lacks::Lack>)]) -> (String, serde_json::Value) {
+    let all: Vec<_> = found
+        .iter()
+        .map(|(f, lacks)| json!({"function": f, "lacks": lacks}))
+        .collect();
+    let text = crate::lacks::text(found).map(|t| {
+        format!(
+            "\nBefore you start: the original uses what Rattle lacks. Decide what the port does about it.\n\n{t}"
+        )
+    });
+    (text.unwrap_or_default(), json!(all))
 }
 
 /// `fn NAME(..) -> ..` → NAME.
@@ -631,6 +663,8 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     let _ = writeln!(text, "  port       {}", dir.join(a.level.file()).display());
     let _ = writeln!(text, "  task       {}", dir.join("TASK.md").display());
     text.push_str(&type_notes(&a, &lang, &sig, source_text.as_deref()));
+    let (lacks, lacks_json) = lacks_note(&a, &lang, source_text.as_deref());
+    text.push_str(&lacks);
     if project.rattle_home().is_none() {
         let _ = writeln!(
             text,
@@ -641,7 +675,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
     Ok(Report {
         text,
         ok: true,
-        json: json!({"dir": dir, "signature": sig.to_string(), "level": a.level.name()}),
+        json: json!({"dir": dir, "signature": sig.to_string(), "level": a.level.name(), "lacks": lacks_json}),
     })
 }
 

@@ -1,0 +1,6 @@
+
+use Rattle.port.crate.given as given
+
+-- Each call is for a shorter list, so they end.
+abbrev pub zeros-size {𝓁} : given.zeros-size-type {𝓁}
+zeros-size xs = length xs.now

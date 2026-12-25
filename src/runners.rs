@@ -198,13 +198,7 @@ fn rust_watched(
 ) -> Result<(PathBuf, Map)> {
     let bin = std::fs::canonicalize(build_rust_original(sig, function, path, dir, true)?)?;
     // It says where its blocks are, and the disassembly says which lines those have.
-    let out = Command::new(&bin)
-        .env("RATTLE_ANYTHING_BLOCKS", "1")
-        .output()?;
-    let starts: Vec<u64> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|l| u64::from_str_radix(l, 16).ok())
-        .collect();
+    let starts = block_starts(&bin)?;
     let dir = std::fs::canonicalize(dir)?;
     let copy = [
         Some(dir.join("original.rs")),
@@ -491,20 +485,7 @@ fn build_rust_original(
     }
     .replacen("\nfn main() {", "\npub fn main() {", 1);
     if watch {
-        for (at, more) in [
-            ("\npub fn main() {\n", "    went::begin();\n"),
-            (
-                "        let id = read_u64(&mut p);\n",
-                "        went::start(id);\n",
-            ),
-            (
-                "        println!(\"{}\", out);\n",
-                "        went::tell();\n",
-            ),
-        ] {
-            harness = harness.replacen(at, &format!("{at}{more}"), 1);
-        }
-        harness.push_str(RUST_WENT);
+        harness = with_went(harness);
     }
     module.push_str(
         "\n\n#[allow(dead_code, unused_imports, clippy::all)]\npub mod rattle_anything_harness {\n",
@@ -985,18 +966,100 @@ fn run_step(mut cmd: Command, step: &str, crate_name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The harness's `main`, saying which blocks each case went through.
+fn with_went(mut harness: String) -> String {
+    for (at, more) in [
+        ("fn main() {\n", "    went::begin();\n"),
+        (
+            "        let id = read_u64(&mut p);\n",
+            "        went::start(id);\n",
+        ),
+        (
+            "        println!(\"{}\", out);\n",
+            "        went::tell();\n",
+        ),
+    ] {
+        harness = harness.replacen(at, &format!("{at}{more}"), 1);
+    }
+    harness.push_str(RUST_WENT);
+    harness
+}
+
 /// Strips the crate's sources into `.rattle-anything/preview` and compiles them with rustc.
 /// A build of the same stripped sources and harness is reused.
 pub fn build_preview(project: &Project, crate_dir: &Path, sigs: &[Signature]) -> Result<PathBuf> {
-    let out_dir = project.state().join("preview");
-    let staged = project.state().join("preview-src");
+    build_preview_as(project, crate_dir, sigs, false)
+}
+
+/// The port as rustc builds it, which notes the port's lines that each case ran.
+pub fn port_watched(project: &Project) -> Result<Watched> {
+    let bin = build_preview_as(project, &project.dir, &project.all_sigs()?, true)?;
+    let bin = std::fs::canonicalize(bin)?;
+    let src = std::fs::canonicalize(project.state().join("preview-watched/src"))?;
+    let starts = block_starts(&bin)?;
+    // Each file has its own lines, so only a port in one file gets a report of them.
+    let mut map = Map::Told;
+    for f in crate::lint::files_under(&src) {
+        let Some((Map::Blocks(more), _)) =
+            reach::blocks(&bin, "rattle_anything_base", &f, Some(&starts))
+        else {
+            continue;
+        };
+        if let Map::Blocks(all) = &mut map {
+            for (id, b) in more {
+                if !b.lines.is_empty() {
+                    all.insert(id, b);
+                }
+            }
+        } else {
+            map = Map::Blocks(more);
+        }
+    }
+    let mut harness = Harness::new(bin.display().to_string(), vec![]);
+    harness.prelude = project.unit_line();
+    Ok(Watched {
+        harness,
+        blind: String::new(),
+        map,
+        places: Places::new(),
+    })
+}
+
+/// Where a watched build's blocks start, as it says itself.
+fn block_starts(bin: &Path) -> Result<Vec<u64>> {
+    let out = Command::new(bin)
+        .env("RATTLE_ANYTHING_BLOCKS", "1")
+        .output()?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| u64::from_str_radix(l, 16).ok())
+        .collect())
+}
+
+fn build_preview_as(
+    project: &Project,
+    crate_dir: &Path,
+    sigs: &[Signature],
+    watch: bool,
+) -> Result<PathBuf> {
+    let name = if watch { "preview-watched" } else { "preview" };
+    let out_dir = project.state().join(name);
+    let staged = project.state().join(format!("{name}-src"));
+    let how: Vec<&str> = if watch {
+        [&["-C", "debug-assertions=off"], RUST_COVER].concat()
+    } else {
+        vec!["-O"]
+    };
     let _ = std::fs::remove_dir_all(&staged);
     std::fs::create_dir_all(&staged)?;
     copy_stripped(&crate_dir.join("src"), &staged)?;
     if !staged.join("lib.rs").exists() {
         bail!("no src/lib.rt or src/lib.rs to preview");
     }
-    let main = harness::rust_units(sigs, "port", "");
+    let mut main = harness::rust_units(sigs, "port", "");
+    if watch {
+        main = with_went(main);
+    }
     let mut fingerprint = main.clone();
     for f in crate::lint::files_under(&staged) {
         fingerprint.push_str(&f.display().to_string());
@@ -1011,47 +1074,32 @@ pub fn build_preview(project: &Project, crate_dir: &Path, sigs: &[Signature]) ->
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir)?;
     std::fs::rename(&staged, out_dir.join("src"))?;
-    rustc(
-        &out_dir,
-        &[
+    let build = |more: &[&str]| {
+        let same = [
             "--edition",
             "2021",
-            "--crate-type",
-            "rlib",
-            "--crate-name",
-            "port",
-            "-O",
             "-A",
             "warnings",
             "-C",
             "overflow-checks=on",
-            "src/lib.rs",
-            "-o",
-            "libport.rlib",
-        ],
-    )
+        ];
+        rustc(&out_dir, &[&same, how.as_slice(), more].concat())
+    };
+    build(&[
+        "--crate-type",
+        "rlib",
+        "--crate-name",
+        "port",
+        "src/lib.rs",
+        "-o",
+        "libport.rlib",
+    ])
     .context(
         "the preview couldn't compile the port. Rattle-only code that the preview can't strip \
          (a Model's view in code, std::slot, &pin) needs --runner rattle",
     )?;
     std::fs::write(out_dir.join("main.rs"), main)?;
-    rustc(
-        &out_dir,
-        &[
-            "--edition",
-            "2021",
-            "-O",
-            "-A",
-            "warnings",
-            "-C",
-            "overflow-checks=on",
-            "main.rs",
-            "--extern",
-            "port=libport.rlib",
-            "-o",
-            "harness",
-        ],
-    )?;
+    build(&["main.rs", "--extern", "port=libport.rlib", "-o", "harness"])?;
     std::fs::write(out_dir.join("stamp"), stamp)?;
     Ok(bin)
 }

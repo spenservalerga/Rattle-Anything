@@ -2,13 +2,14 @@
 //! of the ladder to start each one on. No model, no network, no changes to the code.
 
 use crate::check::Report;
+use crate::lacks::{self, Lack};
 use crate::scaffold::detect_lang;
 use crate::sig;
 use crate::source;
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,8 @@ pub struct Candidate {
     pub start_level: String,
     pub signature: Option<String>,
     pub notes: Vec<String>,
+    /// What it uses that Rattle has nothing for.
+    pub lacks: Vec<Lack>,
     pub leaf: bool,
 }
 
@@ -70,6 +73,7 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     };
     let mut funcs: Vec<(PathBuf, String, Func, std::rc::Rc<str>)> = Vec::new();
     let mut blockers: Vec<Blockers> = Vec::new();
+    let mut lacks: HashMap<(PathBuf, usize), Vec<Lack>> = HashMap::new();
     let mut other_langs: HashSet<&str> = HashSet::new();
     for f in &files {
         let Some(lang) = detect_lang(f) else { continue };
@@ -80,16 +84,15 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
             continue;
         }
         let found = match lang {
-            "python" => python_funcs(&text),
-            "typescript" | "javascript" => brace_funcs(&text, &["function "], true),
-            "rust" => rust_funcs(&text),
-            "go" => brace_funcs(&text, &["func "], false),
-            "c" => c_funcs(&text),
+            "python" | "typescript" | "javascript" | "rust" | "go" | "c" => funcs_in(lang, &text),
             _ => {
                 other_langs.insert(lang);
                 vec![]
             }
         };
+        for (line, l) in lacks_among(lang, f, &text, &found) {
+            lacks.insert((f.clone(), line), l);
+        }
         if lang == "rust" {
             let b = rust_blockers(&text);
             if !b.is_empty() {
@@ -116,7 +119,13 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
         .filter(|(_, _, f, _)| {
             !f.name.starts_with("test") && f.name != "main" && f.name != "__init__"
         })
-        .map(|(path, lang, f, text)| assess(path, root, lang, f, text, &names))
+        .map(|(path, lang, f, text)| {
+            let lacks = lacks
+                .get(&(path.clone(), f.line))
+                .cloned()
+                .unwrap_or_default();
+            assess(path, root, lang, f, text, &names, lacks)
+        })
         .collect();
     cands.sort_by(|a, b| b.score.cmp(&a.score).then(a.lines.cmp(&b.lines)));
 
@@ -167,6 +176,17 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
             );
         }
     }
+    let shown: Vec<(String, Vec<Lack>)> = cands
+        .iter()
+        .take(limit)
+        .map(|c| (c.function.clone(), c.lacks.clone()))
+        .collect();
+    if let Some(t) = lacks::text(&shown) {
+        let _ = write!(
+            text,
+            "\n## What these use that Rattle lacks\n\nDecide what the port does about it before you start one.\n\n{t}"
+        );
+    }
     if !blockers.is_empty() {
         text.push_str("\n## Rattle can't take these as they are\n\n");
         for b in &blockers {
@@ -189,17 +209,81 @@ pub fn analyze(root: &Path, limit: usize) -> Result<Report> {
     })
 }
 
-/// The functions in one file that `bridge --all` tries, in source order: top-level, not methods,
-/// tests or `main`. Whether each can be ported is for its signature to say.
-pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
-    let found = match lang {
+fn funcs_in(lang: &str, text: &str) -> Vec<Func> {
+    match lang {
         "python" => python_funcs(text),
         "typescript" | "javascript" => brace_funcs(text, &["function "], true),
         "rust" => rust_funcs(text),
         "go" => brace_funcs(text, &["func "], false),
         "c" => c_funcs(text),
         _ => vec![],
+    }
+}
+
+/// By the line of each function's header.
+fn lacks_among(lang: &str, path: &Path, text: &str, funcs: &[Func]) -> Vec<(usize, Vec<Lack>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let pieces = funcs
+        .iter()
+        .map(|f| lacks::Piece {
+            name: &f.name,
+            // The body may start below the header.
+            line: f
+                .body
+                .lines()
+                .next()
+                .and_then(|first| (f.line..=lines.len()).find(|n| lines[n - 1].ends_with(first)))
+                .unwrap_or(f.line),
+            body: &f.body,
+        })
+        .collect::<Vec<_>>();
+    let starts: Vec<usize> = pieces.iter().map(|p| p.line).collect();
+    let file = lacks::File::new(lang, path, text, pieces);
+    funcs
+        .iter()
+        .zip(starts)
+        .map(|(f, line)| (f.line, file.of(&f.name, line)))
+        .filter(|(_, l)| !l.is_empty())
+        .collect()
+}
+
+/// What a file's functions use that Rattle has nothing for: of one (`Type.method` too), or of all.
+pub fn lacks_of(
+    lang: &str,
+    path: &Path,
+    text: &str,
+    function: Option<&str>,
+) -> Vec<(String, Vec<Lack>)> {
+    let funcs = funcs_in(lang, text);
+    let lines: Vec<&str> = text.lines().collect();
+    let wanted = |f: &Func| match function.map(|n| n.rsplit_once('.').unwrap_or(("", n))) {
+        None => true,
+        Some(("", name)) => f.name == name,
+        Some((ty, name)) => {
+            // Its type is in a Go method's own header, or in that of the block around it.
+            let header = lines[..f.line].iter().rev().find(|l| {
+                let l = l.trim_start();
+                (lang == "go" && l.starts_with("func "))
+                    || ["class ", "export ", "abstract ", "impl", "trait "]
+                        .iter()
+                        .any(|w| l.starts_with(w))
+            });
+            f.name == name && header.is_none_or(|h| source::find_word(h, ty, 0).is_some())
+        }
     };
+    lacks_among(lang, path, text, &funcs)
+        .into_iter()
+        .filter_map(|(line, l)| {
+            let f = funcs.iter().find(|f| f.line == line)?;
+            wanted(f).then(|| (f.name.clone(), l))
+        })
+        .collect()
+}
+
+/// The functions in one file that `bridge --all` tries, in source order: top-level, not methods,
+/// tests or `main`. Whether each can be ported is for its signature to say.
+pub fn functions_in(lang: &str, text: &str) -> Vec<String> {
+    let found = funcs_in(lang, text);
     let lines: Vec<&str> = text.lines().collect();
     let mut found: Vec<Func> = found
         .into_iter()
@@ -621,7 +705,7 @@ fn c_funcs(text: &str) -> Vec<Func> {
 }
 
 /// Masks strings ('..', "..", `..`) and comments in C-like languages, keeping byte offsets.
-fn mask_c_like(src: &str) -> String {
+pub fn mask_c_like(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = b.to_vec();
     let mut i = 0;
@@ -753,6 +837,7 @@ fn assess(
     f: &Func,
     text: &str,
     names: &HashSet<String>,
+    lacks: Vec<Lack>,
 ) -> Candidate {
     let body = &f.body;
     let mut notes = Vec::new();
@@ -760,6 +845,11 @@ fn assess(
     let signature = sig::infer(lang, text, &f.name, &[])
         .ok()
         .map(|i| i.sig.to_string());
+    if !lacks.is_empty() {
+        score -= (lacks.len() as i32 * 20).min(50);
+        let whats: Vec<&str> = lacks.iter().map(|l| l.what.as_str()).collect();
+        notes.push(format!("**Rattle lacks** {}", whats.join(", ")));
+    }
     if signature.is_none() {
         score -= 25;
         notes.push("needs --sig (untyped or unsupported types)".into());
@@ -894,6 +984,7 @@ fn assess(
         start_level: start_level.into(),
         signature,
         notes,
+        lacks,
         leaf,
     }
 }

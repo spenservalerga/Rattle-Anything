@@ -1,0 +1,6 @@
+
+-- How many of the numbers are zero.
+abbrev pub zeros : List ℕ → ℕ
+zeros [] = 0
+zeros (zero ∷ xs) = 1 + zeros xs
+zeros (suc _ ∷ xs) = zeros xs
