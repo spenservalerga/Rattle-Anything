@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+-- What one chunk says, and that `fresh` writes one that says its pixel.
+pub mod Chunks
+-- Why every picture comes back.
+pub mod Keeping
+-- `describe` and `decode`.
+pub mod Decoding
+-- `encode`, which puts the two together.
+pub mod Encoding
+
+-- The tactic that tries every goal that has no answer in these.
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+pub ruleset default_tactic = (auto, append-nil, append_assoc)

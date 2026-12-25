@@ -196,6 +196,11 @@ for every text. `rattle-anything run --release examples/qr/main.rs "any text"` d
 Its reader is proved as well: tear a code, or cover it in dirt, and the text still comes back as long as half as many
 bytes are wrong as there are check bytes, wherever the damage is. It never makes up a text either.
 
+[![An island that the proved port packed and gave back byte for byte, and the noise that comes back when one line says 63 in place of 62](examples/media/qoi.png)](examples/README.md#an-image-format)
+
+[An image format](examples/ports/qoi-rt/src/lib.rt), QOI, ported from [its reference code in C](examples/originals/qoi.h).
+Rattle proved that every picture comes back exactly, and that no file can crash the reader, however damaged it is.
+
 [![Four famous bugs are planted in proved code, and each time Rattle says what no longer holds](examples/media/museum.gif)](examples/README.md#a-museum-of-famous-bugs)
 
 [Four famous bugs](examples/README.md#a-museum-of-famous-bugs), Heartbleed among them, put back into code that
@@ -649,6 +654,11 @@ Version 0.9. What has been run:
     `mutate --runner rattle --proofs --max 10` plants 139 mutants, up to 10 in each function and what it calls, so
     some of them twice. The proofs refuse 137, 24 of which the cases miss. The other two are the same function: they
     turn `>` into `>=` where the code before has ruled out that the two are equal.
+  - the QOI image format, shipped as `examples/ports/qoi-rt`, from its C reference code. The contract of `encode` says
+    only that `decode` gives the picture back, that the file says the same of it, and how long the file can get, so nothing in
+    it was copied from how C does that. The proof is some 1,100 lines, and holds for 32-bit machines too.
+    `mutate --runner rattle --proofs --max 10` plants 30 mutants, and the proofs refuse them all, 4 of which the cases miss.
+    A converter built on it, `examples/qoi`, makes files that another reader of the format, Pillow, opens as the same picture.
   - three functions from Python that make up Conway's Game of Life, up to a whole board's next
     generation, shipped as `examples/ports/life-rt`. The proof is a loop invariant and one lemma, and
     `mutate --runner rattle --proofs` plants 21 mutants, of which the cases and the proofs refuse all
@@ -705,7 +715,7 @@ Version 0.9. What has been run:
 
 What hasn't, yet:
 
-- **Larger proofs.** Thirty-eight functions have been proved end to end at L3: the 15 of Go's `unicode/utf8`, three that make
+- **Larger proofs.** Forty-one functions have been proved end to end at L3: the 15 of Go's `unicode/utf8`, the three of an image format, three that make
   up the Game of Life, a fast version of it, two that pack and unpack recordings of it, three
   that keep a world as its seed and changes, four famous for their bugs, one over strings, and three that
   work for any type, among others. So have two whole programs, a small `wc` and a small `grep -F`. One library has been
@@ -723,9 +733,13 @@ only Rattle has, such as `std::slot`, `&pin` or vectors (`std::simd`).
 
 ## License
 
-MIT or Apache-2.0, at your option, except `examples/originals/utf8.go` and the port derived
-from it in `examples/ports/utf8-rt`, which are Copyright 2009 The Go Authors under Go's
-BSD-3-Clause license ([`examples/originals/LICENSE-go`](examples/originals/LICENSE-go)).
+MIT or Apache-2.0, at your option, except two originals and the ports derived from them:
+
+- `examples/originals/utf8.go` and `examples/ports/utf8-rt` are Copyright 2009 The Go Authors under Go's
+  BSD-3-Clause license ([`examples/originals/LICENSE-go`](examples/originals/LICENSE-go)).
+- `examples/originals/qoi.h` and `examples/ports/qoi-rt` are Copyright 2021 Dominic Szablewski under the MIT license at
+  the top of [`qoi.h`](examples/originals/qoi.h).
+
 Rattle is Copyright Anthropic PBC under Apache-2.0; this project is independent and not
 affiliated with Anthropic. The downloads have the licenses of the libraries in them, in `notices/`.
 

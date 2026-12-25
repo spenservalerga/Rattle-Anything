@@ -21,9 +21,12 @@ Typedefs and macros in its headers are followed (`uLong`, `API(int)`).
 | `struct point p`, a struct of the file by value | `p: &Point` |
 | `const struct point *p` | `p: &Point` |
 | `struct point *p` (not const) | `p: &mut Point`, compared after the call |
+| `size_t *len` or `int *len`, last, in a function that returns `T *` | nothing: it says how long the list is that comes back |
 
 A return type is an integer, `bool`, `double`, `void`, `char *` (read as a string), or one of
-the file's structs by value.
+the file's structs by value. A function that returns `T *` and says how long it is through its last parameter, such as
+`unsigned char *pack(const int *xs, size_t n, size_t *len)`, gives an `Option<Vec<T>>`, with `None` for NULL. If it never
+returns NULL for a failure, `--sig` can say `Vec<T>`. The harness frees nothing.
 
 Structs are read from `struct NAME { .. };` and `typedef struct [TAG] { .. } NAME;` in the
 file. Their fields must be the scalars above or another of these structs; a struct with a
@@ -32,7 +35,7 @@ tag, in CamelCase without a trailing `_t`. A name that would shadow `Box`, `Vec`
 `Option` or `Result` gets a `T`: `box_t` is `BoxT`. Field names stay as they are, with a `_`
 after a Rust keyword.
 
-Other shapes (arrays of structs, pointers without a length, output pointers to scalars,
+Other shapes (arrays of structs, pointers without a length, other output pointers to scalars,
 callbacks) need a wrapper function in C with one of these signatures, or `--original-cmd`.
 
 ## Semantics that make recorded cases differ

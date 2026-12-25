@@ -1,0 +1,294 @@
+//! The Quite OK Image format, at L3 correct: `decode` gives back every picture that `encode` was given, byte for
+//! byte, and what it makes of any other file is what the format says.
+//!
+//! A port of ../../originals/qoi.h by Dominic Szablewski, under the MIT license that is at the top of it.
+
+/// The sides of a picture, how many bytes a pixel has (3 or 4), and what its colors mean, which nothing here uses.
+#[derive(Drop)]
+pub struct QoiDesc {
+    pub width: u32,
+    pub height: u32,
+    pub channels: u8,
+    pub colorspace: u8,
+}
+
+/// Red, green, blue and alpha.
+type Pixel = (u8, u8, u8, u8);
+
+/// Where the table of colors keeps this one.
+#[total]
+#[inline]
+fn place(p: Pixel) -> usize
+    ensures is { result ≡ specs.place p }
+    ensures small { result < 64 }
+{
+    (p.0 as usize * 3 + p.1 as usize * 5 + p.2 as usize * 7 + p.3 as usize * 11) % 64
+}
+
+#[total]
+#[inline]
+fn same(p: Pixel, q: Pixel) -> bool
+    ensures { (result ≡ true) ↔ (p ≡ q) }
+{
+    p.0 == q.0 && p.1 == q.1 && p.2 == q.2 && p.3 == q.3
+}
+
+/// Whether a file can have these sides, channels and colorspace.
+#[total]
+fn allowed(width: u32, height: u32, channels: u8, colorspace: u8) -> bool
+    ensures { result ≡ specs.allowed width height channels colorspace }
+{
+    width != 0
+        && height != 0
+        && (channels == 3 || channels == 4)
+        && colorspace <= 1
+        && height < 400_000_000 / width
+}
+
+/// How far `new` is from `old`, going round at 256, plus `bias`.
+#[total]
+#[inline]
+fn ahead(new: u8, old: u8, bias: u32) -> u32
+    requires { bias ≤ 256 }
+    ensures is { result ≡ (new + 256 - old + bias) % 256 }
+    ensures small { result < 256 }
+{
+    (new as u32 + 256 - old as u32 + bias) % 256
+}
+
+/// The chunk for a pixel that isn't in the table.
+#[total]
+fn fresh(prev: Pixel, px: Pixel) -> Vec<u8>
+    ensures reads { specs.Reads_as prev result px }
+    ensures long { (1 ≤ length result) × (length result ≤ 5) }
+    ensures short { px.3 ≡ prev.3 → length result ≤ 4 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    if px.3 != prev.3 {
+        out.push(0xFF);
+        out.push(px.0);
+        out.push(px.1);
+        out.push(px.2);
+        out.push(px.3);
+        return out;
+    }
+    let red = ahead(px.0, prev.0, 2);
+    let green = ahead(px.1, prev.1, 2);
+    let blue = ahead(px.2, prev.2, 2);
+    if red < 4 && green < 4 && blue < 4 {
+        out.push((64 + red * 16 + green * 4 + blue) as u8);
+        return out;
+    }
+    // Red and blue as they differ from green.
+    let green = ahead(px.1, prev.1, 32);
+    let red = (ahead(px.0, prev.0, 40) + 256 - green) % 256;
+    let blue = (ahead(px.2, prev.2, 40) + 256 - green) % 256;
+    if green < 64 && red < 16 && blue < 16 {
+        out.push((128 + green) as u8);
+        out.push((red * 16 + blue) as u8);
+        return out;
+    }
+    out.push(0xFE);
+    out.push(px.0);
+    out.push(px.1);
+    out.push(px.2);
+    out
+}
+
+/// Adds a number's four bytes, the highest first.
+#[total]
+fn side(out: &mut Vec<u8>, n: u32)
+    ensures { out.new ≡ out.old ++ n / 16777216 ∷ n / 65536 % 256 ∷ n / 256 % 256 ∷ n % 256 ∷ [] }
+{
+    out.push((n / 0x100_0000) as u8);
+    out.push((n / 0x1_0000 % 256) as u8);
+    out.push((n / 0x100 % 256) as u8);
+    out.push((n % 256) as u8);
+}
+
+/// A file's first 14 bytes.
+#[total]
+fn header(desc: &QoiDesc) -> Vec<u8>
+    ensures { result ≡ specs.header desc.now.width desc.now.height desc.now.channels desc.now.colorspace }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.push(b'q');
+    out.push(b'o');
+    out.push(b'i');
+    out.push(b'f');
+    side(&mut out, desc.width);
+    side(&mut out, desc.height);
+    out.push(desc.channels);
+    out.push(desc.colorspace);
+    out
+}
+
+/// A picture as a file, or `None` if there are no such pictures or its bytes aren't as many as it says.
+#[total]
+pub fn encode(pixels: &[u8], desc: &QoiDesc) -> Option<Vec<u8>>
+    // The answer is a file that decodes to the same bytes and says the same of the picture, and it takes at most one
+    // byte more for each pixel, and 22. It is `None` only for a picture that no file can hold, or with the wrong
+    // number of bytes.
+    ensures { specs.Keeps pixels.now (desc.now.width, desc.now.height, desc.now.channels, desc.now.colorspace) result }
+{
+    if !allowed(desc.width, desc.height, desc.channels, desc.colorspace) {
+        return None;
+    }
+    let channels = desc.channels as usize;
+    if desc.width as usize * desc.height as usize * channels != pixels.len() {
+        return None;
+    }
+    let mut out = header(desc);
+    let mut table: [Pixel; 64] = [(0, 0, 0, 0); 64];
+    let mut prev: Pixel = (0, 0, 0, 255);
+    let mut run: usize = 0;
+    let mut at: usize = 0;
+    while at < pixels.len() {
+        let alpha = if channels == 4 { pixels[at + 3] } else { prev.3 };
+        let px: Pixel = (pixels[at], pixels[at + 1], pixels[at + 2], alpha);
+        at += channels;
+        if same(px, prev) {
+            run += 1;
+            if run == 62 || at == pixels.len() {
+                out.push((191 + run) as u8);
+                run = 0;
+            }
+        } else {
+            if run > 0 {
+                out.push((191 + run) as u8);
+                run = 0;
+            }
+            let k = place(px);
+            if same(table[k], px) {
+                out.push(k as u8);
+            } else {
+                table[k] = px;
+                let chunk = fresh(prev, px);
+                out.extend_from_slice(&chunk);
+            }
+        }
+        prev = px;
+    }
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    Some(out)
+}
+
+/// Four bytes as a number, the highest first.
+#[total]
+fn number(data: &[u8], at: usize) -> u32
+    requires { at + 4 ≤ length data.now }
+    ensures { result ≡ specs.number data.now at }
+{
+    data[at] as u32 * 0x100_0000 + data[at + 1] as u32 * 0x1_0000 + data[at + 2] as u32 * 0x100 + data[at + 3] as u32
+}
+
+/// What a file says of its picture, or zeros if it isn't one.
+#[total]
+pub fn describe(data: &[u8]) -> QoiDesc
+    // The answer is the sides, channels and colorspace in a file's first 14 bytes, or zeros if the bytes aren't a file
+    // or say a picture that they can't hold.
+    ensures { (result.width, result.height, result.channels, result.colorspace) ≡ specs.describe data.now }
+{
+    let none = QoiDesc { width: 0, height: 0, channels: 0, colorspace: 0 };
+    if data.len() < 22 || data.len() > 0x7FFF_FFFF {
+        return none;
+    }
+    if !(data[0] == b'q' && data[1] == b'o' && data[2] == b'i' && data[3] == b'f') {
+        return none;
+    }
+    let width = number(data, 4);
+    let height = number(data, 8);
+    let channels = data[12];
+    let colorspace = data[13];
+    if !allowed(width, height, channels, colorspace) {
+        return none;
+    }
+    // A byte stands for 62 pixels at most. A file of 23 bytes could ask for gigabytes otherwise.
+    if width as u64 * height as u64 > 62 * (data.len() as u64 - 22) {
+        return none;
+    }
+    QoiDesc { width, height, channels, colorspace }
+}
+
+/// The chunk at `at`: how many bytes it has, its pixel, and how many more times that comes.
+#[total]
+fn chunk(data: &[u8], at: usize, table: &[Pixel; 64], prev: Pixel) -> (usize, Pixel, usize)
+    requires { at + 8 < length data.now }
+    ensures is { result ≡ specs.chunk table.now prev (drop at data.now) }
+    ensures long { (1 ≤ result.0) × (result.0 ≤ 5) }
+{
+    let tag = data[at];
+    if tag == 0xFE {
+        return (4, (data[at + 1], data[at + 2], data[at + 3], prev.3), 0);
+    }
+    if tag == 0xFF {
+        return (5, (data[at + 1], data[at + 2], data[at + 3], data[at + 4]), 0);
+    }
+    if tag < 64 {
+        return (1, table[tag as usize], 0);
+    }
+    if tag < 128 {
+        let red = moved(prev.0, (tag / 16 % 4) as u32 + 254);
+        let green = moved(prev.1, (tag / 4 % 4) as u32 + 254);
+        let blue = moved(prev.2, (tag % 4) as u32 + 254);
+        return (1, (red, green, blue, prev.3), 0);
+    }
+    if tag < 192 {
+        let green = (tag % 64) as u32;
+        let more = data[at + 1];
+        let red = moved(prev.0, green + (more / 16) as u32 + 216);
+        let blue = moved(prev.2, green + (more % 16) as u32 + 216);
+        return (2, (red, moved(prev.1, green + 224), blue, prev.3), 0);
+    }
+    (1, prev, (tag - 192) as usize)
+}
+
+/// A byte and `by`, going round at 256.
+#[total]
+#[inline]
+fn moved(x: u8, by: u32) -> u8
+    requires { by ≤ 1000 }
+    ensures { result ≡ (x + by) % 256 }
+{
+    ((x as u32 + by) % 256) as u8
+}
+
+/// The picture in a file, with 3 or 4 channels, or with its own if `channels` is 0.
+#[total]
+pub fn decode(data: &[u8], channels: u8) -> Option<Vec<u8>>
+    // The answer is the picture that the format says these bytes are, or `None` if they aren't a file or `channels`
+    // isn't 0, 3 or 4.
+    ensures { result ≡ specs.decode data.now channels }
+{
+    let desc = describe(data);
+    if desc.width == 0 || !(channels == 0 || channels == 3 || channels == 4) {
+        return None;
+    }
+    let each = if channels == 0 { desc.channels } else { channels };
+    let count = desc.width as usize * desc.height as usize;
+    let mut out: Vec<u8> = Vec::with_capacity(count * each as usize);
+    let mut table: [Pixel; 64] = [(0, 0, 0, 0); 64];
+    let mut px: Pixel = (0, 0, 0, 255);
+    let mut more: usize = 0;
+    let mut at: usize = 14;
+    let mut left = count;
+    while left > 0 {
+        if more > 0 {
+            more -= 1;
+        } else if at + 8 < data.len() {
+            let (size, next, again) = chunk(data, at, &table, px);
+            at += size;
+            px = next;
+            more = again;
+            table[place(px)] = px;
+        }
+        out.push(px.0);
+        out.push(px.1);
+        out.push(px.2);
+        if each == 4 {
+            out.push(px.3);
+        }
+        left -= 1;
+    }
+    Some(out)
+}

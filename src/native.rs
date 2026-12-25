@@ -191,6 +191,17 @@ pub struct CParam {
     pub name: String,
 }
 
+impl CProto {
+    /// The integer type of the last parameter if that is where the function says how long the buffer is that
+    /// it returns: `unsigned char *pack(.., size_t *len)`.
+    fn buffer_len(&self) -> Option<String> {
+        let last = self.params.last()?;
+        let returns = self.ret.matches('*').count() == 1 && c_scalar(&c_base(&self.ret)).is_ok();
+        let counts = last.pointers() == 1 && !last.is_const() && c_int(&last.base()).is_some();
+        (returns && counts && c_base(&self.ret) != "char").then(|| last.base())
+    }
+}
+
 impl CParam {
     fn pointers(&self) -> usize {
         self.ty.matches('*').count()
@@ -551,7 +562,8 @@ pub fn infer_c(source: &str, name: &str) -> Result<Signature> {
     let structs = &proto.structs;
     let mut params = Vec::new();
     let mut i = 0;
-    while i < proto.params.len() {
+    let shown = proto.params.len() - usize::from(proto.buffer_len().is_some());
+    while i < shown {
         let p = &proto.params[i];
         let pname = rust_name(&p.name);
         let st = c_struct(structs, &p.base());
@@ -595,8 +607,12 @@ pub fn infer_c(source: &str, name: &str) -> Result<Signature> {
     let ret = if proto.ret.contains('*') {
         if ret_base == "char" {
             " -> String".to_string()
+        } else if proto.buffer_len().is_some() {
+            format!(" -> Option<Vec<{}>>", c_scalar(&ret_base)?)
         } else {
-            bail!("`{name}` returns a pointer, which the harness can't read back: wrap it")
+            bail!(
+                "`{name}` returns a pointer, and the harness can't tell to how much: give it a last parameter for the length, such as `size_t *len`, or wrap it"
+            )
         }
     } else if ret_base == "void" {
         String::new()
@@ -864,6 +880,21 @@ pub fn c_harness(
     }
     s.push_str("        if (p.bad || p.s[p.i] != 0) { ra_fail(id, \"err\", \"rattle-anything: unreadable case\"); continue; }\n");
     s.push_str("        if (nul) { ra_fail(id, \"range\", \"the input holds a NUL byte, which a C string can't\"); continue; }\n");
+    let buffer = match &sig.ret {
+        Ty::List { elem, .. } => Some((elem, false)),
+        Ty::Option(inner) => match &**inner {
+            Ty::List { elem, .. } => Some((elem, true)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if buffer.is_some() {
+        let len = proto.buffer_len().with_context(|| {
+            format!("`{function}` doesn't say how long the list is: it needs a last parameter such as `size_t *len`")
+        })?;
+        let _ = writeln!(s, "        {len} r_len = 0;");
+        args.push("&r_len".into());
+    }
     let call = format!("{function}({})", args.join(", "));
     let multi = !sig.mutables().is_empty();
     if sig.ret == Ty::Unit {
@@ -875,12 +906,17 @@ pub fn c_harness(
             s.push_str("        putchar('u');\n");
         }
     } else {
-        let ret_c = if proto.ret.contains('*') {
+        let ret_c = if buffer.is_some() {
+            format!("{} *", c_base(&proto.ret))
+        } else if proto.ret.contains('*') {
             "const char *".to_string()
         } else {
             c_base(&proto.ret)
         };
         let _ = writeln!(s, "        {ret_c} r = {call};");
+        if matches!(buffer, Some((_, false))) {
+            s.push_str("        if (r == NULL && r_len != 0) { ra_fail(id, \"err\", \"it returned NULL\"); continue; }\n");
+        }
         s.push_str("        printf(\"%llu\\tok\\t\", id);\n");
         if multi {
             s.push_str("        putchar('(');\n");
@@ -888,7 +924,21 @@ pub fn c_harness(
         if matches!(sig.ret, Ty::Str { .. }) {
             s.push_str("        if (r == NULL) { printf(\"\\n\"); fflush(stdout); continue; }\n");
         }
-        let _ = writeln!(s, "        {}", c_put(&sig.ret, "r", &proto.structs)?);
+        let put = match buffer {
+            Some((elem, may_lack)) => {
+                let list = format!(
+                    "putchar('['); for (size_t k = 0; k < (size_t)r_len; k++) {{ if (k) putchar(','); {} }} putchar(']');",
+                    c_put(elem, "r[k]", &proto.structs)?
+                );
+                if may_lack {
+                    format!("if (r == NULL) putchar('n'); else {{ putchar('s'); {list} }}")
+                } else {
+                    list
+                }
+            }
+            None => c_put(&sig.ret, "r", &proto.structs)?,
+        };
+        let _ = writeln!(s, "        {put}");
     }
     s.push_str(&after);
     if multi {
@@ -1999,6 +2049,23 @@ mod tests {
             "fn count(s: &str) -> i32"
         );
         assert!(infer_c("int f(int *p) { return 0; }", "f").is_err());
+    }
+
+    #[test]
+    fn a_c_function_can_return_a_buffer() {
+        let infer = |src: &str| infer_c(src, "f").map(|s| s.to_string());
+        assert_eq!(
+            infer("uint8_t *f(const int *xs, size_t n, bool b, size_t *len) { return 0; }")
+                .unwrap(),
+            "fn f(xs: &[i32], b: bool) -> Option<Vec<u8>>"
+        );
+        // Without a length, there is no telling where it ends.
+        for src in [
+            "uint8_t *f(const int *xs, size_t n) { return 0; }",
+            "uint8_t *f(const int *xs, size_t n, const size_t *len) { return 0; }",
+        ] {
+            assert!(infer(src).is_err(), "{src}");
+        }
     }
 
     #[test]

@@ -1,0 +1,274 @@
+-- Why every picture comes back. `encode` keeps a table of the colors it has written, and `decode` one of those it has
+-- read. The two tables aren't the same: a picture that starts black is written as a run, which only `decode`
+-- puts in its table. What saves it is that each table is only trusted where a color is in its own place.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.specs use Pixel, Reads_as, black, byte, bytes_of, chunk, no_colors, pixels, place
+from native.Bool use eqb, leb, ltb
+from native.Nat use mul-le-mul_left
+from native.List use
+    drop, drop-append_of_le, drop_left, get_or, length, length-append, length-replicate,
+    length-set, replicate, replicate-append-replicate, set, take, take-suc
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The color that a table has in a place.
+abbrev pub at : List Pixel → ℕ → Pixel
+at table k = get_or table k (0, 0, 0, 0)
+
+pub at_set : (table : List Pixel) (k : ℕ) (px : Pixel) → k < length table → at (set table k px) k ≡ px
+at_set [] k px inside = absurd omega
+at_set (c ∷ rest) zero px inside = refl
+at_set (c ∷ rest) (suc k) px inside = at_set rest k px omega
+
+pub at_other : (table : List Pixel) (k j : ℕ) (px : Pixel) → k ≢ j → at (set table k px) j ≡ at table j
+at_other [] k j px other = refl
+at_other (c ∷ rest) zero zero px other = absurd (other refl)
+at_other (c ∷ rest) zero (suc j) px other = refl
+at_other (c ∷ rest) (suc k) zero px other = refl
+at_other (c ∷ rest) (suc k) (suc j) px other = at_other rest k j px λ same. other (ap suc same)
+
+pub few_places : (px : Pixel) → place px < 64
+unfolding place
+few_places px = omega
+
+-- Whatever the encoder can find in its table, the decoder has there too.
+abbrev pub Agrees : (mine his : List Pixel) → Type 0
+Agrees mine his = (px : Pixel) → at mine (place px) ≡ px → at his (place px) ≡ px
+
+-- The encoder doesn't take another color for the last one.
+abbrev pub Settled : (mine : List Pixel) (prev : Pixel) → Type 0
+Settled mine prev = place (at mine (place prev)) ≡ place prev → at mine (place prev) ≡ prev
+
+-- The decoder reads a color that isn't new to the encoder.
+pub agrees_old : (mine his : List Pixel) (px : Pixel) → length his ≡ 64 → Settled mine px → Agrees mine his
+    → Agrees mine (set his (place px) px)
+agrees_old mine his px long settled agrees q found =
+    let cases : (place px ≡ place q) ⊎ (place px ≢ place q) = omega in
+    elim cases [
+      | inl same ↦
+        let there : at mine (place px) ≡ q = ap (at mine) same ∙ found in
+        let is : q ≡ px = sym there ∙ settled (ap place there ∙ sym same) in
+        ap (at (set his (place px) px)) (sym same)
+        ∙ at_set his (place px) px (omega only (few_places px, long))
+        ∙ sym is
+      | inr other ↦ at_other his (place px) (place q) px other ∙ agrees q found
+    ]
+
+-- A new one goes into both.
+pub agrees_new : (mine his : List Pixel) (px : Pixel) → length mine ≡ 64 → length his ≡ 64 → Agrees mine his
+    → Agrees (set mine (place px) px) (set his (place px) px)
+agrees_new mine his px long1 long2 agrees q found =
+    let cases : (place px ≡ place q) ⊎ (place px ≢ place q) = omega in
+    elim cases [
+      | inl same ↦
+        let mine_is = at_set mine (place px) px (omega only (few_places px, long1)) in
+        let his_is = at_set his (place px) px (omega only (few_places px, long2)) in
+        let is : px ≡ q = sym mine_is ∙ ap (at (set mine (place px) px)) same ∙ found in
+        ap (at (set his (place px) px)) (sym same) ∙ his_is ∙ is
+      | inr other ↦
+        at_other his (place px) (place q) px other
+        ∙ agrees q (sym (at_other mine (place px) (place q) px other) ∙ found)
+    ]
+
+pub settled_here : (mine : List Pixel) (px : Pixel) → at mine (place px) ≡ px → Settled mine px
+settled_here mine px found _ = found
+
+-- ---- Reading what was written
+
+-- `body` is whole chunks for the pixels `ps`. After them the decoder has the table `his`, and `prev` was the last.
+abbrev pub Reads : (body : List ℕ) (ps his : List Pixel) (prev : Pixel) → Type 0
+Reads body ps his prev =
+    (count : ℕ) (rest : List ℕ) → 8 ≤ length rest
+    → pixels (length ps + count) 0 no_colors black (body ++ rest) ≡ ps ++ pixels count 0 his prev rest
+
+pub reads_nothing : Reads [] [] no_colors black
+reads_nothing count rest long =
+    let same : 0 + count ≡ count = omega in
+    ap (λ n. pixels n 0 no_colors black rest) same
+
+-- A run, once it has started.
+repeats : (more count : ℕ) (table : List Pixel) (px : Pixel) (rest : List ℕ)
+    → pixels (more + count) more table px rest ≡ replicate more px ++ pixels count 0 table px rest
+unfolding pixels replicate
+repeats zero count table px rest =
+    let same : 0 + count ≡ count = omega in
+    ap (λ n. pixels n 0 table px rest) same
+repeats (suc more) count table px rest =
+    let same : suc more + count ≡ suc (more + count) = omega in
+    ap (λ n. pixels n (suc more) table px rest) same ∙ ap (λ ps. px ∷ ps) (repeats more count table px rest)
+
+-- A chunk is a pixel, and the same pixel as many more times as it says.
+one_chunk : (count more : ℕ) (table : List Pixel) (prev px : Pixel) (bytes rest : List ℕ)
+    → 8 ≤ length rest → 1 ≤ length bytes → chunk table prev (bytes ++ rest) ≡ (length bytes, px, more)
+    → pixels (suc more + count) 0 table prev (bytes ++ rest)
+      ≡ replicate (suc more) px ++ pixels count 0 (set table (place px) px) px rest
+unfolding pixels replicate
+one_chunk count more table prev px bytes rest long some is =
+    let test : leb (length (bytes ++ rest)) 8 ≡ false = grind_qf only (length-append bytes rest, long, some) in
+    let read = λ (c : ℕ × Pixel × ℕ). c.1 ∷ pixels (more + count) c.2 (set table (place c.1) c.1) c.1 (drop c.0 (bytes ++ rest)) in
+    let same : suc more + count ≡ suc (more + count) = omega in
+    ap (λ n. pixels n 0 table prev (bytes ++ rest)) same
+    ∙ ap (λ t. cond t (prev ∷ pixels (more + count) 0 table prev (bytes ++ rest)) (read (chunk table prev (bytes ++ rest)))) test
+    ∙ ap read is
+    ∙ ap (λ file. px ∷ pixels (more + count) more (set table (place px) px) px file) (drop_left bytes rest)
+    ∙ ap (λ ps. px ∷ ps) (repeats more count (set table (place px) px) px rest)
+
+pub reads_more : (body : List ℕ) (ps his : List Pixel) (prev px : Pixel) (bytes : List ℕ) (more : ℕ)
+    → 1 ≤ length bytes → ((rest : List ℕ) → chunk his prev (bytes ++ rest) ≡ (length bytes, px, more))
+    → Reads body ps his prev
+    → Reads (body ++ bytes) (ps ++ replicate (suc more) px) (set his (place px) px) px
+reads_more body ps his prev px bytes more some is so_far count rest long =
+    let many : length (ps ++ replicate (suc more) px) + count ≡ length ps + (suc more + count) =
+      omega only (length-append ps (replicate (suc more) px), length-replicate {A = Pixel} (suc more) px) in
+    let longer : 8 ≤ length (bytes ++ rest) = omega only (length-append bytes rest, long) in
+    ap (λ n. pixels n 0 no_colors black ((body ++ bytes) ++ rest)) many
+    ∙ ap (pixels (length ps + (suc more + count)) 0 no_colors black) (append_assoc body bytes rest)
+    ∙ so_far (suc more + count) (bytes ++ rest) longer
+    ∙ ap (λ qs. ps ++ qs) (one_chunk count more his prev px bytes rest long some (is rest))
+    ∙ sym (append_assoc ps (replicate (suc more) px) (pixels count 0 (set his (place px) px) px rest))
+
+-- The chunk of a run, and that of a place in the table.
+pub run_chunk : (table : List Pixel) (prev : Pixel) (run : ℕ) (rest : List ℕ) → 0 < run → run ≤ 62
+    → chunk table prev ((191 + run) ∷ rest) ≡ (1, prev, run - 1)
+unfolding chunk
+run_chunk table prev run rest some few = grind_qf only (some, few)
+
+pub place_chunk : (table : List Pixel) (prev px : Pixel) (rest : List ℕ) → at table (place px) ≡ px
+    → chunk table prev (place px ∷ rest) ≡ (1, px, 0)
+unfolding chunk
+place_chunk table prev px rest found = grind_qf only (few_places px, found)
+
+-- ---- Pixels as bytes
+
+pub bytes_append : (channels : ℕ) (ps qs : List Pixel)
+    → bytes_of channels (ps ++ qs) ≡ bytes_of channels ps ++ bytes_of channels qs
+unfolding bytes_of
+bytes_append channels [] qs = refl
+bytes_append channels (p ∷ ps) qs = grind_qf only (bytes_append channels ps qs)
+
+-- ---- Where `encode` is
+
+-- It has written `body` after the header, for the pixels `ps`, and the last one another `run` times is still to
+-- be written. `at` bytes of the picture are done.
+abbrev pub Core : (channels : ℕ) (head picture out : List ℕ) (mine : List Pixel) (prev : Pixel) (run at : ℕ) → Type 0
+Core channels head picture out mine prev run here =
+    (his : List Pixel) × (ps : List Pixel) × (body : List ℕ)
+    × (out ≡ head ++ body)
+    × Reads body ps his prev
+    × (length mine ≡ 64) × (length his ≡ 64)
+    × Agrees mine his × Settled mine prev
+    × (bytes_of channels (ps ++ replicate run prev) ≡ take here picture)
+    × (channels * (length ps + run) ≡ here)
+    × (length body ≤ (channels + 1) * length ps)
+    × (length ps ≤ 62 * length body)
+
+one_more : (run : ℕ) (px : Pixel) → replicate (run + 1) px ≡ replicate run px ++ px ∷ []
+unfolding replicate
+one_more run px = sym (replicate-append-replicate run 1 px)
+
+-- Three or four bytes more are one pixel more.
+pub next_pixel : (channels : ℕ) (picture : List ℕ) (here : ℕ) (px : Pixel)
+    → (channels ≡ 3) ⊎ (channels ≡ 4) → here + channels ≤ length picture
+    → byte picture here ≡ px.0 → byte picture (here + 1) ≡ px.1 → byte picture (here + 2) ≡ px.2
+    → (channels ≡ 4 → byte picture (here + 3) ≡ px.3)
+    → take (here + channels) picture ≡ take here picture ++ bytes_of channels (px ∷ [])
+unfolding bytes_of
+next_pixel channels picture here px kind room r g b a =
+    let a1 : here + 1 ≡ suc here = omega in
+    let a2 : here + 2 ≡ suc (suc here) = omega in
+    let a3 : here + 3 ≡ suc (suc (suc here)) = omega in
+    let front = take here picture in
+    let one : take (here + 1) picture ≡ front ++ px.0 ∷ [] =
+      ap (λ n. take n picture) a1 ∙ take-suc picture here 0 (omega only (room, kind)) ∙ ap (λ v. front ++ v ∷ []) r in
+    let two : take (here + 2) picture ≡ front ++ px.0 ∷ px.1 ∷ [] =
+      ap (λ n. take n picture) (a2 ∙ ap suc (sym a1)) ∙ take-suc picture (here + 1) 0 (omega only (room, kind))
+      ∙ ap (λ v. take (here + 1) picture ++ v ∷ []) g ∙ ap (λ f. f ++ px.1 ∷ []) one
+      ∙ append_assoc front (px.0 ∷ []) (px.1 ∷ []) in
+    let three : take (here + 3) picture ≡ front ++ px.0 ∷ px.1 ∷ px.2 ∷ [] =
+      ap (λ n. take n picture) (a3 ∙ ap suc (sym a2)) ∙ take-suc picture (here + 2) 0 (omega only (room, kind))
+      ∙ ap (λ v. take (here + 2) picture ++ v ∷ []) b ∙ ap (λ f. f ++ px.2 ∷ []) two
+      ∙ append_assoc front (px.0 ∷ px.1 ∷ []) (px.2 ∷ []) in
+    elim kind [
+      | inl is ↦
+        ap (λ c. take (here + c) picture) is ∙ three
+        ∙ ap (λ c. front ++ bytes_of c (px ∷ [])) (sym is)
+      | inr is ↦
+        let last : here + 4 ≡ suc (here + 3) = omega in
+        ap (λ c. take (here + c) picture) is
+        ∙ ap (λ n. take n picture) last ∙ take-suc picture (here + 3) 0 (omega only (room, is))
+        ∙ ap (λ v. take (here + 3) picture ++ v ∷ []) (a is) ∙ ap (λ f. f ++ px.3 ∷ []) three
+        ∙ append_assoc front (px.0 ∷ px.1 ∷ px.2 ∷ []) (px.3 ∷ [])
+        ∙ ap (λ c. front ++ bytes_of c (px ∷ [])) (sym is)
+    ]
+
+-- One pixel more has room for `channels + 1` bytes more.
+more_room : (k old new a b : ℕ) → old ≤ k * a → new ≤ old + k → a + 1 ≤ b → new ≤ k * b
+more_room k old new a b so_far few more =
+    let up : k * (a + 1) ≤ k * b = mul-le-mul_left k more in
+    let split : k * (a + 1) ≡ k * a + k = grind in
+    omega only (so_far, few, up, split)
+
+pub longer_run : (channels : ℕ) (head picture out : List ℕ) (mine : List Pixel) (prev : Pixel) (run here : ℕ)
+    → take (here + channels) picture ≡ take here picture ++ bytes_of channels (prev ∷ [])
+    → Core channels head picture out mine prev run here
+    → Core channels head picture out mine prev (run + 1) (here + channels)
+longer_run channels head picture out mine prev run here next
+    (his, ps, body, is, reads, long1, long2, agrees, settled, done, count, short, enough) =
+    let all : ps ++ replicate (run + 1) prev ≡ (ps ++ replicate run prev) ++ prev ∷ [] =
+      ap (λ r. ps ++ r) (one_more run prev) ∙ sym (append_assoc ps (replicate run prev) (prev ∷ [])) in
+    (his, ps, body, is, reads, long1, long2, agrees, settled,
+      ap (bytes_of channels) all
+      ∙ bytes_append channels (ps ++ replicate run prev) (prev ∷ [])
+      ∙ ap (λ front. front ++ bytes_of channels (prev ∷ [])) done
+      ∙ sym next,
+      grind only (count), short, enough)
+
+pub run_written : (channels : ℕ) (head picture out : List ℕ) (mine : List Pixel) (prev : Pixel) (run here : ℕ)
+    → 0 < run → run ≤ 62
+    → Core channels head picture out mine prev run here
+    → Core channels head picture (out ++ (191 + run) ∷ []) mine prev 0 here
+unfolding replicate
+run_written channels head picture out mine prev run here some few
+    (his, ps, body, is, reads, long1, long2, agrees, settled, done, count, short, enough) =
+    let same : suc (run - 1) ≡ run = omega in
+    let now = reads_more body ps his prev prev ((191 + run) ∷ []) (run - 1) omega
+        (λ rest. run_chunk his prev run rest some few) reads in
+    let long = length-append ps (replicate run prev) ∙ ap (λ n. length ps + n) (length-replicate {A = Pixel} run prev) in
+    (set his (place prev) prev, ps ++ replicate run prev, body ++ (191 + run) ∷ [],
+      ap (λ o. o ++ (191 + run) ∷ []) is ∙ append_assoc head body _,
+      subst (λ n. Reads (body ++ (191 + run) ∷ []) (ps ++ replicate n prev) (set his (place prev) prev) prev) same now,
+      long1, length-set his (place prev) prev ∙ long2,
+      agrees_old mine his prev long2 settled agrees, settled,
+      ap (bytes_of channels) (append-nil (ps ++ replicate run prev)) ∙ done,
+      ap (λ n. channels * (n + 0)) long ∙ ap (λ n. channels * n) omega ∙ count,
+      more_room (channels + 1) (length body) _ (length ps) _ short
+        (omega only (length-append body ((191 + run) ∷ []))) (omega only (long, some)),
+      omega only (long, enough, few, length-append body ((191 + run) ∷ [])))
+
+pub pixel_written : (channels : ℕ) (head picture out : List ℕ) (mine mine2 : List Pixel) (prev px : Pixel)
+    (bytes : List ℕ) (here : ℕ)
+    → 1 ≤ length bytes → length bytes ≤ channels + 1
+    → ((his : List Pixel) → Agrees mine his → (rest : List ℕ) → chunk his prev (bytes ++ rest) ≡ (length bytes, px, 0))
+    → length mine2 ≡ 64
+    → ((his : List Pixel) → length his ≡ 64 → Agrees mine his → Agrees mine2 (set his (place px) px))
+    → Settled mine2 px
+    → take (here + channels) picture ≡ take here picture ++ bytes_of channels (px ∷ [])
+    → Core channels head picture out mine prev 0 here
+    → Core channels head picture (out ++ bytes) mine2 px 0 (here + channels)
+unfolding replicate
+pixel_written channels head picture out mine mine2 prev px bytes here some few says long3 agrees2 settled2 next
+    (his, ps, body, is, reads, long1, long2, agrees, settled, done, count, short, enough) =
+    (set his (place px) px, ps ++ px ∷ [], body ++ bytes,
+      ap (λ o. o ++ bytes) is ∙ append_assoc head body bytes,
+      reads_more body ps his prev px bytes 0 some (says his agrees) reads,
+      long3, length-set his (place px) px ∙ long2, agrees2 his long2 agrees, settled2,
+      ap (bytes_of channels) (append-nil (ps ++ px ∷ []))
+      ∙ bytes_append channels ps (px ∷ [])
+      ∙ ap (λ front. front ++ bytes_of channels (px ∷ [])) (ap (bytes_of channels) (sym (append-nil ps)) ∙ done)
+      ∙ sym next,
+      grind only (count, length-append ps (px ∷ [])),
+      more_room (channels + 1) (length body) _ (length ps) _ short
+        (omega only (length-append body bytes, few)) (omega only (length-append ps (px ∷ []))),
+      omega only (length-append ps (px ∷ []), enough, some, length-append body bytes))

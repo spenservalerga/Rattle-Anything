@@ -1,0 +1,283 @@
+-- What `encode` writes is a file of its picture.
+from RattleGenerated.Prelude use ThisTarget
+mod Encoding {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.port.crate.needs {𝓁} use
+    encode-loop-at-init-goal, encode-loop-at-preserved-goal, encode-returns-goal,
+    encode-returns-then-not-allowed-1-goal, encode-returns-then-width-len-goal
+from Rattle.port.crate.proofs.Chunks {𝓁} use held
+from Rattle.port.crate.proofs.Decoding {𝓁} use small
+from Rattle.port.crate.proofs.Keeping use
+    Agrees, Core, Reads, Settled, agrees_new, agrees_old, at, at_set, few_places, longer_run, next_pixel,
+    pixel_written, place_chunk, reads_nothing, run_written, settled_here
+from Rattle.port.specs use
+    Keeps, Pixel, allowed, black, byte, bytes_of, decode, describe, header, is_file, no_colors, number, pixels, place
+from native.Bool use eqb, leb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_or, length, length-append, length-replicate, length-set, replicate, set, take
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub encode-returns-then-not-allowed-1 : encode-returns-then-not-allowed-1-goal
+unfolding Keeps
+encode-returns-then-not-allowed-1 known = grind_qf only (known.allowed.ensures.value, known.if-not-allowed-1.is)
+
+pub encode-returns-then-width-len : encode-returns-then-width-len-goal
+unfolding Keeps
+encode-returns-then-width-len known = grind_qf only (known.if-width-len.is, known.channels.is, known.len.ensures.value)
+
+first_settled : Settled no_colors black
+unfolding place replicate
+first_settled found = absurd (grind_qf only (found))
+
+pub encode-loop-at-init : encode-loop-at-init-goal
+unfolding bytes_of replicate
+encode-loop-at-init known =
+    let c = known.channels.result in
+    ((no_colors, [], [], known.header-out.ensures.value, reads_nothing,
+        length-replicate {A = Pixel} 64 (0, 0, 0, 0), length-replicate {A = Pixel} 64 (0, 0, 0, 0),
+        (λ px found. found), first_settled, refl, omega, omega, omega),
+      omega, omega, λ is. refl)
+
+same_core : (c : ℕ) (head picture out out2 : List ℕ) (mine mine2 : List Pixel) (prev prev2 : Pixel) (run run2 here here2 : ℕ)
+    → out ≡ out2 → mine ≡ mine2 → prev ≡ prev2 → run ≡ run2 → here ≡ here2
+    → Core c head picture out mine prev run here → Core c head picture out2 mine2 prev2 run2 here2
+same_core c head picture out out2 mine mine2 prev prev2 run run2 here here2 o m p r h =
+    subst (λ t. t) (λ t. Core c head picture (o t) (m t) (p t) (r t) (h t))
+
+-- There is a whole pixel left where there are bytes left.
+whole_pixel : (c n m here size : ℕ) → (c ≡ 3) ⊎ (c ≡ 4) → c * n ≡ here → m * c ≡ size → here < size → here + c ≤ size
+whole_pixel c n m here size kind count all any = elim kind [
+      | inl is ↦
+        let a : 3 * n ≡ here = ap (λ k. k * n) (sym is) ∙ count in
+        let b : m * 3 ≡ size = ap (λ k. m * k) (sym is) ∙ all in
+        omega only (a, b, is, any)
+      | inr is ↦
+        let a : 4 * n ≡ here = ap (λ k. k * n) (sym is) ∙ count in
+        let b : m * 4 ≡ size = ap (λ k. m * k) (sym is) ∙ all in
+        omega only (a, b, is, any)
+    ]
+
+three_or_four : (w h c s : ℕ) → allowed w h c s ≡ true → (c ≡ 3) ⊎ (c ≡ 4)
+three_or_four w h c s fine =
+    let cases : (c ≡ 3) ⊎ (c ≡ 4) ⊎ ((c ≢ 3) × (c ≢ 4)) = grind_qf in
+    elim cases [
+      | inl is ↦ inl is
+      | inr (inl is) ↦ inr is
+      | inr (inr isnt) ↦ absurd (grind_qf only (fine, isnt))
+    ]
+
+pub encode-loop-at-preserved : encode-loop-at-preserved-goal
+encode-loop-at-preserved known =
+    let d = known.args.desc.now in
+    let picture = known.args.pixels.now in
+    let c = known.channels.result in
+    let was = known.loop-at in
+    let head = header d.width d.height d.channels d.colorspace in
+    let px : Pixel = (known.element-pixels.value, known.element-pixels-2.value, known.element-pixels-3.value,
+      known.if-channels-eq4.alpha) in
+    let core = was.invariant.0 in
+    let kind : (c ≡ 3) ⊎ (c ≡ 4) =
+      subst (λ n. (n ≡ 3) ⊎ (n ≡ 4)) (sym known.channels.is)
+        (three_or_four d.width d.height d.channels d.colorspace (sym known.allowed.ensures.value ∙ known.if-not-allowed-1.is)) in
+    let room : was.at + c ≤ length picture =
+      whole_pixel c (length core.1 + was.run) (d.width * d.height) was.at (length picture) kind core.10
+        (known.if-width-len.is ∙ known.len.ensures.value)
+        (omega only (known.loop-at-test.is, known.len-2.ensures.value)) in
+    let next : take (was.at + c) picture ≡ take was.at picture ++ bytes_of c (px ∷ []) =
+      next_pixel c picture was.at px kind room (held picture was.at _ known.element-pixels.is)
+        (held picture (was.at + 1) _ known.element-pixels-2.is) (held picture (was.at + 2) _ known.element-pixels-3.is)
+        (λ is. elim known.if-channels-eq4.branch [
+            | inl way ↦ held picture (was.at + 3) _ way.element-pixels.is ∙ sym way.alpha-is
+            | inr way ↦ absurd (way.if-channels-eq4.is is)
+          ]) in
+    elim known.if-same.branch [
+      | inl way ↦
+        let is : px ≡ was.prev = known.same.ensures.value.0 way.if-same.is in
+        let more = longer_run c head picture was.out was.table was.prev was.run was.at
+          (next ∙ ap (λ q. take was.at picture ++ bytes_of c (q ∷ [])) is) core in
+        let counted = same_core c head picture _ _ _ _ _ _ _ _ _ _ refl refl refl (sym way.run.is) refl more in
+        let one = way.after-if-run-eq62 in
+        elim one.branch [
+          | inl full ↦
+            (same_core c head picture _ _ _ _ _ _ _ _ _ _
+              (sym (way.out-is ∙ full.out-is ∙ full.push.ensures.value)) (sym way.table-is) (sym is)
+              (sym (way.run-is ∙ full.run-is)) (sym known.at.is)
+              (run_written c head picture was.out was.table was.prev way.run.result (was.at + c)
+                (omega only (way.run.is)) (omega only (way.run.is, was.invariant.1)) counted),
+              omega only (way.run-is, full.run-is), omega only (known.at.is, room),
+              λ _. way.run-is ∙ full.run-is)
+          | inr going ↦
+            (same_core c head picture _ _ _ _ _ _ _ _ _ _ (sym (way.out-is ∙ going.out-is)) (sym way.table-is)
+              (sym is) (sym (way.run-is ∙ going.run-is)) (sym known.at.is) counted,
+              omega only (way.run-is, going.run-is, going.if-run-eq62.is, way.run.is, was.invariant.1),
+              omega only (known.at.is, room),
+              λ ends. absurd (going.if-at-len.is (ends ∙ sym going.len-else-run-eq62.ensures.value)))
+        ]
+      | inr way ↦
+        let flushed : Core c head picture way.if-run-gt0.out was.table was.prev 0 was.at =
+          elim way.if-run-gt0.branch [
+            | inl some_run ↦
+              same_core c head picture _ _ _ _ _ _ _ _ _ _
+                (sym (some_run.out-is ∙ some_run.push-then-run-gt0.ensures.value)) refl refl refl refl
+                (run_written c head picture was.out was.table was.prev was.run was.at some_run.if-run-gt0.is
+                  (omega only (was.invariant.1)) core)
+            | inr no_run ↦
+              same_core c head picture _ _ _ _ _ _ _ _ _ _ (sym no_run.out-is) refl refl
+                (omega only (no_run.if-run-gt0.is)) refl core
+          ] in
+        let none_left_over : way.if-run-gt0.run ≡ 0 =
+          elim way.if-run-gt0.branch [
+            | inl some_run ↦ some_run.run-is
+            | inr no_run ↦ omega only (no_run.if-run-gt0.is, no_run.run-is)
+          ] in
+        let other = way.if-same-else-same in
+        let k_is : way.place-k.result ≡ place px = way.place-k.ensures.is in
+        let had : at was.table way.place-k.result ≡ way.element-table.value =
+          grind_qf only (way.element-table.is, get_elem?-eq-get_or was.table (0, 0, 0, 0) {n = way.place-k.result}
+            (omega only (few_places px, k_is, core.5))) in
+        let written : Core c head picture other.out other.table px 0 (was.at + c) =
+          elim other.branch [
+            | inl old ↦
+              let found : at was.table (place px) ≡ px =
+                ap (at was.table) (sym k_is) ∙ had ∙ way.same-else-same.ensures.value.0 old.if-same-else-same.is in
+              same_core c head picture _ _ _ _ _ _ _ _ _ _
+                (ap (λ k. way.if-run-gt0.out ++ k ∷ []) (sym k_is) ∙ sym (old.out-is ∙ old.push-then-same.ensures.value))
+                (sym old.table-is) refl refl refl
+                (pixel_written c head picture way.if-run-gt0.out was.table was.table was.prev px (place px ∷ [])
+                  was.at omega omega (λ his agrees rest. place_chunk his was.prev px rest (agrees px found))
+                  flushed.5 (λ his long agrees. agrees_old was.table his px long (settled_here was.table px found) agrees)
+                  (settled_here was.table px found) next flushed)
+            | inr new ↦
+              let inside : place px < length was.table = omega only (few_places px, flushed.5) in
+              let short : length new.fresh-chunk.result ≤ c + 1 =
+                elim known.if-channels-eq4.branch [
+                  | inl four_of ↦ omega only (four_of.if-channels-eq4.is, new.fresh-chunk.ensures.long.1)
+                  | inr three_of ↦
+                    let least : 3 ≤ c = elim kind [ | inl is ↦ omega only (is) | inr is ↦ omega only (is) ] in
+                    omega only (least, new.fresh-chunk.ensures.short three_of.alpha-is)
+                ] in
+              let added = equal_appends new.extend_from_slice.ensures.value in
+              same_core c head picture _ _ _ _ _ _ _ _ _ _
+                (ap (λ b. way.if-run-gt0.out ++ b) (sym new.deref.ensures.value) ∙ sym (new.out-is ∙ added))
+                (sym (new.table-is ∙ ap (λ k. set was.table k px) k_is)) refl refl refl
+                (pixel_written c head picture way.if-run-gt0.out was.table (set was.table (place px) px) was.prev px
+                  new.fresh-chunk.result was.at new.fresh-chunk.ensures.long.0 short
+                  (λ his _ rest. new.fresh-chunk.ensures.reads his rest)
+                  (length-set was.table (place px) px ∙ flushed.5)
+                  (λ his long agrees. agrees_new was.table his px flushed.5 long agrees)
+                  (settled_here (set was.table (place px) px) px (at_set was.table (place px) px inside)) next flushed)
+          ] in
+        let none_now = way.run-is ∙ none_left_over in
+        (same_core c head picture _ _ _ _ _ _ _ _ _ _ (sym way.out-is) (sym way.table-is) refl (sym none_now)
+            (sym known.at.is) written,
+          omega only (none_now), omega only (known.at.is, room), λ _. none_now)
+    ]
+
+-- ---- The whole file
+
+abbrev ending : List ℕ
+ending = 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 0 ∷ 1 ∷ []
+
+take_all : (l : List ℕ) → take (length l) l ≡ l
+take_all [] = refl
+take_all (x ∷ rest) = ap (λ l. x ∷ l) (take_all rest)
+
+-- As many pixels as the sides say.
+as_many : (c n m size : ℕ) → (c ≡ 3) ⊎ (c ≡ 4) → c * n ≡ size → m * c ≡ size → n ≡ m
+as_many c n m size kind count all = elim kind [
+      | inl is ↦
+        let a : 3 * n ≡ size = ap (λ k. k * n) (sym is) ∙ count in
+        let b : m * 3 ≡ size = ap (λ k. m * k) (sym is) ∙ all in
+        omega only (a, b)
+      | inr is ↦
+        let a : 4 * n ≡ size = ap (λ k. k * n) (sym is) ∙ count in
+        let b : m * 4 ≡ size = ap (λ k. m * k) (sym is) ∙ all in
+        omega only (a, b)
+    ]
+
+-- A file is never so long that `describe` refuses it.
+not_long : (c n long : ℕ) → (c ≡ 3) ⊎ (c ≡ 4) → n ≤ 400000000 → long ≤ (c + 1) * n → long ≤ 2000000000
+not_long c n long kind few up = elim kind [
+      | inl is ↦
+        let b : (c + 1) * n ≡ 4 * n = ap (λ k. (k + 1) * n) is in
+        omega only (b, few, up)
+      | inr is ↦
+        let b : (c + 1) * n ≡ 5 * n = ap (λ k. (k + 1) * n) is in
+        omega only (b, few, up)
+    ]
+
+back : (n : ℕ) → n / 16777216 * 16777216 + n / 65536 % 256 * 65536 + n / 256 % 256 * 256 + n % 256 ≡ n
+back n = omega
+
+pub is_one : (w h c s : ℕ) (rest : List ℕ) → allowed w h c s ≡ true → 8 ≤ length rest
+    → length rest ≤ 2147483600 → w * h ≤ 62 * (length rest - 8)
+    → is_file (header w h c s ++ rest) ≡ true
+is_one w h c s rest fine some_more few enough =
+    let file = header w h c s ++ rest in
+    let long : length file ≡ 14 + length rest = length-append (header w h c s) rest in
+    let sides : allowed (number file 4) (number file 8) c s ≡ true =
+      ap (λ n. allowed n (number file 8) c s) (back w) ∙ ap (λ n. allowed w n c s) (back h) ∙ fine in
+    let a : leb 22 (length file) ≡ true = grind_qf only (long, some_more) in
+    let b : leb (length file) 2147483647 ≡ true = grind_qf only (long, few) in
+    let size : number file 4 * number file 8 ≡ w * h = ap (λ n. n * number file 8) (back w) ∙ ap (λ n. w * n) (back h) in
+    let e : leb (number file 4 * number file 8) (62 * (length file - 22)) ≡ true =
+      grind_qf only (size, long, enough) in
+    grind_qf only (a, b, sides, e)
+
+pub encode-returns : encode-returns-goal
+unfolding Keeps decode pixels replicate
+encode-returns known =
+    let d = known.args.desc.now in
+    let picture = known.args.pixels.now in
+    let c = known.channels.result in
+    let was = known.loop-at in
+    let fine : allowed d.width d.height d.channels d.colorspace ≡ true =
+      sym known.allowed.ensures.value ∙ known.if-not-allowed-1.is in
+    let core = was.invariant.0 in
+    let ps = core.1 in
+    let body = core.2 in
+    let size : d.width * d.height * c ≡ length picture = known.if-width-len.is ∙ known.len.ensures.value in
+    let whole : was.at ≡ length picture =
+      omega only (known.loop-at-test.is, known.len-2.ensures.value, was.invariant.2) in
+    let no_run : was.run ≡ 0 = was.invariant.3 whole in
+    let kind : (c ≡ 3) ⊎ (c ≡ 4) =
+      subst (λ n. (n ≡ 3) ⊎ (n ≡ 4)) (sym known.channels.is)
+        (three_or_four d.width d.height d.channels d.colorspace fine) in
+    let all : length ps ≡ d.width * d.height =
+      as_many c (length ps) (d.width * d.height) (length picture) kind
+        (ap (λ n. c * n) (omega only (no_run)) ∙ core.10 ∙ whole) size in
+    let file = known.borrow-extend_from_slice-2.new in
+    let made = header d.width d.height d.channels d.colorspace ++ (body ++ ending) in
+    let file_is : file ≡ made =
+      equal_appends {originals = ending} known.extend_from_slice-2.ensures.value ∙ ap (λ o. o ++ ending) core.3
+      ∙ append_assoc (header d.width d.height d.channels d.colorspace) body ending in
+    let long : length (body ++ ending) ≡ length body + 8 = length-append body ending in
+    let few : length body ≤ (c + 1) * length ps = core.11 in
+    let reads : pixels (d.width * d.height) 0 no_colors black (body ++ ending) ≡ ps =
+      ap (λ n. pixels n 0 no_colors black (body ++ ending)) (sym all ∙ sym omega)
+      ∙ core.4 0 ending omega ∙ append-nil ps in
+    let kept : bytes_of d.channels ps ≡ picture =
+      ap (λ n. bytes_of n ps) (sym known.channels.is)
+      ∙ ap (bytes_of c) (sym (append-nil ps) ∙ (λ t. ps ++ replicate (sym no_run t) was.prev))
+      ∙ core.9 ∙ ap (λ n. take n picture) whole ∙ take_all picture in
+    let short : length body ≤ 2000000000 =
+      not_long c (length ps) (length body) kind
+        (omega only (all, small d.width d.height d.channels d.colorspace fine)) few in
+    let is = is_one d.width d.height d.channels d.colorspace (body ++ ending) fine (omega only (long))
+      (omega only (long, short)) (omega only (long, core.12, all)) in
+    let w = back d.width in
+    let h = back d.height in
+    let room : (c + 1) * length ps ≡ d.width * d.height * (d.channels + 1) =
+      (λ t. (known.channels.is t + 1) * all t) ∙ grind in
+    (ap (λ f. decode f 0) file_is
+      ∙ (λ t. cond (is t && true)
+          (some (bytes_of d.channels (pixels (w t * h t) 0 no_colors black (body ++ ending)))) none)
+      ∙ ap (λ qs. some (bytes_of d.channels qs)) reads ∙ ap some kept,
+      ap describe file_is ∙ (λ t. cond (is t) (w t, h t, d.channels, d.colorspace) (0, 0, 0, 0)),
+      omega only (ap length file_is, long, few, room,
+        length-append (header d.width d.height d.channels d.colorspace) (body ++ ending)))

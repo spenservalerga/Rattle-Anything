@@ -395,8 +395,8 @@ def qr_picture(tool, program, scale, *options):
     return Image.open(io.BytesIO(p.stdout)).convert("RGB"), p.stderr.decode()
 
 
-def two_codes(path, *codes):
-    """Two codes side by side, each with a color, a title and a line."""
+def side_by_side(path, *codes, colours=32):
+    """Two pictures side by side, each with a color, a title and a line."""
     w, h = codes[0][0].size
     gap, top = 16, 64
     f = Image.new("RGB", (w * 2 + gap * 3, h + top + gap), BACK)
@@ -406,7 +406,7 @@ def two_codes(path, *codes):
         d.text((x, 9), title, colour, font(18, bold=True))
         d.text((x, 35), line, INK, font(15))
         f.paste(picture, (x, top))
-    f.quantize(32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
+    f.quantize(colours, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(path, optimize=True)
     print(f"{path.name}: {path.stat().st_size // 1024} KB")
 
 
@@ -418,7 +418,7 @@ def qr(tool, work):
     assert port.count("0x4AA0") == 1
     (folder / "qr.rt").write_text(port.replace("0x4AA0", "0x4A0A"))
     (right, _), (wrong, _) = (qr_picture(tool, p, 9) for p in (EXAMPLES / "qr/main.rs", folder / "main.rs"))
-    two_codes(
+    side_by_side(
         HERE / "qr.png",
         (right, GREEN, "The proved port", "Every text reads back as it was."),
         (wrong, RED, "0x4AA0 became 0x4A0A", "Can't be read. Refused."),
@@ -429,10 +429,38 @@ def torn(tool, work):
     whole, _ = qr_picture(tool, EXAMPLES / "qr/main.rs", 8, "H")
     hole, said = qr_picture(tool, EXAMPLES / "qr/main.rs", 8, "H", "--hole")
     gone, dots = map(int, re.search(r"(\d+) of (\d+) dots are gone", said).groups())
-    two_codes(
+    side_by_side(
         HERE / "torn.png",
         (whole, GREEN, "The proved port made it", "Every text reads back as it was."),
         (hole, GREEN, f"{gone} of its {dots:,} dots are gone", "It still reads. That is proved too."),
+    )
+
+
+def qoi(tool, work):
+    """The island through the proved port, and through one that writes a run of 63 pixels, which means something else."""
+    run(tool, "build", "--release", EXAMPLES / "world/main.rs", "-o", work / "grow")
+    p = subprocess.run([work / "grow", "--ppm", "90"], check=True, capture_output=True)
+    island = ppm(p.stdout)[-1]
+    island = island.resize((island.width // 2, island.height // 2), Image.Resampling.LANCZOS)
+    island.save(work / "island.ppm")
+    folder = work / "off-by-one"
+    folder.mkdir()
+    shutil.copy(EXAMPLES / "qoi/main.rs", folder)
+    port = (EXAMPLES / "ports/qoi-rt/src/lib.rt").read_text()
+    assert port.count("if run == 62 ") == 1
+    (folder / "qoi.rt").write_text(port.replace("if run == 62 ", "if run == 63 "))
+    seen = []
+    for name, program in (("right", EXAMPLES / "qoi/main.rs"), ("wrong", folder / "main.rs")):
+        run(tool, "run", "--release", program, work / "island.ppm", work / f"{name}.qoi")
+        run(tool, "run", "--release", EXAMPLES / "qoi/main.rs", work / f"{name}.qoi", work / f"{name}.ppm")
+        seen.append(Image.open(work / f"{name}.ppm").convert("RGB"))
+    assert seen[0].tobytes() == island.tobytes()
+    raw, packed = len(island.tobytes()), (work / "right.qoi").stat().st_size
+    side_by_side(
+        HERE / "qoi.png",
+        (seen[0], GREEN, "The proved port", f"{raw:,} bytes in {packed:,}. Every one came back."),
+        (seen[1], RED, "62 became 63 in one line", "Still a picture, but not this one. Refused."),
+        colours=200,
     )
 
 
@@ -575,6 +603,7 @@ PICTURES = {
     "bugs": bugs,
     "qr": qr,
     "torn": torn,
+    "qoi": qoi,
     "primes": primes,
     "snake": snake,
     "ship": ship,

@@ -1,0 +1,221 @@
+-- What a chunk says: `chunk` finds it, and `fresh` writes one that says the pixel it was given.
+from RattleGenerated.Prelude use ThisTarget
+mod Chunks {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.port.crate.needs {𝓁} use
+    chunk-returns-clause-is-goal, chunk-returns-then-tag-eq254-clause-is-goal,
+    chunk-returns-then-tag-eq255-clause-is-goal, chunk-returns-then-tag-lt128-clause-is-goal,
+    chunk-returns-then-tag-lt192-clause-is-goal, chunk-returns-then-tag-lt64-clause-is-goal,
+    fresh-returns-clause-reads-goal, fresh-returns-then-blue-lt16-clause-reads-goal,
+    fresh-returns-then-blue-lt4-clause-reads-goal, fresh-returns-then-px-prev-clause-reads-goal,
+    number-returns-goal, place-returns-clause-is-goal, side-returns-goal
+from Rattle.port.specs use Pixel, byte, chunk, moved, number, place
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub held : (p : List ℕ) (i v : ℕ) → get_elem? p i ≡ some v → byte p i ≡ v
+held p i v found =
+    let cases : (i < length p) ⊎ (length p ≤ i) = omega in
+    elim cases [
+      | inl inside ↦ grind_qf only (get_elem?-eq-get_or p 0 {n = i} inside, found)
+      | inr past ↦ grind_qf only (get_elem?-eq-none p {n = i} past, found)
+    ]
+
+-- The byte `j` on from place `i`.
+pub there : (p : List ℕ) (i j v : ℕ) → get_elem? p (i + j) ≡ some v → byte (drop i p) j ≡ v
+there p i j v found = get_or-drop i p j 0 ∙ held p (i + j) v found
+
+pub here : (p : List ℕ) (i v : ℕ) → get_elem? p i ≡ some v → byte (drop i p) 0 ≡ v
+here p i v found = let same : i + 0 ≡ i = omega in there p i 0 v (ap (get_elem? p) same ∙ found)
+
+pub place-returns-clause-is : place-returns-clause-is-goal
+unfolding place
+place-returns-clause-is known = refl
+
+pub number-returns : number-returns-goal
+number-returns known =
+    let p = known.args.data.now in
+    let at = known.args.at in
+    grind_qf only (held p at _ known.element-data.is, held p (at + 1) _ known.element-data-2.is,
+      held p (at + 2) _ known.element-data-3.is, held p (at + 3) _ known.element-data-4.is)
+
+pub chunk-returns-then-tag-eq254-clause-is : chunk-returns-then-tag-eq254-clause-is-goal
+unfolding chunk
+chunk-returns-then-tag-eq254-clause-is known =
+    let p = known.args.data.now in
+    let at = known.args.at in
+    grind_qf only (here p at _ known.element-data.is, there p at 1 _ known.element-data-2.is,
+      there p at 2 _ known.element-data-3.is, there p at 3 _ known.element-data-4.is, known.if-tag-eq254.is)
+
+pub chunk-returns-then-tag-eq255-clause-is : chunk-returns-then-tag-eq255-clause-is-goal
+unfolding chunk
+chunk-returns-then-tag-eq255-clause-is known =
+    let p = known.args.data.now in
+    let at = known.args.at in
+    grind_qf only (here p at _ known.element-data.is, there p at 1 _ known.element-data-2.is,
+      there p at 2 _ known.element-data-3.is, there p at 3 _ known.element-data-4.is,
+      there p at 4 _ known.element-data-5.is, known.if-tag-eq255.is)
+
+-- The color in some place of the table.
+kept : (table : List Pixel) (i : ℕ) (px : Pixel) → get_elem? table i ≡ some px → get_or table i (0, 0, 0, 0) ≡ px
+kept table i px found =
+    let cases : (i < length table) ⊎ (length table ≤ i) = omega in
+    elim cases [
+      | inl inside ↦ grind_qf only (get_elem?-eq-get_or table (0, 0, 0, 0) {n = i} inside, found)
+      | inr past ↦ grind_qf only (get_elem?-eq-none table {n = i} past, found)
+    ]
+
+pub chunk-returns-then-tag-lt64-clause-is : chunk-returns-then-tag-lt64-clause-is-goal
+unfolding chunk
+chunk-returns-then-tag-lt64-clause-is known =
+    let e = here known.args.data.now known.args.at _ known.element-data.is in
+    let k = kept known.args.table.now _ _ known.element-table.is in
+    let same = ap (λ i. get_or known.args.table.now i (0, 0, 0, 0)) e in
+    grind_qf only (e, k, same, known.if-tag-eq254.is, known.if-tag-eq255.is, known.if-tag-lt64.is)
+
+pub chunk-returns-then-tag-lt128-clause-is : chunk-returns-then-tag-lt128-clause-is-goal
+unfolding chunk
+chunk-returns-then-tag-lt128-clause-is known =
+    let e = here known.args.data.now known.args.at _ known.element-data.is in
+    grind_qf only (e, known.if-tag-eq254.is, known.if-tag-eq255.is, known.if-tag-lt64.is, known.if-tag-lt128.is,
+      known.moved-red.ensures.value, known.moved-green.ensures.value, known.moved-blue.ensures.value)
+
+pub chunk-returns-then-tag-lt192-clause-is : chunk-returns-then-tag-lt192-clause-is-goal
+unfolding chunk
+chunk-returns-then-tag-lt192-clause-is known =
+    let p = known.args.data.now in
+    let e = here p known.args.at _ known.element-data.is in
+    let f = there p known.args.at 1 _ known.element-data-2.is in
+    grind_qf only (e, f, known.if-tag-eq254.is, known.if-tag-eq255.is, known.if-tag-lt64.is, known.if-tag-lt128.is,
+      known.if-tag-lt192.is, known.green.is, known.moved-red-then-tag-lt192.ensures.value,
+      known.moved-blue-then-tag-lt192.ensures.value, known.moved.ensures.value)
+
+pub chunk-returns-clause-is : chunk-returns-clause-is-goal
+unfolding chunk
+chunk-returns-clause-is known =
+    grind_qf only (here known.args.data.now known.args.at _ known.element-data.is, known.if-tag-eq254.is,
+      known.if-tag-eq255.is, known.if-tag-lt64.is, known.if-tag-lt128.is, known.if-tag-lt192.is)
+
+-- ---- Writing one
+
+all_of_it : (prev px : Pixel) (table : List Pixel) (rest : List ℕ)
+    → chunk table prev (255 ∷ px.0 ∷ px.1 ∷ px.2 ∷ px.3 ∷ rest) ≡ (5, px, 0)
+unfolding chunk
+all_of_it prev px table rest = refl
+
+no_alpha : (prev px : Pixel) (table : List Pixel) (rest : List ℕ) → px.3 ≡ prev.3
+    → chunk table prev (254 ∷ px.0 ∷ px.1 ∷ px.2 ∷ rest) ≡ (4, px, 0)
+unfolding chunk
+no_alpha prev px table rest same = grind_qf only (same)
+
+-- Red, green and blue as they are stored are how far the new one is from the old one.
+again : (old new add bias : ℕ) → old < 256 → new < 256 → bias ≤ 256 → add ≡ (new + 256 - old + bias) % 256
+    → moved old add bias ≡ new
+again old new add bias small1 small2 few is = omega
+
+little : (prev px : Pixel) (r g b : ℕ) (table : List Pixel) (rest : List ℕ)
+    → r < 4 → g < 4 → b < 4 → px.3 ≡ prev.3
+    → moved prev.0 r 2 ≡ px.0 → moved prev.1 g 2 ≡ px.1 → moved prev.2 b 2 ≡ px.2
+    → chunk table prev ((64 + r * 16 + g * 4 + b) ∷ rest) ≡ (1, px, 0)
+unfolding chunk
+little prev px r g b table rest r4 g4 b4 same red green blue =
+    let r1 : (64 + r * 16 + g * 4 + b) / 16 % 4 ≡ r = omega in
+    let g1 : (64 + r * 16 + g * 4 + b) / 4 % 4 ≡ g = omega in
+    let b1 : (64 + r * 16 + g * 4 + b) % 4 ≡ b = omega in
+    grind_qf only (r1, g1, b1, r4, g4, b4, same, red, green, blue)
+
+more_than_that : (prev px : Pixel) (r g b : ℕ) (table : List Pixel) (rest : List ℕ)
+    → r < 16 → g < 64 → b < 16 → px.3 ≡ prev.3
+    → moved prev.0 (g + r) 40 ≡ px.0 → moved prev.1 g 32 ≡ px.1 → moved prev.2 (g + b) 40 ≡ px.2
+    → chunk table prev ((128 + g) ∷ (r * 16 + b) ∷ rest) ≡ (2, px, 0)
+unfolding chunk
+more_than_that prev px r g b table rest r16 g64 b16 same red green blue =
+    let g1 : (128 + g) % 64 ≡ g = omega in
+    let r1 : (r * 16 + b) / 16 ≡ r = omega in
+    let b1 : (r * 16 + b) % 16 ≡ b = omega in
+    grind_qf only (r1, g1, b1, r16, g64, b16, same, red, green, blue)
+
+pub four : (out : List ℕ) (a b c d : ℕ)
+    → (((out ++ a ∷ []) ++ b ∷ []) ++ c ∷ []) ++ d ∷ [] ≡ out ++ a ∷ b ∷ c ∷ d ∷ []
+four out a b c d =
+    ap (λ front. (front ++ c ∷ []) ++ d ∷ []) (append_assoc out (a ∷ []) (b ∷ []))
+    ∙ ap (λ front. front ++ d ∷ []) (append_assoc out (a ∷ b ∷ []) (c ∷ []))
+    ∙ append_assoc out (a ∷ b ∷ c ∷ []) (d ∷ [])
+
+pub three : (out : List ℕ) (a b c : ℕ) → ((out ++ a ∷ []) ++ b ∷ []) ++ c ∷ [] ≡ out ++ a ∷ b ∷ c ∷ []
+three out a b c =
+    ap (λ front. front ++ c ∷ []) (append_assoc out (a ∷ []) (b ∷ [])) ∙ append_assoc out (a ∷ b ∷ []) (c ∷ [])
+
+pub side-returns : side-returns-goal
+side-returns known =
+    let n = known.args.n in
+    known.push-4.ensures.value
+    ∙ ap (λ out. out ++ n % 256 ∷ []) (known.push-3.ensures.value
+      ∙ ap (λ out. out ++ n / 256 % 256 ∷ []) (known.push-2.ensures.value
+        ∙ ap (λ out. out ++ n / 65536 % 256 ∷ []) known.push.ensures.value))
+    ∙ four known.args.out.old _ _ _ _
+
+pub fresh-returns-then-px-prev-clause-reads : fresh-returns-then-px-prev-clause-reads-goal
+fresh-returns-then-px-prev-clause-reads known table rest =
+    let px = known.args.px in
+    let is : known.borrow-push-then-px-prev-4.new ≡ 255 ∷ px.0 ∷ px.1 ∷ px.2 ∷ px.3 ∷ [] = grind in
+    ap (λ out. chunk table known.args.prev (out ++ rest)) is
+    ∙ all_of_it known.args.prev px table rest
+    ∙ ap (λ out. (length out, px, 0)) (sym is)
+
+pub fresh-returns-then-blue-lt4-clause-reads : fresh-returns-then-blue-lt4-clause-reads-goal
+fresh-returns-then-blue-lt4-clause-reads known table rest =
+    let px = known.args.px in
+    let prev = known.args.prev in
+    let r = known.ahead-red in
+    let g = known.ahead-green in
+    let b = known.ahead-blue in
+    let is : known.borrow-push-then-blue-lt4.new ≡ (64 + r.result * 16 + g.result * 4 + b.result) ∷ [] = grind in
+    ap (λ out. chunk table prev (out ++ rest)) is
+    ∙ little prev px r.result g.result b.result table rest known.if-red-lt4.is known.if-green-lt4.is
+        known.if-blue-lt4.is known.if-px-prev.is
+        (again prev.0 px.0 _ 2 known.ranges.prev-field-0 known.ranges.px-field-0 omega r.ensures.is)
+        (again prev.1 px.1 _ 2 known.ranges.prev-field-1 known.ranges.px-field-1 omega g.ensures.is)
+        (again prev.2 px.2 _ 2 known.ranges.prev-field-2 known.ranges.px-field-2 omega b.ensures.is)
+    ∙ ap (λ out. (length out, px, 0)) (sym is)
+
+-- Red's and blue's distance less green's, with green's added again.
+by_both : (old new far green less : ℕ) → old < 256 → new < 256 → far < 256 → green < 64 → less < 16
+    → far ≡ (new + 256 - old + 40) % 256 → less ≡ (far + 256 - green) % 256
+    → moved old (green + less) 40 ≡ new
+by_both old new far green less h1 h2 h3 h4 h5 is less_is =
+    let sum : green + less ≡ far = omega in
+    ap (λ n. moved old n 40) sum ∙ again old new far 40 h1 h2 omega is
+
+pub fresh-returns-then-blue-lt16-clause-reads : fresh-returns-then-blue-lt16-clause-reads-goal
+fresh-returns-then-blue-lt16-clause-reads known table rest =
+    let px = known.args.px in
+    let prev = known.args.prev in
+    let r = known.red.result in
+    let g = known.ahead-green-2.result in
+    let b = known.blue.result in
+    let is : known.borrow-push-then-blue-lt16-2.new ≡ (128 + g) ∷ (r * 16 + b) ∷ [] = grind in
+    ap (λ out. chunk table prev (out ++ rest)) is
+    ∙ more_than_that prev px r g b table rest known.if-red-lt16.is known.if-green-lt64.is
+        known.if-blue-lt16.is known.if-px-prev.is
+        (by_both prev.0 px.0 known.ahead.result g r known.ranges.prev-field-0 known.ranges.px-field-0
+          known.ahead.ensures.small known.if-green-lt64.is known.if-red-lt16.is known.ahead.ensures.is known.red.is)
+        (again prev.1 px.1 _ 32 known.ranges.prev-field-1 known.ranges.px-field-1 omega
+          known.ahead-green-2.ensures.is)
+        (by_both prev.2 px.2 known.ahead-2.result g b known.ranges.prev-field-2 known.ranges.px-field-2
+          known.ahead-2.ensures.small known.if-green-lt64.is known.if-blue-lt16.is known.ahead-2.ensures.is known.blue.is)
+    ∙ ap (λ out. (length out, px, 0)) (sym is)
+
+pub fresh-returns-clause-reads : fresh-returns-clause-reads-goal
+fresh-returns-clause-reads known table rest =
+    let px = known.args.px in
+    let is : known.borrow-push-5.new ≡ 254 ∷ px.0 ∷ px.1 ∷ px.2 ∷ [] = grind in
+    ap (λ out. chunk table known.args.prev (out ++ rest)) is
+    ∙ no_alpha known.args.prev px table rest known.if-px-prev.is
+    ∙ ap (λ out. (length out, px, 0)) (sym is)

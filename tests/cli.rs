@@ -92,6 +92,12 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         // The same for one that reads the files that its arguments name.
         ports.push("examples/ports/grep-rt");
     }
+    // The Quite OK Image format, whose reference code in C returns buffers.
+    if has("cc") {
+        ports.push("examples/ports/qoi-rt");
+    } else {
+        eprintln!("skipped qoi-rt: needs cc");
+    }
     // The whole of Go's unicode/utf8, which Rattle proved: recording it needs Go.
     if has("go") {
         ports.push("examples/ports/utf8-rt");
