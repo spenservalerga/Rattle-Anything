@@ -11,6 +11,7 @@ on:
       - "examples/**"
       - "tests/proofs.sh"
       - "tests/writing.sh"
+      - "tests/stress.sh"
       - "skills/rattle-anything/writing.md"
       - "toolchain/rattle.lock"
       - "Cargo.*"
@@ -111,6 +112,8 @@ jobs:
           key: ${{ needs.library.outputs.key }}
           fail-on-cache-miss: true
       - run: tests/proofs.sh target/release/rattle-anything ${{ matrix.part }}/4
+      - if: matrix.part == 4
+        run: tests/stress.sh target/release/rattle-anything
       - name: The installed toolchain is unchanged
         run: target/release/rattle-anything toolchain status
 

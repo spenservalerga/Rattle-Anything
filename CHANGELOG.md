@@ -38,6 +38,13 @@
   and grow new inputs from those that get further, with words and numbers from the source. Both say which lines no input
   reached. On Go's `html.UnescapeString`, 200 recorded inputs reached 20 of 78 lines before, and 74 now.
   `record --no-search` leaves it out.
+- **`rattle-anything stress DIR`**, for two things that no proof covers. It measures the port's stack and finds the size of
+  argument that kills it: a port in `examples/stress` is proved right and dies with 260,000 items. And it gives thousands of
+  inputs to both Rattle's build of the port and rustc's, which finds a mistake in Rattle's compiler that its threat
+  model lists. It is an MCP tool too, and `trust` says what it last found.
+- **A warning before you start.** `analyze` and `bridge` list what a function uses that Rattle lacks, by itself or through
+  the functions of its file that it calls, in all five languages: packages, regular expressions, JSON, `async`,
+  goroutines, dates, random numbers and more, each with its line and what to do instead.
 - **`bugs --against FILE[:FUNCTION]`** runs a second implementation on every input too, and lists where the two differ.
 - C functions that return a list and give its length through a last parameter, `size_t *len`: `Option<Vec<T>>` in the port.
 - A Go `string` can be `&[u8]` in the port, and `Vec<u8>` as a result, since it can hold bytes that aren't UTF-8.

@@ -131,6 +131,7 @@ rattle-anything contract review rattle/clamp-rt        # the contract in plain w
 rattle-anything contract lock rattle/clamp-rt          # you agree to it; the gate holds it fixed
 rattle-anything mutate rattle/clamp-rt --proofs        # planted bugs must fail the cases or the proof
 rattle-anything gate rattle/clamp-rt                   # done only when this passes
+rattle-anything stress rattle/clamp-rt                 # what no proof covers: the stack, and the compiler
 ```
 
 `bridge` writes a whole Bazel module for the port: `src/lib.rt` with a contract skeleton,
@@ -210,6 +211,11 @@ is proved. Each time, Rattle says what no longer holds.
 
 [What is wrong with the original?](examples/README.md#what-is-wrong-with-the-original) A faithful port copies its
 bugs too, so `bugs` finds them first, and you decide what the port does.
+
+[![A function that Rattle proved right runs out of stack with about 260,000 items, and dies](examples/media/stress.png)](examples/README.md#proved-and-it-still-dies)
+
+[Proved, and it still dies.](examples/README.md#proved-and-it-still-dies) Rattle proves nothing about the stack, so
+`stress` measures it. It also runs the port through both Rattle's compiler and Rust's, to catch the mistakes of either.
 
 ### A proved library from Go's standard library
 
@@ -313,6 +319,15 @@ model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.m
 checks only run on a whole program, so a library that builds can still have a false contract.
 Rely on a port's contract from a program that Rattle verified.
 
+**`stress` looks at two things that no proof covers.** The gate doesn't run it, and its finding nothing proves nothing.
+
+- **The stack.** "A program that overflows its stack immediately satisfies any contract", says that page. `stress`
+  measures how much the port takes, on Linux, and grows each argument up to a million items to find the size that kills it.
+- **Rattle's front end**, which turns the source into what the proof is about, and has known mistakes. `stress` builds the port
+  with rustc too, gives both programs thousands of inputs that reach as many lines as it can, and cuts down each input that
+  they differ on. It exits 1 if there is one. A mistake that both compilers share stays hidden, and a port with
+  `std::simd` isn't compared, since rustc's stable release lacks that.
+
 ### A lock that only you can make
 
 An agent that can edit a port can also lock an easier contract. It can't sign one, if you keep your key from it:
@@ -395,7 +410,7 @@ the parts that matter.
 
 | Command | What it does |
 | --- | --- |
-| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe, things Rattle lacks). |
+| `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe) and what each function uses that Rattle lacks, with what to do instead. |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
 | `record [DIR] [--inputs FILE] [--unit U] [--args A] [--no-search]` | Runs the original on generated inputs, plus real ones from a JSONL file, and searches for inputs that reach more of its lines. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
 | `bugs [DIR] [--cases N] [--inputs FILE] [--unit U] [--against FILE[:FN]]` | Where the original itself goes wrong, with the smallest input for each: what a port would copy unless you decide otherwise. `--against` compares it with a second implementation too. |
@@ -406,6 +421,7 @@ the parts that matter.
 | `contract sign [DIR] --key KEY` | Signs the lock with your SSH key. `--print` and `--signature FILE` are for a key on another device. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `gate [DIR] [--signers FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
+| `stress [DIR] [--cases N] [--inputs FILE] [--unit U] [--runner R]` | What the proofs leave out: inputs on which Rattle's build of the port and rustc's differ, and the size of argument at which the port runs out of stack. |
 | `trust [DIR] [--signers FILE]` | One page on what the port's proofs rest on, and what they don't cover. |
 | `prove [DIR] [--with CMD] [--rounds N] [--minutes M] [--code]` | Has a command, such as an AI, answer the goals that Rattle can't prove by itself, until the whole gate passes. Alone, it shows what the command would read. |
 | `improve [DIR] [--at ARGS] [--note TEXT] [--with CMD] [--rounds N]` | Judges a rewrite of a proved port: keeps it if the whole gate passes and it is faster, and puts the last proved version back if not. Alone, it shows every try so far. |
@@ -614,6 +630,11 @@ Version 0.9. What has been run:
   1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
   examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
   where every step but proofs must pass.
+- `stress`, on all example ports but the two with `std::simd`: no difference between the compilers, on over 150,000 inputs,
+  and no stack that grows. It does find a mistake in Rattle's compiler that its threat model lists, and the size that
+  kills [a proved port that calls itself](examples/README.md#proved-and-it-still-dies).
+- The warnings about what Rattle lacks, on parts of the standard libraries of Python and Go and on published packages. They
+  read the text, so they can miss something, or be wrong about a name.
 - `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. A real AI, Claude Code, was
   [measured on 16 small ports](bench/prove#results), once each. It proved 14, and said of the other two that they are false, which is so.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not

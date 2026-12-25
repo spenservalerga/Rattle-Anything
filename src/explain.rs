@@ -116,6 +116,7 @@ The loop for one unit:
   rattle-anything contract lock DIR                  L1 up: the user reviews and locks
   rattle-anything mutate DIR --proofs                planted bugs must fail
   rattle-anything gate DIR                           done only when this passes
+  rattle-anything stress DIR                         what no proof covers: the stack, and Rattle's compiler
   rattle-anything improve DIR --at '[ARGUMENTS]'     then: keep a rewrite only if it is proved and faster
 
 A whole program: `bridge FILE --program --args \"-l\"`. Each case runs the original with stdin

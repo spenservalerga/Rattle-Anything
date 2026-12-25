@@ -1,0 +1,18 @@
+//! Counts the zeros in a list. Rattle proves that it always returns, with the right answer, and a list of about
+//! 260,000 numbers kills it: it calls itself for each one, and no contract in Rattle speaks of the stack.
+
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn zeros(xs: &[u8]) -> usize
+    // The answer is the number of zeros in the list.
+    ensures { result ≡ specs.zeros xs.now }
+    // It is never more than the length of the list.
+    ensures { result ≤ length xs.now }
+{
+    if xs.len() == 0 {
+        return 0;
+    }
+    let rest = zeros(&xs[1..]);
+    if xs[0] == 0 { rest + 1 } else { rest }
+}

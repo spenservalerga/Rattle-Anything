@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
@@ -384,6 +385,20 @@ def bugs(tool, work):
     still(tool, "bugs", "bugs rattle/average-rt", lines[: lines.index("## What should the port do there?")])
 
 
+def stress(tool, work):
+    port, from_ = work / "zeros-rt", EXAMPLES / "stress"
+    sig = "fn zeros(xs: &[u8]) -> usize"
+    run(tool, "bridge", from_ / "zeros.py", "zeros", "--sig", sig, "--level", "correct", "--out", port)
+    shutil.copy(from_ / "zeros.rt", port / "src/lib.rt")
+    for name, to in (("specs", "specs/Lib.antt"), ("invariants", "proofs/Invariants.antt")):
+        with open(port / to, "a") as f:
+            f.write((from_ / f"zeros-{name}.antt").read_text())
+    lines = run(tool, "stress", port)
+    end = next(i for i, l in enumerate(lines) if l.startswith("The usual cause")) - 1
+    lines = [part for l in lines[:end] for part in textwrap.wrap(l, 100) or [""]]
+    still(tool, "stress", "stress rattle/zeros-rt", lines)
+
+
 def qr_picture(tool, program, scale, *options):
     """The code of this project's address, and what the program says. At level M it gets mask 7."""
     address = "https://github.com/spenservalerga/Rattle-Anything/"
@@ -601,6 +616,7 @@ PICTURES = {
     "museum": museum,
     "utf8": utf8,
     "bugs": bugs,
+    "stress": stress,
     "qr": qr,
     "torn": torn,
     "qoi": qoi,

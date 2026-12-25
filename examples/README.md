@@ -14,6 +14,7 @@
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [One proof for every type](#one-proof-for-every-type) | a search, a largest item and a list of mixed shapes, for types that nobody has written yet | the ports **yes** |
 | [What is wrong with the original?](#what-is-wrong-with-the-original) | two bugs in six lines of C, and Heartbleed's in ten, found before they are copied | nothing to prove yet |
+| [Proved, and it still dies](#proved-and-it-still-dies) | a function that is right for every list, and that a long one kills | **yes**, which isn't enough |
 | [UTF-8](#utf-8-from-gos-standard-library) | Go's `unicode/utf8`, all of it | **yes** |
 | [The larger of two bytes](ports/larger-rt) | the smallest port with a contract | **yes** |
 | [Rattlesnake](#a-rattlesnake-path-traced) | a new program that follows rays of light | **no** |
@@ -584,6 +585,29 @@ rattle-anything bugs rattle/echo-rt --against examples/originals/echo.py
 
 `--against` compares it with [a second implementation](originals/echo.py). They differ on `ECHO 10000 ` and what follows,
 because the C one stops reading the count after four digits. That isn't a crash, so nothing else would have told.
+
+## Proved, and it still dies
+
+![stress says that the function takes 32 bytes of stack for each item, and runs out with about 260,000 of them](media/stress.png)
+
+[`zeros.rt`](stress/zeros.rt) counts the zeros in a list by calling itself for the rest of the list. Rattle proves that it
+always returns, with the right answer, for every list, and the gate passes. A list of about 260,000 bytes kills it. The proof isn't
+wrong: Rattle's [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md) says that no
+contract covers the stack. `stress` measures it, so that you know before your users do.
+
+```sh
+rattle-anything bridge examples/stress/zeros.py zeros --sig 'fn zeros(xs: &[u8]) -> usize' --level correct
+cp examples/stress/zeros.rt rattle/zeros-rt/src/lib.rt
+cat examples/stress/zeros-specs.antt >> rattle/zeros-rt/specs/Lib.antt
+cat examples/stress/zeros-invariants.antt >> rattle/zeros-rt/proofs/Invariants.antt
+rattle-anything goals rattle/zeros-rt     # nothing left to prove
+rattle-anything stress rattle/zeros-rt
+```
+
+The other half of `stress` is about Rattle's compiler. The proof is about what that read, and it can misread. So
+`stress` builds the port with rustc too and looks for inputs that the two programs answer differently.
+[`third.rs`](stress/third.rs) runs into a mistake that Rattle's threat model lists: `stress` finds that `third([0, 1])` is 1 in Rust
+and 0 in Rattle. [`tests/stress.sh`](../tests/stress.sh) checks both examples with the real compiler.
 
 ## UTF-8, from Go's standard library
 
