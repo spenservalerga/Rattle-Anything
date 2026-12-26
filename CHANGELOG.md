@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-25)
+
+A port made with 0.9.0 keeps its contract and its lock. Run `rattle-anything bridge --refresh DIR` on it once, since the
+generated files have changed.
 
 ### Added
 

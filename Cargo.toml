@@ -1,6 +1,6 @@
 [package]
 name = "rattle-anything-cli"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 description = "Port code to Rattle and prove it: record the original, replay it against the Rattle port, and gate on matching behavior, checked proofs and a locked contract."
 license = "MIT OR Apache-2.0"
