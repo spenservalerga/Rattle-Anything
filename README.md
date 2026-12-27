@@ -80,7 +80,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.10.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.10.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -376,7 +376,14 @@ repository's history shows.
 ### What a port rests on
 
 `rattle-anything trust DIR` is one page on that: what Rattle proved, what only tests show, what a person agreed to and
-signed, and what is taken on trust. It says so if anything changed since the last gate.
+signed, and what is taken on trust. It reports the recorded and held-out matches for each
+unit, including any exclusions or timeouts.
+
+`status` and `trust` check saved results against the contents of the port, proofs, specs,
+generated harness and shell, build files, manifest, named originals and recordings. A
+change or deletion makes earlier results stale. Reports from before 0.10.1 also need a
+fresh run. This check cannot detect changes to the machine or external dependencies.
+Run the gate yourself before relying on a result.
 
 ## Runners
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.1 (unreleased)
+
+### Fixed
+
+- `status` and `trust` detect changed and deleted files by content. Run checks again to
+  refresh reports from earlier versions. Existing contract locks still work.
+- `trust` reports actual gate comparisons for each unit, including mismatches, skipped
+  inputs and exclusions.
+- The gate tries each held-out input once. It fills spare slots from small finite
+  domains, including every remaining byte when the budget allows.
+- Building the CLI requires Rust 1.88. CI checks the minimum version.
+
 ## 0.10.0 (2026-12-25)
 
 A port made with 0.9.0 keeps its contract and its lock. Run `rattle-anything bridge --refresh DIR` on it once, since the
