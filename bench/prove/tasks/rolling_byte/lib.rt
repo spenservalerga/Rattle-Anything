@@ -1,0 +1,13 @@
+#[total]
+pub fn rolling_byte(xs: &[u8]) -> Vec<u8>
+    // The low byte of every prefix sum, including after wraparound.
+    ensures { result ≡ specs.rolling_byte xs.now }
+{
+    let mut out = Vec::new();
+    let mut total: u16 = 0;
+    for &x in xs {
+        total = (total + x as u16) % 256;
+        out.push(total as u8);
+    }
+    out
+}

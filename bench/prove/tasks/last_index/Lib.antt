@@ -1,0 +1,7 @@
+abbrev pub remember : ℕ → Option ℕ → List ℕ → ℕ → Option ℕ
+remember _ seen [] _ = seen
+remember i seen (x ∷ rest) key = remember (i + 1) (cond (eqb x key) (Some i) seen) rest key
+
+-- Remember the most recent hit while reading left to right.
+abbrev pub last_index : List ℕ → ℕ → Option ℕ
+last_index xs key = remember 0 None xs key

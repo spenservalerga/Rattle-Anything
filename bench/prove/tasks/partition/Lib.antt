@@ -1,0 +1,8 @@
+abbrev pub group_by : Bool → List ℕ → ℕ → List ℕ
+group_by _ [] _ = []
+group_by small (x ∷ rest) pivot =
+    cond (cond small (ltb x pivot) (leb pivot x)) (x ∷ group_by small rest pivot) (group_by small rest pivot)
+
+-- All the smaller bytes followed by the rest, in encounter order.
+abbrev pub partition : List ℕ → ℕ → List ℕ
+partition xs pivot = group_by true xs pivot ++ group_by false xs pivot

@@ -1,6 +1,6 @@
 # How often does an AI find the proof?
 
-16 small functions, each ported from Python to Rattle, with a spec and no proof. The port is right on every recorded
+20 small functions, each ported from Python to Rattle, with a spec and no proof. The port is right on every recorded
 input. What is missing is what Rattle can't find by itself: the loop invariants, and a lemma here and there.
 `rattle-anything prove` gives that work to an AI, and `run.py` counts how often it gets there.
 
@@ -20,11 +20,82 @@ run `rattle-anything goals` and `explain`, and nothing else. All rounds of a por
 - A port counts as proved only if the whole gate passes but for the lock, which only a person can put on a contract. `run.py`
   then checks that the spec and the code are the ones in `tasks/`.
 - The results have every task, and those that failed say how much was still open.
-- The tasks were chosen before anyone tried to prove them, and none was dropped or changed after. 14 of 16 is the most that
+- The tasks were chosen before anyone tried to prove them, and none was dropped or changed after. For the original set, 14 of 16 is the most that
   is possible: two claims turned out to be false ([below](#results)).
 - They are common functions. Rattle's own library, which the AI may read, has relatives of some, such as `is_sorted` and
   `dedup`, but the proofs for these specs aren't anywhere that I know of.
-- 16 tasks are few. One more or less is no real difference between two AIs.
+- The original 16 tasks are few. One more or less is no real difference between two AIs.
+
+## Comparing local models
+
+The original 16 tasks are unchanged. Four more test stable partitioning, a backward
+search against a forward spec, counting runs, and a rolling sum modulo 256. The last
+one is defined for all lengths, unlike the two original unbounded sums.
+Run `python3 bench/prove/test_matrix.py` to test the coordinator without a writer.
+
+`local.py` uses `llama-completion` in offline mode with a local Qwen2.5-Coder
+Instruct GGUF file. It gives the model the port, its spec, a small example and
+up to 1,400 characters of open goals. Only the proposed text for
+`proofs/Invariants.antt` is used. It cannot invoke tools or choose file paths.
+This measures a single invariant proposal, a different task from the interactive
+Claude Code experiment below.
+
+Install llama.cpp with `llama-completion` on PATH. With both model files
+already on local disk, run the following from the root of the checkout.
+Set `MODELS` to their absolute directory and use paths without spaces.
+
+```sh
+python3 bench/prove/run.py partition last_index run_count rolling_byte \
+  --model "qwen-coder-0.5b=python3 $PWD/bench/prove/local.py $MODELS/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf" \
+  --model "qwen-coder-1.5b=python3 $PWD/bench/prove/local.py $MODELS/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf" \
+  --slots 1 --rounds 1 --minutes 10 --results ./local-results
+```
+
+This prints a plan. Add `--execute` to run it. Other `LABEL=COMMAND` entries
+can use any trusted writer that reads the task on stdin. The commands run with
+your permissions and can charge for usage if they use a paid service. The two
+commands above only use local weights. Use a new results directory for each
+comparison. Each writer gets a separate working directory. Each Bazel slot
+can use more than a gigabyte.
+
+All models see the same tasks, CLI binary, round limit and time limit. The
+coordinator stores a report per label and a `comparison.json` with results by
+task, elapsed seconds, rounds and cost. A missing price is recorded as null.
+Elapsed time includes builds, so shared caches can benefit later models.
+`failed` means a run error, and `open` means a proof stayed incomplete.
+A failed run leaves an entry in the denominator and makes the command exit 1.
+Only `prove` can report success. The coordinator also checks that the original,
+code and spec stayed intact and rejects success on either known false claim.
+
+## Local CPU pilot
+
+Both models attempted each new task once, with a 256-token generation limit,
+greedy sampling, a 4,096-token context and two inference threads. The runner used
+the Linux v0.10.1 CLI and llama.cpp build b13735 on an AMD EPYC 9V74 CPU.
+The four tasks were checked with Rattle before the run. Their initial numbers
+of open goals were 1 for partition, 7 for last_index, 10 for run_count and
+2 for rolling_byte.
+
+| Local Q4_K_M weights | Proved | Open | Run errors | Provider spend |
+| --- | ---: | ---: | ---: | ---: |
+| [Qwen2.5-Coder 0.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/tree/ebb2015119c907b064c512bf053e945850b5875f) | 0/4 | 4 | 0 | $0 |
+| [Qwen2.5-Coder 1.5B Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/tree/f86cb2c1fa58255f8052cc32aeede1b7482d4361) | 0/4 | 4 | 0 | $0 |
+
+All eight attempts produced text. Rattle reported an error in each proposed
+invariant and the prover restored the original state. These were unsuccessful
+proof attempts. The benchmark runner itself completed every task. The
+[comparison](results/local-qwen/comparison.json) and
+[per-model reports](results/local-qwen) include timings. Other builds ran
+concurrently and shared caches warmed up during the pilot, so the times
+cannot rank the models. This small experiment only measures one-shot
+invariant generation on these four tasks.
+
+The verified weight files have these SHA-256 digests.
+
+```text
+1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32  qwen2.5-coder-0.5b-instruct-q4_k_m.gguf
+cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046  qwen2.5-coder-1.5b-instruct-q4_k_m.gguf
+```
 
 ## Results
 

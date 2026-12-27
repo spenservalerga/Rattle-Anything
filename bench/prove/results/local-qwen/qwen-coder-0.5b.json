@@ -1,0 +1,123 @@
+{
+ "name": "qwen-coder-0.5b",
+ "setup": {
+  "tasks_sha256": "cb3e35f7b768858732faef916883f2983bd3296dc94a06d67b926b270d6b11c7",
+  "toolchain_lock": [
+   "# The version of https://github.com/anthropics/rattle that build.sh builds, and the SHA-256 that",
+   "# its compiler has to have. The build is repeatable: an earlier one, on another machine, gave this.",
+   "commit=3237c1496bb7566637d2bacf51c67d8c984d4e56",
+   "sha256=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  ],
+  "rounds": 1,
+  "minutes": 10,
+  "slots": 1,
+  "binary_sha256": "eb527138aad132120738c2b875cd278cd318613bc1f76a17ef63da183e8d5519"
+ },
+ "command": "(supplied separately)",
+ "rounds": 1,
+ "minutes": 10,
+ "proved": 0,
+ "of": 4,
+ "tasks": {
+  "partition": {
+   "proved": false,
+   "open": 1,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 error, 1 goal open besides",
+     "goals": 1,
+     "errors": 1,
+     "kept": false,
+     "seconds": 91,
+     "note": "Submitted an invariant."
+    }
+   ],
+   "usage": [
+    {
+     "model": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+     "dollars": 0,
+     "wrote": true,
+     "inference_seconds": 91.6
+    }
+   ],
+   "dollars": 0,
+   "seconds": 198
+  },
+  "last_index": {
+   "proved": false,
+   "open": 7,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 error",
+     "goals": 0,
+     "errors": 1,
+     "kept": false,
+     "seconds": 252,
+     "note": "Submitted an invariant."
+    }
+   ],
+   "usage": [
+    {
+     "model": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+     "dollars": 0,
+     "wrote": true,
+     "inference_seconds": 252.52
+    }
+   ],
+   "dollars": 0,
+   "seconds": 306
+  },
+  "run_count": {
+   "proved": false,
+   "open": 10,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 error",
+     "goals": 0,
+     "errors": 1,
+     "kept": false,
+     "seconds": 111,
+     "note": "Submitted an invariant."
+    }
+   ],
+   "usage": [
+    {
+     "model": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+     "dollars": 0,
+     "wrote": true,
+     "inference_seconds": 110.96
+    }
+   ],
+   "dollars": 0,
+   "seconds": 159
+  },
+  "rolling_byte": {
+   "proved": false,
+   "open": 2,
+   "rounds": [
+    {
+     "number": 1,
+     "left": "1 error, 2 goals open besides",
+     "goals": 2,
+     "errors": 1,
+     "kept": false,
+     "seconds": 97,
+     "note": "Submitted an invariant."
+    }
+   ],
+   "usage": [
+    {
+     "model": "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
+     "dollars": 0,
+     "wrote": true,
+     "inference_seconds": 97.7
+    }
+   ],
+   "dollars": 0,
+   "seconds": 143
+  }
+ }
+}

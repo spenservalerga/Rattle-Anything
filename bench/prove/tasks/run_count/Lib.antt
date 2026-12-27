@@ -1,0 +1,8 @@
+abbrev pub changes : ℕ → List ℕ → ℕ
+changes _ [] = 0
+changes previous (x ∷ rest) = cond (eqb previous x) 0 1 + changes x rest
+
+-- A nonempty list has one more run than changes of value.
+abbrev pub run_count : List ℕ → ℕ
+run_count [] = 0
+run_count (x ∷ rest) = 1 + changes x rest

@@ -1,0 +1,14 @@
+#[total]
+pub fn last_index(xs: &[u8], key: u8) -> Option<usize>
+    // The zero-based index of the final occurrence, if any.
+    ensures { result ≡ specs.last_index xs.now key }
+{
+    let mut i = xs.len();
+    while i > 0 {
+        i -= 1;
+        if xs[i] == key {
+            return Some(i);
+        }
+    }
+    None
+}

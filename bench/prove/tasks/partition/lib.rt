@@ -1,0 +1,17 @@
+#[total]
+pub fn partition(xs: &[u8], pivot: u8) -> Vec<u8>
+    // Keep each group's order, with the bytes below the pivot first.
+    ensures { result ≡ specs.partition xs.now pivot }
+{
+    let mut small = Vec::new();
+    let mut large = Vec::new();
+    for &x in xs {
+        if x < pivot {
+            small.push(x);
+        } else {
+            large.push(x);
+        }
+    }
+    small.extend_from_slice(large.as_slice());
+    small
+}
