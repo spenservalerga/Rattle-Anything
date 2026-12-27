@@ -706,6 +706,43 @@ fn trust_says_what_a_port_rests_on() {
 }
 
 #[test]
+fn junit_reports_gate_failures_and_setup_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let args = [
+        "--json", "gate", "--runner", "preview", "--junit", "gate.xml",
+    ];
+    let setup = run(&args, dir);
+    assert_eq!(setup.status.code(), Some(2));
+    let xml = std::fs::read_to_string(dir.join("gate.xml")).unwrap();
+    assert!(
+        xml.contains(r#"tests="1" failures="0" errors="1""#),
+        "{xml}"
+    );
+    assert!(xml.contains("rattle-anything.json"));
+    if !has("rustc") {
+        return;
+    }
+    let port = example(dir);
+    let out = run(&args, &port);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let gate: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let steps = gate["result"]["steps"].as_array().unwrap();
+    let xml = std::fs::read_to_string(port.join("gate.xml")).unwrap();
+    assert_eq!(xml.matches("<testcase ").count(), steps.len());
+    assert_eq!(
+        xml.matches("<failure ").count(),
+        steps.iter().filter(|s| s["status"] == "fail").count()
+    );
+    assert!(xml.contains("proofs failed"));
+    assert!(xml.contains(gate["result"]["fingerprint"].as_str().unwrap()));
+    if has("python3") {
+        let status=Command::new("python3").args(["-c","import xml.etree.ElementTree as ET; t = ET.parse('gate.xml'); assert t.find(\"testcase[@name='proofs']/failure\") is not None"]).current_dir(&port).status().unwrap();
+        assert!(status.success());
+    }
+}
+
+#[test]
 fn status_and_trust_report_only_current_comparisons() {
     if !has("rustc") {
         return;
@@ -3316,41 +3353,4 @@ esac
         "{}",
         text(&o)
     );
-}
-
-#[test]
-fn junit_reports_gate_failures_and_setup_errors() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let args = [
-        "--json", "gate", "--runner", "preview", "--junit", "gate.xml",
-    ];
-    let setup = run(&args, dir);
-    assert_eq!(setup.status.code(), Some(2));
-    let xml = std::fs::read_to_string(dir.join("gate.xml")).unwrap();
-    assert!(
-        xml.contains(r#"tests="1" failures="0" errors="1""#),
-        "{xml}"
-    );
-    assert!(xml.contains("rattle-anything.json"));
-    if !has("rustc") {
-        return;
-    }
-    let port = example(dir);
-    let out = run(&args, &port);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    let gate: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let steps = gate["result"]["steps"].as_array().unwrap();
-    let xml = std::fs::read_to_string(port.join("gate.xml")).unwrap();
-    assert_eq!(xml.matches("<testcase ").count(), steps.len());
-    assert_eq!(
-        xml.matches("<failure ").count(),
-        steps.iter().filter(|s| s["status"] == "fail").count()
-    );
-    assert!(xml.contains("proofs failed"));
-    assert!(xml.contains(gate["result"]["fingerprint"].as_str().unwrap()));
-    if has("python3") {
-        let status=Command::new("python3").args(["-c","import xml.etree.ElementTree as ET; t = ET.parse('gate.xml'); assert t.find(\"testcase[@name='proofs']/failure\") is not None"]).current_dir(&port).status().unwrap();
-        assert!(status.success());
-    }
 }
