@@ -16,6 +16,7 @@ mod improve;
 mod inputs;
 mod lacks;
 mod lint;
+mod maintain;
 mod mcp;
 mod mutate;
 mod native;
@@ -318,6 +319,14 @@ enum Cmd {
         /// Let it change `src/` too, but not the contract there.
         #[arg(long)]
         code: bool,
+    },
+    /// Replay the recorded inputs against upstream and the preview port without replacing them.
+    Maintain {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Stage proposed recordings and a report in a new directory for review.
+        #[arg(long, value_name = "DIR")]
+        output: Option<PathBuf>,
     },
     /// Decide whether the port is done.
     Gate {
@@ -835,6 +844,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
                 code,
             },
         )?,
+        Cmd::Maintain { dir, output } => maintain::check(&Project::load(&dir)?, output.as_deref())?,
         Cmd::Gate {
             dir,
             runner,

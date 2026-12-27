@@ -5,6 +5,8 @@
 - `contract track` selects additional files for review, locks, signatures and saved
   checks. Use `--auto` to scan local packages and `--include FILE` for other inputs.
   Existing locks retain their original scope.
+- `maintain` replays the same inputs after an upstream change and can stage
+  proposed recordings without touching the lock or the existing recordings.
 
 ## 0.10.1 (2026-12-27)
 

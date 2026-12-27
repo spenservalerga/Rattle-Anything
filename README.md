@@ -367,6 +367,35 @@ Review shows added, modified and removed files (`result.dependencies` in JSON).
 Changes invalidate saved comparisons and gate results. A missing explicit file
 must be restored or removed from the selection before the user can lock again.
 
+### When upstream changes
+
+In a trusted checkout, run this on every pull request that updates an original
+or its dependencies. It runs both the original and a Rust preview of the port,
+so use a job without secrets or write permissions.
+
+```sh
+rattle-anything --json maintain port --output proposed
+```
+
+The command replays each unit's existing inputs, including hand-picked ones, against
+the updated original. It compares the port with those fresh answers. The report lists
+changed outcomes by case ID and gives examples of port mismatches. Exit 1 flags a
+changed reference even if the sample answers are identical. It also flags changed
+outcomes, mismatches, skipped comparisons or a lack of comparable inputs.
+Exit 2 means the check could not finish, for example because the baseline is missing
+or the contract itself changed.
+
+Omit `--output` to check only. Otherwise give a new directory outside the scanned
+sources. Keep it as a CI artifact even on exit 1. It contains proposed `cases*.jsonl`
+with the same IDs, inputs and origins, plus `report.json`. Compare them with the
+port's `.rattle-anything/` and inspect the upstream changes before adopting any file.
+The command leaves existing recordings, the lock and saved gate results alone.
+
+Fix mismatches, add cases for new behavior, and review the changed dependencies
+with `contract review`. Only the user can decide whether to approve a new comparison.
+A clean maintenance check covers the recorded inputs in preview. Run
+`gate --runner rattle` for held-out checks, signature policy and proofs.
+
 ### A lock that only you can make
 
 An agent that can edit a port can also lock an easier contract. It can't sign one, if you keep your key from it:
@@ -458,6 +487,7 @@ the parts that matter.
 | --- | --- |
 | `analyze [PATH]` | Ranks functions in Python, TS/JS, Rust, Go and C by readiness for Rattle, with a starting level and notes (IO, floats, loops, recursion, unsafe) and what each function uses that Rattle lacks, with what to do instead. |
 | `bridge FILE FN [--level L] [--sig S] [--types DECL]` | Scaffolds the Rattle crate for one function, or a method as `Type.method`. `--all` ports every function in the file. `--into DIR` adds to an existing crate as another unit. `--program` ports a whole program instead. `--refresh DIR` regenerates the harness and BUILD files. |
+| `maintain [DIR] [--output DIR]` | Replays old inputs against upstream and stages proposed answers for review. |
 | `record [DIR] [--inputs FILE] [--unit U] [--args A] [--no-search]` | Runs the original on generated inputs, plus real ones from a JSONL file, and searches for inputs that reach more of its lines. Integer and `char` inputs include the numbers the original's source names, such as `0xD800`, each with its neighbours. |
 | `bugs [DIR] [--cases N] [--inputs FILE] [--unit U] [--against FILE[:FN]]` | Where the original itself goes wrong, with the smallest input for each: what a port would copy unless you decide otherwise. `--against` compares it with a second implementation too. |
 | `diff [DIR] [--runner R] [--unit U]` | Replays the recording against the port. |
