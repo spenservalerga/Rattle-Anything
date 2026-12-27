@@ -285,6 +285,20 @@ fn a_rust_file_records_in_its_crate() {
     // The copy is public, whatever the original was.
     let port = std::fs::read_to_string(dir.join("port-third/src/lib.rs")).unwrap();
     assert!(port.contains("\npub fn third(x: u8) -> u8 {"), "{port}");
+    for args in [
+        &["contract", "track", "port-third", "--auto"][..],
+        &["contract", "lock", "port-third"],
+        &["contract", "check", "port-third"],
+    ] {
+        let (status, text) = run(dir, args);
+        assert_eq!(status, Some(0), "{text}");
+        if args[1] == "track" {
+            assert!(
+                text.contains("src/b/Cargo.toml") && text.contains("src/b/src/lib.rs"),
+                "{text}"
+            );
+        }
+    }
     // A change in another crate of the workspace counts: the original is built again.
     write(
         dir,
@@ -292,6 +306,12 @@ fn a_rust_file_records_in_its_crate() {
             "src/b/src/lib.rs",
             "pub fn third(x: u8) -> u8 {\n    x / 4\n}\n",
         )],
+    );
+    let (status, text) = run(dir, &["contract", "check", "port-third"]);
+    assert_eq!(status, Some(1), "{text}");
+    assert!(
+        text.contains("-   dependency: [\"../src/b/src/lib.rs"),
+        "{text}"
     );
     let (status, text) = run(dir, &["record", "port-third", "--inputs", "inputs.jsonl"]);
     assert_eq!(status, Some(0), "{text}");

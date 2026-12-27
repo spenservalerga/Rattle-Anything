@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `contract track` selects additional files for review, locks, signatures and saved
+  checks. Use `--auto` to scan local packages and `--include FILE` for other inputs.
+  Existing locks retain their original scope.
+
 ## 0.10.1 (2026-12-27)
 
 ### Fixed

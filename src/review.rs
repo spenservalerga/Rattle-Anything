@@ -63,6 +63,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
          examples are real runs of the original.\n",
     );
 
+    let dependencies = crate::dependencies::review(project, &mut text)?;
     let mut missing = Vec::new();
     let mut units = Vec::new();
     for v in &views {
@@ -186,7 +187,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
     Ok(Report {
         text,
         ok: missing.is_empty(),
-        json: json!({"units": units, "without_words": missing}),
+        json: json!({"units": units, "without_words": missing,"dependencies":dependencies}),
     })
 }
 

@@ -168,6 +168,10 @@ fn file_hash(path: &Path) -> String {
 /// file. A port that matches some other original says nothing about this one. Files go by name
 /// and content, not by folder, so moving a project changes nothing.
 pub fn reference(project: &Project) -> Result<String> {
+    comparison(project, false)
+}
+
+fn comparison(project: &Project, locking: bool) -> Result<String> {
     let mut s = String::new();
     for (i, u) in project.all_units().iter().enumerate() {
         let o = &u.original;
@@ -200,6 +204,7 @@ pub fn reference(project: &Project) -> Result<String> {
             }
         }
     }
+    crate::dependencies::append(project, &mut s, locking)?;
     Ok(s)
 }
 
@@ -377,7 +382,7 @@ pub fn lock(
         None => {}
     }
     let mut lock = Lock {
-        reference: reference(project)?,
+        reference: comparison(project, true)?,
         seal: String::new(),
         hash: hash(&snap),
         contract: snap.clone(),
@@ -435,13 +440,15 @@ fn line_diff(old: &str, new: &str) -> String {
     let o: Vec<&str> = old.lines().collect();
     let n: Vec<&str> = new.lines().collect();
     let mut s = String::new();
+    let before: std::collections::HashSet<_> = o.iter().copied().collect();
+    let after: std::collections::HashSet<_> = n.iter().copied().collect();
     for l in &o {
-        if !n.contains(l) {
+        if !after.contains(l) {
             let _ = writeln!(s, "- {l}");
         }
     }
     for l in &n {
-        if !o.contains(l) {
+        if !before.contains(l) {
             let _ = writeln!(s, "+ {l}");
         }
     }
