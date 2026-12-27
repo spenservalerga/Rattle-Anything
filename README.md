@@ -80,7 +80,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.10.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.11.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -445,8 +445,9 @@ unit, including any exclusions or timeouts.
 
 `status` and `trust` check saved results against the contents of the port, proofs, specs,
 generated harness and shell, build files, manifest, named originals and recordings. A
-change or deletion makes earlier results stale. Reports from before 0.10.1 also need a
-fresh run. This check cannot detect changes to the machine or external dependencies.
+change or deletion makes earlier results stale. The CLI version is part of the check,
+so rerun checks after upgrading. Changes to the machine or untracked external
+dependencies can go undetected.
 Run the gate yourself before relying on a result.
 
 ## Runners
@@ -721,7 +722,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.10. What has been run:
+Version 0.11.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step
@@ -733,6 +734,8 @@ Version 0.10. What has been run:
   read the text, so they can miss something, or be wrong about a name.
 - `prove`, with Rattle, on `grep`'s proofs and with a script in the place of an AI. A real AI, Claude Code, was
   [measured on 16 small ports](bench/prove#results), once each. It proved 14, and said of the other two that they are false, which is so.
+  The [local CPU pilot](bench/prove#local-cpu-pilot) tried two Qwen2.5-Coder models on four new tasks.
+  With one attempt per task, neither model proved any of the four.
 - `improve`, on the prime counter, with Rattle's proofs. Its loop, `--with`, has only been tried with small scripts, not
   yet with an AI on the command line.
 - `setup`, with the real agents: Gemini CLI 0.74 and OpenCode 1.19 connect to the server, and
