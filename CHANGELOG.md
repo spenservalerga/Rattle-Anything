@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.1 (2026-12-27)
 
+- Pin workflow actions, check RustSec advisories and licenses, and scan source and workflows with CodeQL.
+- Attach dependency inventories and signed GitHub build provenance to releases. The installer requires GitHub CLI attestation verification before extraction.
 - Check Rattle upstream daily. Compare independent compiler builds and test
   candidate revisions on disposable runners before proposing a reviewed lock
   update. Existing CLI installations keep their pinned compiler.

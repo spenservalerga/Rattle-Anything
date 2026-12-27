@@ -44,8 +44,12 @@ jobs:
     outputs:
       key: ${{ steps.key.outputs.key }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
       - name: Install Bazelisk as bazel
         run: &bazelisk |
           mkdir -p "$RUNNER_TEMP/bin"
@@ -67,7 +71,7 @@ jobs:
           esac
           echo "rattle=$rattle" >> "$GITHUB_OUTPUT"
           echo "key=$rattle-$(sha256sum < src/scaffold.rs | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/rattle-anything/bazel
           key: ${{ steps.key.outputs.key }}
@@ -79,7 +83,7 @@ jobs:
           target/release/rattle-anything bridge --refresh examples/ports/larger-rt
           cd examples/ports/larger-rt
           bazel build @rattle//library/std
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: rattle-anything
           path: target/release/rattle-anything
@@ -94,21 +98,25 @@ jobs:
       matrix:
         part: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "1.22"
           cache: false
       - name: Install Bazelisk as bazel
         run: *bazelisk
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: rattle-anything
           path: target/release
       - run: chmod +x target/release/rattle-anything
       - run: target/release/rattle-anything toolchain install
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/rattle-anything/bazel
           key: ${{ needs.library.outputs.key }}
@@ -119,7 +127,7 @@ jobs:
       - name: Check all eight functions of Go path and measure coverage
         if: matrix.part == 1
         run: python3 bench/path/run.py --work "$RUNNER_TEMP/go-path"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: matrix.part == 1 && always()
         with:
           name: go-path

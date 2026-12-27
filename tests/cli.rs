@@ -2483,9 +2483,40 @@ fn install_script_installs_a_checked_release() {
     let sum_file = download.join(format!("{tarball}.sha256"));
     std::fs::write(&sum_file, format!("{hex}  {tarball}\n")).unwrap();
 
+    // Stand in for GitHub's online attestation service, checking the identity constraints.
+    let gh = tmp.path().join("gh");
+    std::fs::write(
+        &gh,
+        format!(
+            r#"#!/bin/sh
+test "$1 $2" = "attestation verify" && test -f "$3" &&
+test "$4 $5" = "--repo spenservalerga/Rattle-Anything" &&
+test "$6 $7" = "--signer-workflow spenservalerga/Rattle-Anything/.github/workflows/release.yml" &&
+test "$8 $9" = "--source-ref refs/tags/{version}" &&
+test "${{10}}" = "--deny-self-hosted-runners"
+"#
+        ),
+    )
+    .unwrap();
+    assert!(
+        Command::new("chmod")
+            .arg("+x")
+            .arg(&gh)
+            .status()
+            .unwrap()
+            .success()
+    );
     let install = |dir: &Path| {
         Command::new("sh")
             .arg(repo().join("install.sh"))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    tmp.path().display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
             .env(
                 "RATTLE_ANYTHING_RELEASES",
                 format!("file://{}", tmp.path().join("releases").display()),
@@ -2506,6 +2537,12 @@ fn install_script_installs_a_checked_release() {
         String::from_utf8_lossy(&v.stdout).trim(),
         format!("rattle-anything {}", env!("CARGO_PKG_VERSION"))
     );
+
+    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    let rejected = tmp.path().join("rejected");
+    let out = install(&rejected);
+    assert!(!out.status.success() && text(&out).contains("provenance verification failed"));
+    assert!(!rejected.exists());
 
     // A download that doesn't match its checksum installs nothing.
     std::fs::write(&sum_file, format!("{}  {tarball}\n", "0".repeat(64))).unwrap();

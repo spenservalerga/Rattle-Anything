@@ -74,14 +74,16 @@ named `rattle-anything` on crates.io is another project.) To install from this r
 main branch, use `cargo install --git https://github.com/spenservalerga/Rattle-Anything`.
 
 On x86-64 Linux or macOS, the install script fetches a prebuilt binary from the latest
-release, checks its SHA-256, and puts it in `~/.local/bin`:
+release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
+# From a reviewed checkout of v0.12.1 or later, with a current authenticated GitHub CLI
+sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.11.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.12.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
+See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
 To check proofs as well, on x86-64 Linux, install
 [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` and run
@@ -724,7 +726,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.11.0. What has been run:
+Version 0.12.1. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

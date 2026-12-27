@@ -1,31 +1,34 @@
 name: Release
 
-# Pushing a tag such as v0.2.0, or publishing a release on GitHub (which can create its tag),
-# builds the CLI for each platform and attaches the binaries to the release of that tag, then
-# publishes the crate (rattle-anything-cli) to crates.io if the repository has a
-# CARGO_REGISTRY_TOKEN secret. Rattle
-# itself builds only on x86-64 Linux, but recording, previews and the rest of the CLI work on
-# macOS too.
-
 on:
   push:
     tags: ["v*"]
-  release:
-    types: [published]
 
 permissions:
-  contents: write
+  contents: read
 
-# A release published with a new tag can fire both events: one run at a time per tag, and the
-# second finds the release and replaces its files with the same ones.
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a release commit on main with matching metadata
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          test "v$version" = "$GITHUB_REF_NAME"
+          test "$(jq -r .version .claude-plugin/plugin.json)" = "$version"
+          test "$(awk '/^## /{print $2; exit}' CHANGELOG.md)" = "$version"
+
   build:
-    # A release of the compiler (toolchain-...) isn't one of the CLI. The other jobs need this one.
-    if: startsWith(github.ref_name, 'v')
+    needs: validate
     strategy:
       fail-fast: false
       matrix:
@@ -38,13 +41,19 @@ jobs:
             os: macos-latest
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       - if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
       - name: Package
         shell: bash
         run: |
@@ -52,64 +61,94 @@ jobs:
           mkdir "$name"
           cp target/${{ matrix.target }}/release/rattle-anything README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name"/
           notices/collect.sh ${{ matrix.target }} "$name/notices"
+          python3 security/sbom.py ${{ matrix.target }} > "$name.cdx.json"
           tar czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.target }}
-          path: rattle-anything-*.tar.gz*
+          if-no-files-found: error
+          path: |
+            rattle-anything-*.tar.gz*
+            rattle-anything-*.cdx.json
 
-  release:
+  attest:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           path: dist
           merge-multiple: true
-      - name: Create the release, or add the binaries to it
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: dist/*
+
+  release:
+    needs: attest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify provenance and publish the complete draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          notes=$(awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2)
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-            # A release published on the site with no notes gets the CHANGELOG's.
-            if [ -z "$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)" ]; then
-              gh release edit "$GITHUB_REF_NAME" --notes "$notes"
-            fi
-          else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "$notes" --verify-tag
-          fi
+          (cd dist && sha256sum -c ./*.sha256)
+          test "$(find dist -type f | wc -l)" -eq 9
+          for asset in dist/*; do
+            gh attestation verify "$asset" --repo "$GH_REPO" --source-ref "$GITHUB_REF" \
+              --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml"
+          done
+          bash security/publish.sh
 
   crates:
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Publish to crates.io
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: Check registry
+        id: registry
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release" \
+            "https://crates.io/api/v1/crates/rattle-anything-cli/${GITHUB_REF_NAME#v}")
+          case "$code" in
+            200) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Unexpected registry status $code"; exit 1 ;;
+          esac
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1
+        if: steps.registry.outputs.published == 'false' && vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        id: auth
+      - name: Publish with short-lived credential
+        if: steps.registry.outputs.published == 'false' && vars.CRATES_IO_TRUSTED_PUBLISHING == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: test -n "$CARGO_REGISTRY_TOKEN" && cargo publish --locked
+      - name: Publish during migration to trusted publishing
+        if: steps.registry.outputs.published == 'false' && vars.CRATES_IO_TRUSTED_PUBLISHING != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
-            echo "::notice::No CARGO_REGISTRY_TOKEN secret, so nothing was published to crates.io."
-            exit 0
-          fi
-          meta=$(cargo metadata --no-deps --format-version 1)
-          name=$(echo "$meta" | jq -r '.packages[0].name')
-          version=$(echo "$meta" | jq -r '.packages[0].version')
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::The tag $GITHUB_REF_NAME doesn't match Cargo.toml's version $version."
-            exit 1
-          fi
-          # A tag push and a publish can both run this: the second finds the version there.
-          code=$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY release workflow" \
-            "https://crates.io/api/v1/crates/$name/$version")
-          if [ "$code" = 200 ]; then
-            echo "::notice::$name $version is already on crates.io."
-            exit 0
-          fi
-          cargo publish --locked
+        run: test -n "$CARGO_REGISTRY_TOKEN" && cargo publish --locked

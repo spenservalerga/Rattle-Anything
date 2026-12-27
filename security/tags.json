@@ -1,0 +1,7 @@
+{
+  "name": "Protect published versions",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/tags/v*", "refs/tags/toolchain-*"], "exclude": []}},
+  "rules": [{"type": "deletion"}, {"type": "update"}]
+}
