@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -68,8 +69,9 @@ def main():
             print("Plan only. Use --execute to run the writers, which may charge for usage.")
             return
         paths = [args.results / f"{n}.json" for n in [*writers, "comparison"]]
-        if len(set(paths)) != len(paths) or any(path.exists() for path in paths):
+        if len(set(paths)) != len(paths) or any(path.exists() or path.is_symlink() for path in paths):
             p.error("choose new result paths and reserve the label comparison")
+        prepare_results(p, args.results)
         reports = []
         for label, command in writers.items():
             run = argparse.Namespace(**vars(args))
@@ -85,7 +87,23 @@ def main():
         return
     if args.execute or not (args.check or (args.command and valid_label(args.name))):
         p.error("give --with and --name, --model entries, or --check")
+    if not args.check:
+        prepare_results(p, args.results)
+        target = args.results / f"{args.name}.json"
+        if target.is_symlink() or (target.exists() and (not target.is_file() or not os.access(target, os.W_OK))):
+            p.error(f"cannot write report to {target}")
     suite(args, names)
+
+
+def prepare_results(parser, directory):
+    """Test actual file creation before spending time on any writer."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory) as probe:
+            probe.write(b"1")
+            probe.flush()
+    except OSError as error:
+        parser.error(f"cannot write results in {directory}: {error}")
 
 
 def valid_label(name):
@@ -164,7 +182,6 @@ def suite(args, names):
     proved = sum(done[n]["proved"] for n in names)
     print(f"{proved} of {len(names)} proved")
     out = args.results / f"{args.name}.json"
-    out.parent.mkdir(exist_ok=True)
     report = {
         "name": args.name,
         "setup": setup,

@@ -35,10 +35,28 @@ class Matrix(unittest.TestCase):
                 self.assertEqual(e.exception.code, 2)
             suite.assert_not_called()
 
+    def test_unusable_results_stop_before_any_writer(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run, "suite") as suite, \
+             contextlib.redirect_stderr(io.StringIO()):
+            blocked = Path(tmp) / "file"
+            blocked.touch()
+            for mode in [("--with", "one", "--name", "a"),
+                         ("--model", "a=one", "--model", "b=two", "--execute")]:
+                with self.assertRaises(SystemExit) as e:
+                    self.invoke(*mode, "--results", str(blocked / "run"))
+                self.assertEqual(e.exception.code, 2)
+                suite.assert_not_called()
+                with patch.object(tempfile, "NamedTemporaryFile", side_effect=PermissionError), \
+                     self.assertRaises(SystemExit) as e:
+                    self.invoke(*mode, "--results", tmp)
+                self.assertEqual(e.exception.code, 2)
+                suite.assert_not_called()
+
     def test_each_model_sees_all_tasks_and_its_own_workdir(self):
         seen = set()
 
         def measure(args, name, port):
+            self.assertTrue(args.results.is_dir())
             self.assertTrue(port.is_relative_to(args.work))
             self.assertEqual(args.work.name, args.name)
             seen.add((args.name, name))
@@ -47,9 +65,9 @@ class Matrix(unittest.TestCase):
             return {"proved": args.name == "a", "rounds": [{}], "open": 2, "dollars": 0.1}
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(run, "one", measure):
-            out = Path(tmp)
+            out = Path(tmp) / "experiments" / "run-1"
             args = ["runs", "hex", "--model", "a=one", "--model", "b=two", "--execute",
-                    "--slots", "1", "--work", tmp, "--binary", __file__, "--results", tmp]
+                    "--slots", "1", "--work", tmp, "--binary", __file__, "--results", str(out)]
             with self.assertRaises(SystemExit) as e:
                 self.invoke(*args)
             self.assertEqual(e.exception.code, 1)
