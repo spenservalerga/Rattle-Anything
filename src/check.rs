@@ -470,11 +470,13 @@ pub fn compare(sig: &Signature, level: Level, expected: &Outcome, got: &Outcome)
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Comparison {
     pub matched: usize,
     pub mismatched: usize,
     pub excluded: usize,
     pub skipped: usize,
+    #[serde(skip)]
     pub details: Vec<String>,
 }
 
@@ -671,6 +673,7 @@ pub fn shell_check(project: &Project, runner: &PortRunner) -> Result<Option<Comp
 }
 
 pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
+    let fingerprint = crate::evidence::fingerprint(project)?;
     let sig = project.sig()?;
     let recs = load_cases(project)?;
     let harness = runners::port(project, runner)?;
@@ -712,20 +715,18 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
             "\nRattle's compiler built the port without proofs (`link --unproved`), so it says nothing about proofs."
         );
     }
+    let json = json!({
+        "fingerprint": fingerprint, "passed": ok, "runner": runner.label(),
+        "matched": c.matched, "mismatched": c.mismatched, "excluded": c.excluded,
+        "skipped": c.skipped, "details": c.details,
+    });
     std::fs::write(
         project
             .state()
             .join(format!("last-diff-{}.json", project.manifest.unit)),
-        serde_json::to_string_pretty(&json!({
-            "runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched,
-            "excluded": c.excluded, "skipped": c.skipped, "details": c.details,
-        }))?,
+        serde_json::to_string_pretty(&json)?,
     )?;
-    Ok(Report {
-        json: json!({"runner": runner.label(), "matched": c.matched, "mismatched": c.mismatched, "excluded": c.excluded, "skipped": c.skipped, "details": c.details}),
-        ok,
-        text,
-    })
+    Ok(Report { json, ok, text })
 }
 
 /// Select distinct inputs by their wire representation, across both generators.

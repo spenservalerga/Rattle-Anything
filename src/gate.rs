@@ -522,6 +522,8 @@ pub struct GateArgs {
 }
 
 pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
+    let fingerprint = crate::evidence::fingerprint(project)?;
+    let mut comparisons = serde_json::Map::new();
     let mut steps: Vec<Step> = Vec::new();
     let level = project.manifest.level;
     let mut push = |name, ok: bool, detail: String| {
@@ -710,6 +712,13 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         }
 
         let (h, n) = check::held_out(v, &port, args.held_out)?;
+        comparisons.insert(
+            v.manifest.unit.clone(),
+            json!({
+                "recorded": c, "stale_answers": stale.len(),
+                "held_out": h, "distinct_held_out": n,
+            }),
+        );
         // With few possible inputs, the recording may hold them all, leaving none to hold out.
         if n == 0
             && let Some(every) = sig.input_count()
@@ -878,7 +887,11 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         let _ = writeln!(text, "\nGate not passed.");
     }
     let units: Vec<String> = project.all_units().into_iter().map(|u| u.unit).collect();
-    let json = json!({"unit": project.manifest.unit, "units": units, "level": level.name(), "passed": passed, "runner": args.runner.label(), "steps": steps});
+    let json = json!({
+        "unit": project.manifest.unit, "units": units, "level": level.name(),
+        "passed": passed, "runner": args.runner.label(), "steps": steps,
+        "fingerprint": fingerprint, "comparisons": comparisons,
+    });
     std::fs::create_dir_all(project.state())?;
     std::fs::write(
         project.state().join("gate.json"),

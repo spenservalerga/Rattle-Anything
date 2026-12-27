@@ -5,6 +5,7 @@ mod bugs;
 mod check;
 mod doctor;
 mod domain;
+mod evidence;
 mod explain;
 mod gate;
 mod generics;

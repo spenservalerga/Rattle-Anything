@@ -669,7 +669,7 @@ fn trust_says_what_a_port_rests_on() {
     for part in [
         "Nothing here was checked on this machine yet",
         "What the proofs are to show",
-        "on 120 recorded inputs",
+        "no current gate results",
         "locked and unchanged. Not signed",
         "assumed without proof: none",
         "What is taken on trust",
@@ -678,25 +678,108 @@ fn trust_says_what_a_port_rests_on() {
         assert!(said.contains(part), "{part}: {said}");
     }
     // A preview proves nothing, and the page doesn't say that it did.
+    assert!(
+        run(&["diff", ".", "--runner", "preview"], &port)
+            .status
+            .success()
+    );
     run(&["gate", ".", "--runner", "preview"], &port);
     let said = page();
     assert!(said.contains("The proofs aren't checked"), "{said}");
     // A gate that passed says nothing about a file that changed after it.
     let state = port.join(".rattle-anything/gate.json");
-    let passed =
-        r#"{"passed": true, "steps": [{"name": "proofs", "status": "pass", "detail": ""}]}"#;
-    std::fs::write(&state, passed).unwrap();
+    let mut passed: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    passed["passed"] = json!(true);
+    passed["steps"] = json!([{"name": "proofs", "status": "pass"}]);
+    std::fs::write(&state, passed.to_string()).unwrap();
     let said = page();
     assert!(said.contains("last gate on this machine passed"), "{said}");
     assert!(said.contains("## What Rattle proved"), "{said}");
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    replace(&port.join("src/lib.rt"), "x", "x");
+    let status = || text(&run(&["status", "."], &port));
+    assert!(status().contains("done: the gate passed"));
+    // Removing a proof leaves no newer file to notice by timestamp.
+    std::fs::remove_file(port.join("proofs/Lib.antt")).unwrap();
+    assert!(!status().contains("done: the gate passed"));
     let said = page();
-    assert!(
-        said.contains("Something changed since the last gate"),
-        "{said}"
-    );
+    assert!(said.contains("last gate result is stale"), "{said}");
     assert!(said.contains("What the proofs are to show"), "{said}");
+}
+
+#[test]
+fn status_and_trust_report_only_current_comparisons() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let report = |cmd| {
+        let o = run(&["--json", cmd, "."], &port);
+        assert!(o.status.success(), "{}", text(&o));
+        serde_json::from_slice::<Value>(&o.stdout).unwrap()["result"].clone()
+    };
+    assert!(
+        run(&["diff", ".", "--runner", "preview"], &port)
+            .status
+            .success()
+    );
+    assert_eq!(gate_steps(&port)["recorded"].0, "pass");
+    let current = report("status");
+    assert_eq!(current["units"][0]["last_diff"]["matched"], 120);
+    assert_eq!(current["gate_stale"], false);
+    assert_eq!(
+        report("trust")["comparisons"]["larger"]["recorded"]["matched"],
+        120
+    );
+
+    let stale = || {
+        let status = report("status");
+        assert_eq!(status["gate_stale"], true);
+        assert!(status["last_gate"].is_null());
+        assert!(status["units"][0]["last_diff"].is_null());
+        assert_eq!(status["units"][0]["diff_stale"], true);
+        assert!(
+            status["next"].as_str().unwrap().contains("diff"),
+            "{status}"
+        );
+        let trust = report("trust");
+        assert_eq!(trust["gate_current"], false);
+        assert_eq!(trust["gate_passed"], false);
+        assert!(trust["comparisons"].is_null());
+    };
+    for file in [
+        ".rattle-anything/cases.jsonl",
+        "MODULE.bazel",
+        "../../originals/larger.rs",
+        "rattle-anything.json",
+    ] {
+        let path = port.join(file);
+        let before = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{before}\n")).unwrap();
+        stale();
+        std::fs::write(&path, before).unwrap();
+        assert_eq!(report("status")["gate_stale"], false);
+    }
+    replace(&port.join("src/lib.rt"), "if x < y", "if x > y");
+    stale();
+    assert_eq!(gate_steps(&port)["recorded"].0, "fail");
+    let gate = report("status")["last_gate"].clone();
+    let trust = report("trust");
+    assert_eq!(trust["comparisons"], gate["comparisons"]);
+    let counts = &trust["comparisons"]["larger"];
+    assert_eq!(counts["recorded"]["matched"], 9);
+    assert_eq!(counts["recorded"]["mismatched"], 111);
+    assert!(counts["held_out"]["mismatched"].as_u64().unwrap() > 0);
+    let page = text(&run(&["trust", "."], &port));
+    assert!(page.contains("9/120 recorded inputs match"), "{page}");
+    assert!(page.contains("distinct held-out inputs"), "{page}");
+
+    // Older versions stored no fingerprint.
+    std::fs::write(
+        port.join(".rattle-anything/gate.json"),
+        r#"{"passed":true}"#,
+    )
+    .unwrap();
+    stale();
 }
 
 #[test]
@@ -1090,6 +1173,10 @@ fn stress_finds_what_two_builds_differ_on() {
     assert!(said.contains("`f([0, 77, 0])`"), "{said}");
     let said = text(&run(&["trust", "."], &p));
     assert!(said.contains("the two compilers' builds differ"), "{said}");
+    std::fs::write(p.join("src/lib.rs"), wrong).unwrap();
+    let said = text(&run(&["trust", "."], &p));
+    assert!(said.contains("not tried since"), "{said}");
+    assert!(!said.contains("the two compilers' builds differ"), "{said}");
 }
 
 #[test]

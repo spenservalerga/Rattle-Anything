@@ -3,76 +3,32 @@
 //! "Proved" says little without what it is proved from. This lists what Rattle checked, what only
 //! tests did, what a person accepted, and what is taken on trust, for this port as it is now.
 
-use crate::check::{self, Report};
+use crate::check::{Comparison, Report};
+use crate::evidence::{self, Saved};
 use crate::gate::{self, LockState};
 use crate::project::{Level, Project};
-use crate::{lint, sign, source};
+use crate::{sign, source};
 use anyhow::Result;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::path::Path;
-use std::time::SystemTime;
-
-/// Whether the last gate here saw the files as they are now.
-enum Seen {
-    Never,
-    /// Something changed since.
-    Older,
-    Current(Value),
-}
-
-fn last_gate(project: &Project) -> Seen {
-    last_result(project, &project.state().join("gate.json"))
-}
-
-/// What a command left in a file, if the port is still what it was then.
-fn last_result(project: &Project, path: &Path) -> Seen {
-    let changed = |p: &Path| p.metadata().and_then(|m| m.modified()).ok();
-    let (Some(at), Ok(text)) = (changed(path), std::fs::read_to_string(path)) else {
-        return Seen::Never;
-    };
-    let Ok(gate) = serde_json::from_str(&text) else {
-        return Seen::Never;
-    };
-    let mut files = Vec::new();
-    for sub in ["src", "specs", "lemmas", "proofs", "shell", "harness"] {
-        files.extend(lint::files_under(&project.dir.join(sub)));
-    }
-    for name in ["rattle-anything.json", "BUILD.bazel"] {
-        files.push(project.dir.join(name));
-    }
-    for (i, _) in project.all_units().iter().enumerate() {
-        let v = project.view(i);
-        files.push(v.cases_path());
-        files.extend(v.original_path());
-    }
-    let newest = files
-        .iter()
-        .filter_map(|p| changed(p))
-        .max()
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-    if newest > at {
-        Seen::Older
-    } else {
-        Seen::Current(gate)
-    }
-}
 
 /// What `stress` last found, a line for each function, and whether it found nothing wrong.
-fn stressed(project: &Project, views: &[Project]) -> (Vec<String>, Vec<Value>) {
+fn stressed(fingerprint: &str, views: &[Project]) -> (Vec<String>, Vec<Value>) {
     let mut lines = Vec::new();
     let mut results = Vec::new();
     for v in views {
         let name = &v.manifest.unit;
-        let r = match last_result(project, &crate::stress::last(v)) {
-            Seen::Current(r) => r,
-            Seen::Older => {
+        let r = match Saved::read(&crate::stress::last(v), fingerprint) {
+            Saved::Current(r) => r,
+            Saved::Stale => {
                 lines.push(format!(
                     "`{name}`: not tried since the port or its contract last changed."
                 ));
                 continue;
             }
-            Seen::Never => {
+            Saved::Never => {
                 lines.push(format!("`{name}`: not tried here."));
                 continue;
             }
@@ -113,17 +69,18 @@ fn stressed(project: &Project, views: &[Project]) -> (Vec<String>, Vec<Value>) {
 pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
     let level = project.manifest.level;
     let views = project.views(None)?;
-    let seen = last_gate(project);
-    let step = |name: &str| -> Option<(bool, String)> {
-        let Seen::Current(g) = &seen else { return None };
-        let s = g["steps"].as_array()?.iter().find(|s| s["name"] == name)?;
-        Some((
-            s["status"] == "pass",
-            s["detail"].as_str().unwrap_or("").to_string(),
-        ))
-    };
-    let proved = step("proofs").is_some_and(|(ok, _)| ok);
-    let passed = matches!(&seen, Seen::Current(g) if g["passed"] == true);
+    let fingerprint = evidence::fingerprint(project)?;
+    let seen = Saved::read(&project.state().join("gate.json"), &fingerprint);
+    let gate = seen.current();
+    let comparisons = gate.and_then(|g| g.get("comparisons"));
+    let proved = gate
+        .and_then(|g| g["steps"].as_array())
+        .is_some_and(|steps| {
+            steps
+                .iter()
+                .any(|s| s["name"] == "proofs" && s["status"] == "pass")
+        });
+    let passed = gate.is_some_and(|g| g["passed"] == true);
 
     let names: Vec<String> = views
         .iter()
@@ -131,20 +88,20 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
         .collect();
     let mut text = format!("# What you trust: {}\n\n", names.join(", "));
     let verdict = match &seen {
-        Seen::Never => {
+        Saved::Never => {
             "**Nothing here was checked on this machine yet.** Run `rattle-anything gate --runner rattle`, then this again."
         }
-        Seen::Older => {
-            "**Something changed since the last gate,** so its answer is about older files. Run `rattle-anything gate --runner rattle` again."
+        Saved::Stale => {
+            "**The last gate result is stale.** The files changed or the report predates content checks. Run `rattle-anything gate --runner rattle` again."
         }
-        Seen::Current(_) if passed => {
-            "**The last gate on this machine passed,** and nothing changed since. That is what `.rattle-anything/gate.json` says, which \
+        Saved::Current(_) if passed => {
+            "**The last gate on this machine passed,** and the checked files still match. That is what `.rattle-anything/gate.json` says, which \
              anyone who can write here can edit, so run the gate yourself where it matters."
         }
-        Seen::Current(_) if proved => {
+        Saved::Current(_) if proved => {
             "**Rattle checked the proofs, but the gate didn't pass.** `rattle-anything status` says what failed."
         }
-        Seen::Current(_) => {
+        Saved::Current(_) => {
             "**The proofs aren't checked.** Only a gate with `--runner rattle` does that."
         }
     };
@@ -199,15 +156,28 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
     text.push_str("\n## What only tests show\n\n");
     for v in &views {
         let name = &v.manifest.unit;
-        let recorded = if v.cases_path().exists() {
-            check::load_cases(v).map_or(0, |c| c.len())
+        if let Some(result) = comparisons.and_then(|c| c.get(name)) {
+            let recorded = Comparison::deserialize(&result["recorded"])?;
+            let held = Comparison::deserialize(&result["held_out"])?;
+            let _ = writeln!(
+                text,
+                "- `{name}`: {}. {}.",
+                recorded.line("recorded inputs "),
+                if result["distinct_held_out"] == 0 {
+                    "No held-out inputs tried".into()
+                } else {
+                    held.line("distinct held-out inputs ")
+                }
+            );
+            if let Some(n) = result["stale_answers"].as_u64().filter(|n| *n > 0) {
+                let _ = writeln!(text, "  - {n} recorded answers disagree with the original.");
+            }
         } else {
-            0
-        };
-        let _ = writeln!(
-            text,
-            "- That `{name}` does what the original does: on {recorded} recorded inputs, and on the fresh ones that each gate tries."
-        );
+            let _ = writeln!(
+                text,
+                "- `{name}`: no current gate results for comparison with the original."
+            );
+        }
         for g in v.sig()?.functions() {
             if let Some(note) = g.stand_in_note() {
                 let _ = writeln!(text, "  - `{}` is generic: {note}.", g.name);
@@ -223,7 +193,7 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
         }
     }
     text.push_str(
-        "- Whether the original is right. `rattle-anything bugs` looks for where it goes wrong.\n",
+        "- These comparisons sample the original. `rattle-anything bugs` looks for where it goes wrong.\n",
     );
 
     text.push_str("\n## What a person agreed to\n\n");
@@ -291,7 +261,7 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
          - Anything about code around the port. It is a library, and some of Rattle's checks run only on a whole\n  \
            program, so rely on its contract from a program that Rattle verified.\n",
     );
-    let (tried, stress) = stressed(project, &views);
+    let (tried, stress) = stressed(&fingerprint, &views);
     if !stress.is_empty() || views.len() == 1 {
         text.push_str("- What `stress` last found, which is a test and no proof:\n");
         for l in &tried {
@@ -310,8 +280,8 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
         ok: signers.is_none() || agreed,
         json: json!({
             "units": views.iter().map(|v| v.manifest.unit.clone()).collect::<Vec<_>>(),
-            "level": level.name(), "gate_current": matches!(seen, Seen::Current(_)),
-            "proved": proved, "gate_passed": passed, "axioms": axioms, "stress": stress,
+            "level": level.name(), "gate_current": matches!(seen, Saved::Current(_)),
+            "comparisons": comparisons, "proved": proved, "gate_passed": passed, "axioms": axioms, "stress": stress,
             "locked": matches!(state, LockState::Matches), "agreed": agreed,
         }),
         text,

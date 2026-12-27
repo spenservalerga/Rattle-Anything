@@ -140,6 +140,7 @@ pub fn stress(project: &Project, unit: Option<&str>, look: Look) -> Result<Repor
              `rattle-anything toolchain install` gets Rattle's compiler"
         );
     }
+    let fingerprint = crate::evidence::fingerprint(project)?;
     let views = project.views(unit)?;
     let first = &views[0];
     let rattle = runners::port(first, look.runner)?;
@@ -159,7 +160,7 @@ pub fn stress(project: &Project, unit: Option<&str>, look: Look) -> Result<Repor
         let done: Vec<Result<Report>> = std::thread::scope(|s| {
             let jobs: Vec<_> = some
                 .iter()
-                .map(|v| s.spawn(|| one(v, &builds, look)))
+                .map(|v| s.spawn(|| one(v, &builds, look, &fingerprint)))
                 .collect();
             jobs.into_iter()
                 .map(|j| j.join().unwrap_or_else(|_| bail!("a check panicked")))
@@ -186,7 +187,7 @@ pub fn stress(project: &Project, unit: Option<&str>, look: Look) -> Result<Repor
     })
 }
 
-fn one(project: &Project, builds: &Builds, look: Look) -> Result<Report> {
+fn one(project: &Project, builds: &Builds, look: Look, fingerprint: &str) -> Result<Report> {
     let Look {
         count,
         seed,
@@ -284,7 +285,7 @@ fn one(project: &Project, builds: &Builds, look: Look) -> Result<Report> {
     let stack = both.stack(fine, seed)?;
     text.push_str(&both.stack_text(&stack, runner));
     let json = json!({
-        "unit": name, "runner": runner.label(), "compared": compared, "left_out": left_out, "no_answer_in_time": late,
+        "fingerprint": fingerprint, "unit": name, "runner": runner.label(), "compared": compared, "left_out": left_out, "no_answer_in_time": late,
         "rustc_built": both.rustc.is_some(), "differences": differences, "stack": stack,
     });
     // For `trust`.
