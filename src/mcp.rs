@@ -320,7 +320,11 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
     }
 }
 
-pub fn serve() -> Result<()> {
+fn allowed(name: &str, trusted: bool) -> bool {
+    trusted || name == "explain"
+}
+
+pub fn serve(trusted: bool) -> Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -350,11 +354,25 @@ pub fn serve() -> Result<()> {
                 "instructions": "Port code to Rattle and prove it. Start with `explain` topic `loop`. A unit is done only when `gate` passes; never weaken a contract or skip proofs to get there."
             })),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools()})),
+            "tools/list" => {
+                let mut available = tools();
+                available
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|tool| allowed(tool["name"].as_str().unwrap(), trusted));
+                Ok(json!({"tools": available}))
+            }
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                Ok(match call(name, &args) {
+                let response = if allowed(name, trusted) {
+                    call(name, &args)
+                } else {
+                    Err(anyhow!(
+                        "Documentation only. Project tools require mcp --trusted."
+                    ))
+                };
+                Ok(match response {
                     Ok(r) => {
                         json!({"content": [{"type": "text", "text": r.text}], "structuredContent": {"ok": r.ok, "result": r.json}, "isError": false})
                     }

@@ -183,11 +183,13 @@ a preview result as verified.
 
 ## Tools
 
-The CLI, or the same steps as MCP tools from `rattle-anything mcp`: `analyze`, `bridge`,
+By default `rattle-anything mcp` provides only embedded documentation via `explain`.
+Only the user should enable `mcp --trusted`. It allows file changes and arbitrary
+commands. When enabled, the MCP tools are `analyze`, `bridge`,
 `record`, `bugs`, `diff`, `lint`, `goals`, `prove`, `contract` (show only), `review`, `mutate`, `gate`, `stress`, `improve`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff`, `mutate` and `stress` take `unit`. If neither is available, ask the user to install it:
 `cargo install rattle-anything-cli` (the command it installs is `rattle-anything`), then
-`rattle-anything setup` to add the MCP tools, then restart the agent.
+`rattle-anything setup` to add the documentation server, then restart the agent.
 
 Languages without a built-in harness (Java, Ruby...) can still be ported: a whole program
 needs only `--program-cmd "ruby tool.rb"`, and for a function, write a small

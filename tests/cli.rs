@@ -1272,7 +1272,7 @@ fn bridge_and_analyze_warn_about_what_rattle_lacks() {
 #[test]
 fn mcp_lists_tools_without_a_lock_tool() {
     let mut child = bin()
-        .arg("mcp")
+        .args(["mcp", "--trusted"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -3558,4 +3558,54 @@ fn maintenance_flags_dependency_changes_even_when_answers_match() {
     assert_eq!(result["units"][0]["changes"], json!([]));
     assert_eq!(result["units"][0]["comparison"]["matched"], 120);
     assert_eq!(result["clean"], false);
+}
+
+#[test]
+fn mcp_defaults_to_documentation_even_for_direct_calls() {
+    use std::io::Write;
+    let mut child = bin()
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for message in [
+        serde_json::json!({"id":1,"method":"tools/list"}),
+        serde_json::json!({"id":2,"method":"tools/call","params":{"name":"explain","arguments":{"topic":"gate"}}}),
+        serde_json::json!({"id":3,"method":"tools/call","params":{"name":"analyze","arguments":{"path":"."}}}),
+        serde_json::json!({"id":4,"method":"tools/call","params":{"name":"bridge","arguments":{"original_cmd":"echo","trusted":true}}}),
+    ] {
+        writeln!(input, "{message}").unwrap();
+    }
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let lines: Vec<Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|x| serde_json::from_str(x).unwrap())
+        .collect();
+    let tools = lines[0]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "explain");
+    assert_eq!(lines[1]["result"]["isError"], false);
+    for reply in &lines[2..4] {
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(reply.to_string().contains("mcp --trusted"));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sandbox_refuses_links_before_starting_a_child() {
+    let stage = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("/etc", stage.path().join("outside")).unwrap();
+    let out = bin()
+        .arg("sandbox")
+        .arg(stage.path())
+        .args(["--", "explain", "gate"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && text(&out).contains("links and special files"));
 }

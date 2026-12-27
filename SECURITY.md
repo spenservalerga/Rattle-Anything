@@ -44,3 +44,41 @@ runtime dependencies. It excludes OS packages and the separately installed compi
   variable CRATES_IO_TRUSTED_PUBLISHING=true. This selects OIDC and disables token
   fallback. After confirming publication, revoke the old registry token and delete
   its secret. Until migration use a short-lived token scoped to this crate.
+
+## Isolated execution (v0.13.0 and later)
+
+Linux hosts need unprivileged user namespaces, bubblewrap with --disable-userns,
+GNU timeout and util-linux prlimit. The sandbox fails closed if unavailable.
+Stage only the port and its inputs, including the original at its expected
+relative path. Use a private directory without concurrent changes, symlinks,
+special files, Git metadata, credentials or mounted filesystems. For example,
+
+```sh
+rattle-anything sandbox stage --tools "$(rustc --print sysroot)" -- diff port --runner preview
+rattle-anything sandbox stage --seconds 120 -- mcp --trusted
+```
+
+The CLI works in a disposable copy at /work. Use relative paths there. An MCP
+session can bridge, record and diff in the same copy. When it exits, keep only
+the results you captured on stdout. The sandbox clears inherited variables,
+uses fresh PID, user and network namespaces, and exposes system binaries and
+libraries plus an optional standalone toolchain read-only. Pre-stage everything
+an offline build needs. A missing compiler, Bazel dependency or proof cannot
+be replaced by a preview. Standard CLI commands outside the sandbox still
+inherit your environment and access.
+
+For a local writer that reads a brief on stdin, use a command such as
+`rattle-anything prove port --with 'rattle-anything sandbox . --writer -- python3 writer.py'`.
+The writer sees the project read-only except for existing top-level proofs/*.antt
+files. Write them in place. These edits persist, including on a failed run.
+Review them before use. The parent verifier and shell are outside that writer
+sandbox, so use a trusted outer command and trusted verifier environment.
+
+Defaults are 600 seconds wall time and per-process CPU (--seconds), 4096 MiB
+address space per process (--memory), 512 processes/threads per real user
+(--processes), 128 MiB per file, 512 MiB scratch and a 1 GiB work copy.
+These are resource limits, not an aggregate memory quota. Use a disposable
+VM with a cgroup budget for adversarial inputs. Treat stdout as untrusted.
+MCP defaults to embedded documentation only. The --trusted switch grants
+the full tool set, including command execution. Grant it only for trusted
+clients and inputs or in an isolated environment.
