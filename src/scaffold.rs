@@ -632,6 +632,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
         seed: a.seed,
         cases: a.cases,
         lock: None,
+        dependencies: None,
         units: vec![],
     };
     let project = Project {
@@ -1684,6 +1685,7 @@ mod tests {
                 seed: 1,
                 cases: 10,
                 lock: None,
+                dependencies: None,
                 units: vec![],
             },
             sel: 0,

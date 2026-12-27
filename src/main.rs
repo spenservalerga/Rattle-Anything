@@ -3,6 +3,7 @@
 mod analyze;
 mod bugs;
 mod check;
+mod dependencies;
 mod doctor;
 mod domain;
 mod evidence;
@@ -432,6 +433,21 @@ enum ToolchainCmd {
 
 #[derive(Subcommand)]
 enum ContractCmd {
+    /// Replace the local dependency selection for every unit. Leaves approval to the user.
+    #[command(group(clap::ArgGroup::new("selection").required(true).multiple(true)))]
+    Track {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Discover sources and manifests in each local package.
+        #[arg(long, group = "selection")]
+        auto: bool,
+        /// Also track a file relative to the current directory. Repeat for several.
+        #[arg(long, group = "selection", value_name = "FILE")]
+        include: Vec<PathBuf>,
+        /// Return to tracking just the named originals and commands.
+        #[arg(long, group = "selection", conflicts_with_all = ["auto", "include"])]
+        clear: bool,
+    },
     /// Print the contract and its lock state.
     Show {
         #[arg(default_value = ".")]
@@ -720,6 +736,9 @@ fn run(cli: Cli) -> Result<Option<Report>> {
         Cmd::Lint { dir } => lint::report(&Project::load(&dir)?)?,
         Cmd::Goals { dir, function } => goals::goals(&Project::load(&dir)?, function.as_deref())?,
         Cmd::Contract { action } => match action {
+            ContractCmd::Track {
+                dir, auto, include, ..
+            } => dependencies::track(&mut Project::load(&dir)?, auto, include)?,
             ContractCmd::Show { dir } => {
                 gate::show(&Project::load(&dir)?, sign::signers(None).as_deref())?
             }

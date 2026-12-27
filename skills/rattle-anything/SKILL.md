@@ -128,6 +128,10 @@ a preview result as verified.
 - **A `requires` must let in every input the original answers.** The gate's `requires` step has
   Rattle prove it for each recorded one. If it names inputs, weaken the `requires`. If the port
   can't take them, tell the user which and why: only they accept them (`--accept-refused N`).
+- For a multi-file original, before review use `contract track DIR --auto` and add
+  `--include FILE` for local inputs outside the package scan. Each call replaces the
+  selection across all units. Check the list in `contract review` with the user.
+  Changing this selection changes what needs their approval.
 - **The contract lock is the user's decision.** `rattle-anything contract lock` records the
   contract, `specs/`, `lemmas/`, the constants and types they name, and the original (its
   file, function and command) as reviewed, how many

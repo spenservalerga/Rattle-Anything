@@ -3317,3 +3317,90 @@ esac
         text(&o)
     );
 }
+
+#[test]
+fn dependency_selection_never_approves_a_contract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let source = port.join("../../originals");
+    let manifest = port.join("rattle-anything.json");
+    let before = std::fs::read(&manifest).unwrap();
+    let command = |args: &[&str], code: i32| {
+        let o = run(args, &port);
+        assert_eq!(o.status.code(), Some(code), "{}", text(&o));
+        text(&o)
+    };
+    command(&["contract", "check"], 0);
+    command(&["contract", "track", "--include", "absent"], 2);
+    assert_eq!(std::fs::read(&manifest).unwrap(), before);
+    std::fs::write(source.join("table.bin"), [255, 0]).unwrap();
+    std::fs::write(source.join("helper.rs"), "one").unwrap();
+    command(
+        &[
+            "contract",
+            "track",
+            "--auto",
+            "--include",
+            "../../originals/table.bin",
+        ],
+        0,
+    );
+    command(&["contract", "check"], 1);
+    command(&["contract", "lock"], 0);
+    command(&["contract", "check"], 0);
+    let signed = command(&["contract", "sign", "--print"], 0);
+    assert!(signed.contains("helper.rs") && signed.contains("table.bin"));
+    std::fs::write(source.join("notes.txt"), "ignore").unwrap();
+    command(&["contract", "check"], 0);
+    std::fs::write(source.join("new.rs"), "two").unwrap();
+    std::fs::write(source.join("helper.rs"), "three").unwrap();
+    std::fs::remove_file(source.join("table.bin")).unwrap();
+    let review = command(&["--json", "contract", "review"], 0);
+    let v: Value = serde_json::from_str(&review).unwrap();
+    for (name, state) in [
+        ("helper.rs", "modified"),
+        ("new.rs", "added"),
+        ("table.bin", "removed"),
+    ] {
+        assert!(
+            v["result"]["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["path"] == format!("../../originals/{name}") && r["state"] == state),
+            "{review}"
+        );
+    }
+    command(&["contract", "check"], 1);
+    command(&["contract", "lock"], 2);
+    command(&["contract", "track", "--clear"], 0);
+    command(&["contract", "check"], 1);
+}
+
+#[test]
+fn changing_only_a_dependency_invalidates_saved_evidence() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let helper = port.join("../../originals/extra.rs");
+    std::fs::write(&helper, "one").unwrap();
+    for args in [
+        &["contract", "track", "--auto"][..],
+        &["contract", "lock"],
+        &["diff", ".", "--runner", "preview"],
+    ] {
+        let o = run(args, &port);
+        assert!(o.status.success(), "{}", text(&o));
+    }
+    assert_eq!(gate_steps(&port)["recorded"].0, "pass");
+    let status = || {
+        serde_json::from_slice::<Value>(&run(&["--json","status"],&port).stdout).unwrap()["result"].clone()
+    };
+    assert_eq!(status()["gate_stale"], false);
+    std::fs::remove_file(helper).unwrap();
+    let after = status();
+    assert_eq!(after["gate_stale"], true);
+    assert_eq!(after["units"][0]["diff_stale"], true);
+}

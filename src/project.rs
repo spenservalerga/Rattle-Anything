@@ -148,6 +148,8 @@ pub struct Manifest {
     pub cases: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<Lock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependencies: Option<crate::dependencies::Tracking>,
     /// The functions ported in the same crate, after the first. The first stays in the fields
     /// above, so a one-function manifest reads as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

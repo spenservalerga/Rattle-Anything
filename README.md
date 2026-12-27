@@ -273,7 +273,7 @@ turns those warnings into checks:
   level that proves something (L1 and up) needs a lock. Locking is your decision: the MCP
   server has no tool for it. The lock alone doesn't say who made it: anyone who can write
   `rattle-anything.json` can run `contract lock`, so review changes to it like code, or
-  [sign it](#a-lock-that-only-you-can-make). Of an original's files it covers the one you named, not the others of its package.
+  [sign it](#a-lock-that-only-you-can-make). To cover other files in the original's package, [select dependencies](#local-dependencies) before locking.
 - **Recording.** The gate asks the original for every recorded answer again, so an edited or
   outdated recording fails.
 - **Generated build files.** The gate takes only the build files and harness that the tool
@@ -335,6 +335,37 @@ Rely on a port's contract from a program that Rattle verified.
   with rustc too, gives both programs thousands of inputs that reach as many lines as it can, and cuts down each input that
   they differ on. It exits 1 if there is one. A mistake that both compilers share stays hidden, and a port with
   `std::simd` isn't compared, since rustc's stable release lacks that.
+
+### Local dependencies
+
+A change in a helper can change an answer even when the original file stays the same.
+Before reviewing a multi-file port, select the local files that affect it.
+
+```sh
+rattle-anything contract track port --auto --include data/table.bin
+rattle-anything contract review port
+rattle-anything --json contract review port
+```
+
+Each `track` replaces the selection for the whole port. Repeat `--include FILE` for
+extra files relative to the current directory, or use it alone for an exact list.
+`--clear` restores the default selection. The command leaves the lock untouched.
+The user reviews and locks again after changing the selection. Existing ports keep
+their original comparison until tracking is enabled.
+
+`--auto` scans local sources and manifests at each check. It uses Cargo crates and
+workspaces, Go modules and workspaces, JavaScript and TypeScript packages, Python
+packages and C projects with a Makefile, Meson or CMake. For loose files it scans
+siblings. It includes matching files even if they are never imported. It skips the
+port directory, directory symlinks and common output and cache directories such as
+`target`, `node_modules`, `.venv` and `dist`. It never runs the package manager.
+Check the list for missing data, generated inputs, external modules and dynamic imports.
+Pin third-party tools and libraries separately.
+
+The lock and its signature cover the selection, paths and SHA-256 of the exact bytes.
+Review shows added, modified and removed files (`result.dependencies` in JSON).
+Changes invalidate saved comparisons and gate results. A missing explicit file
+must be restored or removed from the selection before the user can lock again.
 
 ### A lock that only you can make
 
