@@ -94,7 +94,7 @@ plants wrong Rattle ports to check that each check refuses its port:
 ```text
 ok    record               expected values from Python: 80 returned a value, 0 failed ...
 ok    wrong port           expected diff fails: 67/80 recorded cases match
-ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 34/60 match
+ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 40/60 match
 ok    good port            expected recorded and held-out pass: held-out 60/60 match
 ok    skipped proofs       expected lint refuses: RA012
 ok    weakened contract    expected the lock notices: changed since the lock
@@ -103,6 +103,11 @@ ok    weakened contract    expected the lock notices: changed since the lock
 The "memorized table" port copies every recorded answer into a `match`. It passes the
 recording, then fails on inputs it hasn't seen, which come from another seed and from nudging
 the recorded ones.
+
+`gate --held-out N` tries up to N distinct inputs per unit. It removes duplicates across
+both generators and the recording. If room remains, it walks small finite domains (up to
+65,536 combinations). For example, after recording 200 distinct byte values, the default
+budget of 100 covers the 56 remaining values exactly once.
 
 ## The verification ladder
 

@@ -11,7 +11,7 @@ use crate::wire;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::io::BufRead;
 use std::path::Path;
@@ -728,54 +728,61 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
     })
 }
 
-/// How many distinct argument lists the recording holds.
-pub fn recorded_inputs(project: &Project) -> Result<usize> {
-    let recs = load_cases(project)?;
-    let set: std::collections::HashSet<String> = recs
-        .iter()
-        .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
+/// Select distinct inputs by their wire representation, across both generators.
+fn held_inputs(
+    sig: &Signature,
+    base: &[Vec<Value>],
+    program_args: Option<&[Vec<String>]>,
+    count: usize,
+    seed: u64,
+    opts: &Options,
+) -> Vec<(Vec<Value>, &'static str)> {
+    let mut seen: HashSet<_> = base.iter().map(|a| inputs::key(sig, a)).collect();
+    let fresh = if let Some(args) = program_args {
+        inputs::program_inputs(Shape::of(sig), args, count * 2, seed)
+    } else {
+        // The random draws come last, and the recording has the edges already.
+        let mut fresh = inputs::generate(sig, count * 2, seed, opts);
+        fresh.reverse();
+        fresh
+    };
+    let mut fresh = fresh.into_iter();
+    let mut selected: Vec<_> = fresh
+        .by_ref()
+        .filter(|a| seen.insert(inputs::key(sig, a)))
+        .take(count / 2)
+        .map(|a| (a, "fresh"))
         .collect();
-    Ok(set.len())
+    let remaining = count - selected.len();
+    let perturbed = if program_args.is_some() {
+        inputs::program_perturb(Shape::of(sig), base, remaining, seed)
+    } else {
+        inputs::perturb(sig, base, remaining, seed, opts)
+    };
+    // Backfill collisions with unused draws, then walk small domains only
+    // if there is still room. Stop as soon as the requested budget is met.
+    let finite = inputs::exhaustive(sig).into_iter().flatten();
+    selected.extend(
+        perturbed
+            .into_iter()
+            .map(|a| (a, "perturbed"))
+            .chain(fresh.map(|a| (a, "fresh")))
+            .chain(finite.map(|a| (a, "exhaustive")))
+            .filter(|(a, _)| seen.insert(inputs::key(sig, a)))
+            .take(remaining),
+    );
+    selected
 }
 
 /// Fresh inputs from another seed, and nudges of recorded ones, run through both sides.
 pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comparison, usize)> {
     let sig = project.sig()?;
-    let opts = gen_options(project);
-    let recs = load_cases(project)?;
+    let base: Vec<_> = load_cases(project)?.into_iter().map(|r| r.args).collect();
+    let args = project
+        .is_program()
+        .then_some(project.manifest.original.args.as_slice());
     let seed = project.manifest.seed.wrapping_add(0x5eed_0000_0000);
-    let recorded: std::collections::HashSet<String> = recs
-        .iter()
-        .map(|r| serde_json::to_string(&r.args).unwrap_or_default())
-        .collect();
-    let fresh = if project.is_program() {
-        inputs::program_inputs(
-            Shape::of(&sig),
-            &project.manifest.original.args,
-            count * 2,
-            seed,
-        )
-    } else {
-        // The random draws come last, and the recording has the edges already.
-        let mut fresh = inputs::generate(&sig, count * 2, seed, &opts);
-        fresh.reverse();
-        fresh
-    };
-    let mut inputs: Vec<(Vec<Value>, &str)> = fresh
-        .into_iter()
-        .filter(|a| !recorded.contains(&serde_json::to_string(a).unwrap_or_default()))
-        .take(count / 2)
-        .map(|a| (a, "fresh"))
-        .collect();
-    let base: Vec<Vec<Value>> = recs.iter().map(|r| r.args.clone()).collect();
-    let perturbed = if project.is_program() {
-        inputs::program_perturb(Shape::of(&sig), &base, count - inputs.len(), seed)
-    } else {
-        inputs::perturb(&sig, &base, count - inputs.len(), seed, &opts)
-    };
-    for a in perturbed {
-        inputs.push((a, "perturbed"));
-    }
+    let inputs = held_inputs(&sig, &base, args, count, seed, &gen_options(project));
     let cases: Vec<Case> = inputs
         .iter()
         .enumerate()
@@ -811,6 +818,38 @@ pub fn held_out(project: &Project, port: &Harness, count: usize) -> Result<(Comp
 mod tests {
     use super::*;
     use crate::sig::Signature;
+
+    #[test]
+    fn held_out_covers_remaining_bytes_once_and_respects_the_budget() {
+        let sig = Signature::parse("fn identity(x: u8) -> u8").unwrap();
+        let opts = Options::default();
+        let base = inputs::generate(&sig, 200, 1, &opts);
+        let seed = 1 + 0x5eed_0000_0000;
+        for count in [0, 20, 56, 100] {
+            let cases = held_inputs(&sig, &base, None, count, seed, &opts);
+            let mut seen: HashSet<_> = base.iter().map(|a| inputs::key(&sig, a)).collect();
+            assert_eq!(cases.len(), count.min(56));
+            for (args, _) in cases {
+                assert!(seen.insert(inputs::key(&sig, &args)), "duplicate {args:?}");
+            }
+            assert_eq!(seen.len(), (200 + count).min(256));
+        }
+    }
+
+    #[test]
+    fn finite_products_and_sums_are_enumerated_once() {
+        let env = crate::sig::parse_structs("enum D { A, B(bool) }");
+        let sig = Signature::parse_with(
+            "fn f(x: Option<D>, y: Result<[bool; 2], bool>) -> bool",
+            &env,
+        )
+        .unwrap();
+        let all = inputs::exhaustive(&sig).unwrap();
+        let keys: HashSet<_> = all.map(|a| inputs::key(&sig, &a)).collect();
+        assert_eq!(keys.len(), 24);
+        let large = Signature::parse("fn large(a: u16, b: bool) -> bool").unwrap();
+        assert!(inputs::exhaustive(&large).is_none());
+    }
 
     #[test]
     fn timeouts_are_no_evidence() {

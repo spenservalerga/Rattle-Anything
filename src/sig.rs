@@ -353,8 +353,8 @@ impl Ty {
         }
     }
 
-    /// How many values the type has, if it has few: bools, units and enums, and options,
-    /// tuples, structs, results and arrays of those. None for numbers, text and lists.
+    /// How many values the type has, if it has few: small integers, bools, units, enums, options,
+    /// tuples, structs, results and arrays of those. None for larger numbers, text and lists.
     pub fn cardinality(&self) -> Option<u128> {
         fn product<'a>(ts: impl Iterator<Item = &'a Ty>) -> Option<u128> {
             let mut n = 1u128;
@@ -364,6 +364,8 @@ impl Ty {
             Some(n)
         }
         match self {
+            Ty::Int(IntKind::U8 | IntKind::I8) => Some(256),
+            Ty::Int(IntKind::U16 | IntKind::I16) => Some(65536),
             Ty::Bool => Some(2),
             Ty::Unit => Some(1),
             Ty::Option(t) => t.cardinality()?.checked_add(1),

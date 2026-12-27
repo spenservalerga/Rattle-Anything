@@ -711,11 +711,18 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
 
         let (h, n) = check::held_out(v, &port, args.held_out)?;
         // With few possible inputs, the recording may hold them all, leaving none to hold out.
-        let every = v.sig()?.input_count();
-        if n == 0 && every.is_some() && Some(check::recorded_inputs(v)? as u128) == every {
+        if n == 0
+            && let Some(every) = sig.input_count()
+            && recs
+                .iter()
+                .map(|r| crate::inputs::key(&sig, &r.args))
+                .collect::<std::collections::HashSet<_>>()
+                .len() as u128
+                == every
+        {
             held.1.push(name(format!(
                 "nothing to hold out: the recording has all {} inputs the signature allows",
-                every.unwrap_or(0)
+                every
             )));
             continue;
         }

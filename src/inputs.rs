@@ -663,13 +663,82 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
     }
 }
 
-fn key(sig: &Signature, args: &[Value]) -> String {
+pub fn key(sig: &Signature, args: &[Value]) -> String {
     sig.params
         .iter()
         .zip(args)
         .map(|(p, a)| wire::encode(&p.ty, a).unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\t")
+}
+
+/// Enumerate a small domain without building a Cartesian product in memory.
+/// Each field takes one digit of the index, with its cardinality as the radix.
+pub fn exhaustive(sig: &Signature) -> Option<impl Iterator<Item = Vec<Value>> + '_> {
+    let size = sig.input_count()?;
+    if size > 65_536 {
+        return None;
+    }
+    Some((0..size).map(|i| product_at(sig.params.iter().map(|p| &p.ty), i)))
+}
+
+fn product_at<'a>(types: impl Iterator<Item = &'a Ty>, mut i: u128) -> Vec<Value> {
+    types
+        .map(|ty| {
+            let size = ty.cardinality().expect("finite product");
+            let value = value_at(ty, i % size);
+            i /= size;
+            value
+        })
+        .collect()
+}
+
+fn value_at(ty: &Ty, mut i: u128) -> Value {
+    match ty {
+        Ty::Bool => Value::Bool(i != 0),
+        Ty::Int(k) => int_value(k.min() + i as i128),
+        Ty::Unit => Value::Null,
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => value_at(t, i),
+        Ty::Option(_) if i == 0 => Value::Null,
+        Ty::Option(t) => value_at(t, i - 1),
+        Ty::Result(ok, err) => {
+            let n = ok.cardinality().expect("finite result");
+            if i < n {
+                serde_json::json!({"ok": value_at(ok, i)})
+            } else {
+                serde_json::json!({"err": value_at(err, i - n)})
+            }
+        }
+        Ty::Tuple(ts) => Value::Array(product_at(ts.iter(), i)),
+        Ty::Array { elem, len } => {
+            Value::Array(product_at(std::iter::repeat_n(elem.as_ref(), *len), i))
+        }
+        Ty::Struct { fields, .. } => {
+            let values = product_at(fields.iter().map(|(_, t)| t), i);
+            Value::Object(
+                fields
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .zip(values)
+                    .collect(),
+            )
+        }
+        Ty::Enum { variants, .. } => {
+            for var in variants {
+                let types = var.fields.iter().map(|(_, t)| t);
+                let size = types
+                    .clone()
+                    .map(|t| t.cardinality().expect("finite variant"))
+                    .product::<u128>();
+                if i < size {
+                    return wire::enum_value(var, product_at(types, i));
+                }
+                i -= size;
+            }
+            unreachable!("index within enum cardinality")
+        }
+        _ => unreachable!("only finite types with known cardinality"),
+    }
 }
 
 /// `count` distinct argument lists: each parameter's edges against the others' first edge, a
