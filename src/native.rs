@@ -372,10 +372,10 @@ pub fn c_proto(source: &str, name: &str) -> Result<CProto> {
             .map(|i| i + 1)
             .unwrap_or(0);
         let mut ret_text = before[cut..].to_string();
-        if let Some(nl) = ret_text.rfind("#") {
-            if let Some(end) = ret_text[nl..].find('\n') {
-                ret_text = ret_text[nl + end..].to_string();
-            }
+        if let Some(nl) = ret_text.rfind("#")
+            && let Some(end) = ret_text[nl..].find('\n')
+        {
+            ret_text = ret_text[nl + end..].to_string();
         }
         let ret = ret_text.split_whitespace().collect::<Vec<_>>().join(" ");
         let params_text = code[open + 1..close].trim();
@@ -1320,25 +1320,25 @@ fn go_changes_slice(body: &str, name: &str) -> bool {
         let after = &body[from..];
         // `name[..] =` or `name[..] op=`, but not `==`; also the left side of a swap,
         // `name[i], name[j] = ..`.
-        if after.starts_with('[') {
-            if let Some(close) = matching_paren(body, from) {
-                let rest = body[close + 1..].trim_start();
-                let assigned = rest.starts_with('=') && !rest.starts_with("==");
-                let compound = [
-                    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--",
-                ]
-                .iter()
-                .any(|op| rest.starts_with(op));
-                // Before it on its line, only other targets; after it, the ` = `.
-                let line_start = body[..at].rfind('\n').map_or(0, |i| i + 1);
-                let left = &body[line_start..at];
-                let line_end = rest.find('\n').unwrap_or(rest.len());
-                let swap = rest.starts_with(',')
-                    && !left.contains(['=', '(', ':'])
-                    && rest[..line_end].contains(" = ");
-                if assigned || compound || swap {
-                    return true;
-                }
+        if after.starts_with('[')
+            && let Some(close) = matching_paren(body, from)
+        {
+            let rest = body[close + 1..].trim_start();
+            let assigned = rest.starts_with('=') && !rest.starts_with("==");
+            let compound = [
+                "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "++", "--",
+            ]
+            .iter()
+            .any(|op| rest.starts_with(op));
+            // Before it on its line, only other targets; after it, the ` = `.
+            let line_start = body[..at].rfind('\n').map_or(0, |i| i + 1);
+            let left = &body[line_start..at];
+            let line_end = rest.find('\n').unwrap_or(rest.len());
+            let swap = rest.starts_with(',')
+                && !left.contains(['=', '(', ':'])
+                && rest[..line_end].contains(" = ");
+            if assigned || compound || swap {
+                return true;
             }
         }
         // The first argument of a call that changes it.
@@ -1384,12 +1384,12 @@ fn go_to_rust(t: &str, arg: bool, structs: &[GoStruct]) -> Result<String> {
             format!("Vec<{e}>")
         });
     }
-    if let Some(rest) = t.strip_prefix('[') {
-        if let Some((n, elem)) = rest.split_once(']') {
-            if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() {
-                return Ok(format!("[{}; {n}]", go_to_rust(elem, false, structs)?));
-            }
-        }
+    if let Some(rest) = t.strip_prefix('[')
+        && let Some((n, elem)) = rest.split_once(']')
+        && n.chars().all(|c| c.is_ascii_digit())
+        && !n.is_empty()
+    {
+        return Ok(format!("[{}; {n}]", go_to_rust(elem, false, structs)?));
     }
     Ok(match t {
         "int" | "int64" => "i64".into(),

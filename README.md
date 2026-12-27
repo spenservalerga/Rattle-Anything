@@ -59,8 +59,9 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 
 ## Try it
 
-You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
-22.7+ handles TypeScript originals, `cc` C originals and `go` Go originals.
+Use Rust 1.88 or newer to build the CLI. Previews and Rust originals also need Rust.
+The selftest uses Python. Node.js 22.7+ handles TypeScript originals, `cc` C originals
+and `go` Go originals.
 
 ```sh
 cargo install rattle-anything-cli
@@ -79,7 +80,7 @@ release, checks its SHA-256, and puts it in `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.10.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.10.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 
 To check proofs as well, on x86-64 Linux, install
@@ -93,7 +94,7 @@ plants wrong Rattle ports to check that each check refuses its port:
 ```text
 ok    record               expected values from Python: 80 returned a value, 0 failed ...
 ok    wrong port           expected diff fails: 67/80 recorded cases match
-ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 34/60 match
+ok    memorized table      expected recorded passes, held-out fails: recorded passed; held-out 40/60 match
 ok    good port            expected recorded and held-out pass: held-out 60/60 match
 ok    skipped proofs       expected lint refuses: RA012
 ok    weakened contract    expected the lock notices: changed since the lock
@@ -102,6 +103,11 @@ ok    weakened contract    expected the lock notices: changed since the lock
 The "memorized table" port copies every recorded answer into a `match`. It passes the
 recording, then fails on inputs it hasn't seen, which come from another seed and from nudging
 the recorded ones.
+
+`gate --held-out N` tries up to N distinct inputs per unit. It removes duplicates across
+both generators and the recording. If room remains, it walks small finite domains (up to
+65,536 combinations). For example, after recording 200 distinct byte values, the default
+budget of 100 covers the 56 remaining values exactly once.
 
 ## The verification ladder
 
@@ -370,7 +376,14 @@ repository's history shows.
 ### What a port rests on
 
 `rattle-anything trust DIR` is one page on that: what Rattle proved, what only tests show, what a person agreed to and
-signed, and what is taken on trust. It says so if anything changed since the last gate.
+signed, and what is taken on trust. It reports the recorded and held-out matches for each
+unit, including any exclusions or timeouts.
+
+`status` and `trust` check saved results against the contents of the port, proofs, specs,
+generated harness and shell, build files, manifest, named originals and recordings. A
+change or deletion makes earlier results stale. Reports from before 0.10.1 also need a
+fresh run. This check cannot detect changes to the machine or external dependencies.
+Run the gate yourself before relying on a result.
 
 ## Runners
 
@@ -628,10 +641,9 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.10. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (186), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
-  examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
-  where every step but proofs must pass.
+- CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
+  on stable Rust. The preview tests cover eleven example ports and require every step
+  that can run without Rattle to pass.
 - `stress`, on all example ports but the two with `std::simd`: no difference between the compilers, on over 150,000 inputs,
   and no stack that grows. It does find a mistake in Rattle's compiler that its threat model lists, and the size that
   kills [a proved port that calls itself](examples/README.md#proved-and-it-still-dies).

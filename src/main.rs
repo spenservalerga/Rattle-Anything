@@ -5,6 +5,7 @@ mod bugs;
 mod check;
 mod doctor;
 mod domain;
+mod evidence;
 mod explain;
 mod gate;
 mod generics;
@@ -323,7 +324,7 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long, default_value = "auto")]
         runner: String,
-        /// How many fresh and perturbed inputs to try.
+        /// Maximum number of distinct inputs outside the recording to try per unit.
         #[arg(long, default_value_t = 100)]
         held_out: usize,
         /// Public keys, one of which has to have signed the lock (default: the file that

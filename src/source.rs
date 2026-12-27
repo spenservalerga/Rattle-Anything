@@ -632,10 +632,10 @@ fn imported(item: &str) -> Vec<String> {
         if part.is_empty() || part.ends_with("::") {
             continue;
         }
-        if let Some(last) = part.rsplit([':', ' ']).next() {
-            if last != "self" {
-                out.push(last.to_string());
-            }
+        if let Some(last) = part.rsplit([':', ' ']).next()
+            && last != "self"
+        {
+            out.push(last.to_string());
         }
     }
     // `a::{self}` brings `a`.

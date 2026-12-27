@@ -341,11 +341,12 @@ pub fn lock(
     // What an earlier lock accepted carries over, unless someone edited it since.
     let mut previous = project.manifest.lock.clone();
     let mut dropped = "";
-    if let Some(l) = &previous {
-        if !l.seal.is_empty() && seal(l)? != l.seal {
-            previous = None;
-            dropped = "The earlier lock was edited after the user made it, so nothing it accepted carries over.\n";
-        }
+    if let Some(l) = &previous
+        && !l.seal.is_empty()
+        && seal(l)? != l.seal
+    {
+        previous = None;
+        dropped = "The earlier lock was edited after the user made it, so nothing it accepted carries over.\n";
     }
     let first = project.manifest.unit.clone();
     let target = unit.unwrap_or(&first).to_string();
@@ -521,6 +522,8 @@ pub struct GateArgs {
 }
 
 pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
+    let fingerprint = crate::evidence::fingerprint(project)?;
+    let mut comparisons = serde_json::Map::new();
     let mut steps: Vec<Step> = Vec::new();
     let level = project.manifest.level;
     let mut push = |name, ok: bool, detail: String| {
@@ -709,12 +712,26 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         }
 
         let (h, n) = check::held_out(v, &port, args.held_out)?;
+        comparisons.insert(
+            v.manifest.unit.clone(),
+            json!({
+                "recorded": c, "stale_answers": stale.len(),
+                "held_out": h, "distinct_held_out": n,
+            }),
+        );
         // With few possible inputs, the recording may hold them all, leaving none to hold out.
-        let every = v.sig()?.input_count();
-        if n == 0 && every.is_some() && Some(check::recorded_inputs(v)? as u128) == every {
+        if n == 0
+            && let Some(every) = sig.input_count()
+            && recs
+                .iter()
+                .map(|r| crate::inputs::key(&sig, &r.args))
+                .collect::<std::collections::HashSet<_>>()
+                .len() as u128
+                == every
+        {
             held.1.push(name(format!(
                 "nothing to hold out: the recording has all {} inputs the signature allows",
-                every.unwrap_or(0)
+                every
             )));
             continue;
         }
@@ -870,7 +887,11 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         let _ = writeln!(text, "\nGate not passed.");
     }
     let units: Vec<String> = project.all_units().into_iter().map(|u| u.unit).collect();
-    let json = json!({"unit": project.manifest.unit, "units": units, "level": level.name(), "passed": passed, "runner": args.runner.label(), "steps": steps});
+    let json = json!({
+        "unit": project.manifest.unit, "units": units, "level": level.name(),
+        "passed": passed, "runner": args.runner.label(), "steps": steps,
+        "fingerprint": fingerprint, "comparisons": comparisons,
+    });
     std::fs::create_dir_all(project.state())?;
     std::fs::write(
         project.state().join("gate.json"),

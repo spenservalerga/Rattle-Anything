@@ -85,12 +85,13 @@ pub fn source_ints(source: &str) -> Vec<i128> {
     while i < b.len() && out.len() < MAX_CONSTS {
         let c = b[i];
         if c == b'\'' && i + 2 < b.len() && b[i + 1] == b'\\' {
-            if let Some((n, end)) = char_escape(b, i + 2) {
-                if end < b.len() && b[end] == b'\'' {
-                    add(n, &mut out);
-                    i = end + 1;
-                    continue;
-                }
+            if let Some((n, end)) = char_escape(b, i + 2)
+                && end < b.len()
+                && b[end] == b'\''
+            {
+                add(n, &mut out);
+                i = end + 1;
+                continue;
             }
             i += 1;
             continue;
@@ -114,12 +115,12 @@ pub fn source_ints(source: &str) -> Vec<i128> {
                 while j < b.len() && b[j] == b' ' {
                     j += 1;
                 }
-                if j < b.len() && b[j].is_ascii_digit() {
-                    if let Some((sh, _)) = int_literal(b, j) {
-                        if sh < 64 {
-                            add(n << sh, &mut out);
-                        }
-                    }
+                if j < b.len()
+                    && b[j].is_ascii_digit()
+                    && let Some((sh, _)) = int_literal(b, j)
+                    && sh < 64
+                {
+                    add(n << sh, &mut out);
                 }
             }
             i = end;
@@ -336,10 +337,10 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             // A byte is often compared with a character.
             if *k == IntKind::U8 {
                 for w in &opts.words {
-                    if let [c] = w.as_bytes() {
-                        if !v.contains(&i128::from(*c)) {
-                            v.push(i128::from(*c));
-                        }
+                    if let [c] = w.as_bytes()
+                        && !v.contains(&i128::from(*c))
+                    {
+                        v.push(i128::from(*c));
                     }
                 }
             }
@@ -383,19 +384,19 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             let mut v: Vec<char> = CHARS.to_vec();
             for w in &opts.words {
                 let mut chars = w.chars();
-                if let (Some(c), None) = (chars.next(), chars.next()) {
-                    if !v.contains(&c) {
-                        v.push(c);
-                    }
+                if let (Some(c), None) = (chars.next(), chars.next())
+                    && !v.contains(&c)
+                {
+                    v.push(c);
                 }
             }
             // A number the source names may be a code point it compares with.
             for c in &opts.consts {
                 for n in [*c, c - 1, c + 1] {
-                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32) {
-                        if !v.contains(&ch) {
-                            v.push(ch);
-                        }
+                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32)
+                        && !v.contains(&ch)
+                    {
+                        v.push(ch);
                     }
                 }
             }
@@ -662,13 +663,82 @@ pub fn random_value(ty: &Ty, rng: &mut Rng, opts: &Options) -> Value {
     }
 }
 
-fn key(sig: &Signature, args: &[Value]) -> String {
+pub fn key(sig: &Signature, args: &[Value]) -> String {
     sig.params
         .iter()
         .zip(args)
         .map(|(p, a)| wire::encode(&p.ty, a).unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\t")
+}
+
+/// Enumerate a small domain without building a Cartesian product in memory.
+/// Each field takes one digit of the index, with its cardinality as the radix.
+pub fn exhaustive(sig: &Signature) -> Option<impl Iterator<Item = Vec<Value>> + '_> {
+    let size = sig.input_count()?;
+    if size > 65_536 {
+        return None;
+    }
+    Some((0..size).map(|i| product_at(sig.params.iter().map(|p| &p.ty), i)))
+}
+
+fn product_at<'a>(types: impl Iterator<Item = &'a Ty>, mut i: u128) -> Vec<Value> {
+    types
+        .map(|ty| {
+            let size = ty.cardinality().expect("finite product");
+            let value = value_at(ty, i % size);
+            i /= size;
+            value
+        })
+        .collect()
+}
+
+fn value_at(ty: &Ty, mut i: u128) -> Value {
+    match ty {
+        Ty::Bool => Value::Bool(i != 0),
+        Ty::Int(k) => int_value(k.min() + i as i128),
+        Ty::Unit => Value::Null,
+        Ty::Ref(t) | Ty::Var { stands: t, .. } => value_at(t, i),
+        Ty::Option(_) if i == 0 => Value::Null,
+        Ty::Option(t) => value_at(t, i - 1),
+        Ty::Result(ok, err) => {
+            let n = ok.cardinality().expect("finite result");
+            if i < n {
+                serde_json::json!({"ok": value_at(ok, i)})
+            } else {
+                serde_json::json!({"err": value_at(err, i - n)})
+            }
+        }
+        Ty::Tuple(ts) => Value::Array(product_at(ts.iter(), i)),
+        Ty::Array { elem, len } => {
+            Value::Array(product_at(std::iter::repeat_n(elem.as_ref(), *len), i))
+        }
+        Ty::Struct { fields, .. } => {
+            let values = product_at(fields.iter().map(|(_, t)| t), i);
+            Value::Object(
+                fields
+                    .iter()
+                    .map(|(name, _)| name.clone())
+                    .zip(values)
+                    .collect(),
+            )
+        }
+        Ty::Enum { variants, .. } => {
+            for var in variants {
+                let types = var.fields.iter().map(|(_, t)| t);
+                let size = types
+                    .clone()
+                    .map(|t| t.cardinality().expect("finite variant"))
+                    .product::<u128>();
+                if i < size {
+                    return wire::enum_value(var, product_at(types, i));
+                }
+                i -= size;
+            }
+            unreachable!("index within enum cardinality")
+        }
+        _ => unreachable!("only finite types with known cardinality"),
+    }
 }
 
 /// `count` distinct argument lists: each parameter's edges against the others' first edge, a
