@@ -1,0 +1,51 @@
+{
+  "setup": {
+    "tasks_sha256": "cb3e35f7b768858732faef916883f2983bd3296dc94a06d67b926b270d6b11c7",
+    "toolchain_lock": [
+      "# The version of https://github.com/anthropics/rattle that build.sh builds, and the SHA-256 that",
+      "# its compiler has to have. The build is repeatable: an earlier one, on another machine, gave this.",
+      "commit=3237c1496bb7566637d2bacf51c67d8c984d4e56",
+      "sha256=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+    ],
+    "rounds": 1,
+    "minutes": 10,
+    "slots": 1,
+    "binary_sha256": "eb527138aad132120738c2b875cd278cd318613bc1f76a17ef63da183e8d5519"
+  },
+  "models": {
+    "qwen-coder-0.5b": {
+      "proved": 0,
+      "failed": 0,
+      "seconds": 806,
+      "rounds": 4,
+      "dollars": 0,
+      "open": 4
+    },
+    "qwen-coder-1.5b": {
+      "proved": 0,
+      "failed": 0,
+      "seconds": 255,
+      "rounds": 4,
+      "dollars": 0,
+      "open": 4
+    }
+  },
+  "tasks": {
+    "partition": {
+      "qwen-coder-0.5b": "open",
+      "qwen-coder-1.5b": "open"
+    },
+    "last_index": {
+      "qwen-coder-0.5b": "open",
+      "qwen-coder-1.5b": "open"
+    },
+    "run_count": {
+      "qwen-coder-0.5b": "open",
+      "qwen-coder-1.5b": "open"
+    },
+    "rolling_byte": {
+      "qwen-coder-0.5b": "open",
+      "qwen-coder-1.5b": "open"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+abbrev pub low_bytes : ℕ → List ℕ → List ℕ
+low_bytes _ [] = []
+low_bytes n (x ∷ rest) = ((n + x) % 256) ∷ low_bytes (n + x) rest
+
+-- Sum in the natural numbers before taking each low byte.
+abbrev pub rolling_byte : List ℕ → List ℕ
+rolling_byte = low_bytes 0

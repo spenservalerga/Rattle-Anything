@@ -1,0 +1,18 @@
+#[total]
+pub fn run_count(xs: &[u8]) -> usize
+    // Count the maximal runs of equal bytes.
+    ensures { result ≡ specs.run_count xs.now }
+{
+    if xs.len() == 0 {
+        return 0;
+    }
+    let mut count: usize = 1;
+    let mut i: usize = 1;
+    while i < xs.len() {
+        if xs[i] != xs[i - 1] {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+}
