@@ -25,7 +25,8 @@ permissions:
 
 concurrency:
   group: upstream-${{ github.ref }}
-  cancel-in-progress: false
+  # Discard superseded PR smoke runs. Never interrupt a scheduled bootstrap.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   discover:
