@@ -23,9 +23,16 @@ fn escape(text: &str) -> String {
     out
 }
 
-pub fn write(path: &Path, result: &Result<Report>) -> Result<()> {
+pub fn write(path: &Path, result: &Result<Report>, strict: bool) -> Result<()> {
     let xml = render(result)?;
-    std::fs::write(path, xml).with_context(|| format!("writing JUnit report to {}", path.display()))
+    // Strict mode must never overwrite a bundle, key, or earlier audit artifact.
+    let write = if strict {
+        std::fs::File::create_new(path)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, xml.as_bytes()))
+    } else {
+        std::fs::write(path, xml)
+    };
+    write.with_context(|| format!("writing JUnit report to {}", path.display()))
 }
 
 fn render(result: &Result<Report>) -> Result<String> {

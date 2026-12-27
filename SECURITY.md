@@ -82,3 +82,48 @@ VM with a cgroup budget for adversarial inputs. Treat stdout as untrusted.
 MCP defaults to embedded documentation only. The --trusted switch grants
 the full tool set, including command execution. Grant it only for trusted
 clients and inputs or in an isolated environment.
+
+## Strict verification and signed audit history (v0.14.0 and later)
+
+Use a trusted verification host with a reviewed checkout and build tools. Have a
+human review, lock and sign the contract separately. Keep the approval key off
+the verification host. Use a separate OpenSSH verifier key, preferably on a
+hardware device requiring confirmation. Any unisolated code running as the
+verifier can access ordinary key files and agents. Never expose a signing key
+to an untrusted job. Keep both lists of public keys outside the repository.
+
+```sh
+# A signed, matching lock is required even at the safe level.
+rattle-anything gate port --strict --runner rattle --signers "$HOME/approvers"
+
+# Write a new evidence file after a passing gate. Existing files are refused.
+rattle-anything gate port --strict --runner rattle --signers "$HOME/approvers" \
+  --report-key "$HOME/.ssh/verifier" --bundle first.json
+
+# Record the printed SHA-256 in an independent, access-controlled log.
+# Set FIRST to that trusted digest before linking the next run.
+rattle-anything gate port --strict --runner rattle --signers "$HOME/approvers" \
+  --report-key "$HOME/.ssh/verifier" --previous "$FIRST" --bundle second.json
+
+# Supply the latest digest from that independent log, and all files in order.
+rattle-anything evidence port first.json second.json --head "$LATEST" \
+  --signers "$HOME/approvers" --report-signers "$HOME/verifiers"
+```
+
+Use a fresh output path for every strict JUnit report as well.
+The two trust lists accept bare public keys or OpenSSH allowed-signers entries.
+The contract namespace is rattle-anything and the report namespace is
+rattle-anything-evidence. Keep previous public keys available for historical
+checks. A verified history requires every signature and link, the independent
+head, and a latest snapshot matching the current project and CLI. Without an
+external head an attacker could truncate a valid history.
+
+The signed payload is UTF-8 compact JSON with recursively sorted keys and a
+final newline. It includes the contract statement and signature, CLI version,
+distribution toolchain pin, requested held-out count, gate report with input
+fingerprint, and previous file digest. Identical data has one encoding.
+Signatures, host-specific paths and results can differ between runs. Treat
+reports as sensitive. Archive the reviewed source, inputs and actual build
+environment separately to reproduce a run. The distribution pin describes
+the CLI's default, not the identity of a custom build toolchain. Verification
+authenticates the recorded result. Only a new gate reruns the proofs.

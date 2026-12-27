@@ -153,7 +153,7 @@ fn made_by(text: &str, signature: &str) -> Result<Option<String>> {
 
 /// OpenSSH's list of allowed signers. A line that is a bare public key, as in `id_ed25519.pub` or
 /// at `github.com/NAME.keys`, may sign locks and nothing else.
-fn allowed(list: &str) -> String {
+fn allowed(list: &str, namespace: &str) -> String {
     let mut out = String::new();
     for line in list.lines() {
         let t = line.trim();
@@ -165,7 +165,7 @@ fn allowed(list: &str) -> String {
             let key: Vec<&str> = t.split_whitespace().take(2).collect();
             let _ = writeln!(
                 out,
-                "a-trusted-key namespaces=\"{NAMESPACE}\" {}",
+                "a-trusted-key namespaces=\"{namespace}\" {}",
                 key.join(" ")
             );
         } else {
@@ -176,10 +176,10 @@ fn allowed(list: &str) -> String {
 }
 
 /// Who signed, if a key in `list` did.
-fn trusted(text: &str, signature: &str, list: &str) -> Result<Option<String>> {
+pub fn trusted(text: &str, signature: &str, list: &str, namespace: &str) -> Result<Option<String>> {
     let dir = Scratch::new()?;
     let sig = dir.file("lock.sig", signature)?;
-    let signers = dir.file("signers", &allowed(list))?;
+    let signers = dir.file("signers", &allowed(list, namespace))?;
     let mut c = keygen();
     c.arg("find-principals")
         .arg("-s")
@@ -192,7 +192,7 @@ fn trusted(text: &str, signature: &str, list: &str) -> Result<Option<String>> {
     }
     for name in names.lines().map(str::trim).filter(|n| !n.is_empty()) {
         let mut c = keygen();
-        c.args(["verify", "-n", NAMESPACE, "-I", name, "-s"])
+        c.args(["verify", "-n", namespace, "-I", name, "-s"])
             .arg(&sig)
             .arg("-f")
             .arg(&signers);
@@ -219,7 +219,7 @@ pub fn signers(named: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// The list's text. One in the port's own repository is refused, by its real place and not a link's.
-fn read_signers(project: &Project, file: &Path) -> Result<String> {
+pub fn outside(project: &Project, file: &Path) -> Result<PathBuf> {
     let real = file
         .canonicalize()
         .with_context(|| format!("the keys to trust, {}", file.display()))?;
@@ -236,6 +236,11 @@ fn read_signers(project: &Project, file: &Path) -> Result<String> {
             file.display()
         );
     }
+    Ok(real)
+}
+
+pub fn read_signers(project: &Project, file: &Path) -> Result<String> {
+    let real = outside(project, file)?;
     std::fs::read_to_string(&real).with_context(|| real.display().to_string())
 }
 
@@ -275,7 +280,7 @@ pub fn check(project: &Project, signers: Option<&Path>) -> Result<Signed> {
         });
     }
     let text = statement(project, lock);
-    Ok(match trusted(&text, signature, &list)? {
+    Ok(match trusted(&text, signature, &list, NAMESPACE)? {
         Some(who) => Signed {
             ok: true,
             text: format!("Signed by {who}"),
@@ -292,6 +297,22 @@ pub fn check(project: &Project, signers: Option<&Path>) -> Result<Signed> {
             },
         },
     })
+}
+
+pub fn sign_text(text: &str, key: &Path, namespace: &str) -> Result<String> {
+    let dir = Scratch::new()?;
+    let file = dir.file("statement", text)?;
+    let status = keygen()
+        .args(["sign", "-n", namespace, "-f"])
+        .arg(key)
+        .arg(&file)
+        .stdout(Stdio::null())
+        .status()
+        .context(NO_KEYGEN)?;
+    if !status.success() {
+        bail!("not signed: ssh-keygen didn't sign with {}", key.display());
+    }
+    Ok(std::fs::read_to_string(dir.0.join("statement.sig"))?.replace("\r\n", "\n"))
 }
 
 /// How to sign.
@@ -324,21 +345,7 @@ pub fn sign(project: &mut Project, how: How) -> Result<Report> {
         How::Made(file) => {
             std::fs::read_to_string(&file).with_context(|| file.display().to_string())?
         }
-        How::Key(key) => {
-            let dir = Scratch::new()?;
-            let file = dir.file("lock", &text)?;
-            let status = keygen()
-                .args(["sign", "-n", NAMESPACE, "-f"])
-                .arg(&key)
-                .arg(&file)
-                .stdout(Stdio::null())
-                .status()
-                .context(NO_KEYGEN)?;
-            if !status.success() {
-                bail!("not signed: ssh-keygen didn't sign with {}", key.display());
-            }
-            std::fs::read_to_string(dir.0.join("lock.sig"))?
-        }
+        How::Key(key) => sign_text(&text, &key, NAMESPACE)?,
     };
     let Some(key) = made_by(&text, &signature)? else {
         bail!(
@@ -369,7 +376,7 @@ mod tests {
     fn a_bare_key_may_sign_locks_only() {
         let list = "# mine\nssh-ed25519 AAAA me@home\n\nsam@example.com ssh-ed25519 BBBB\n";
         assert_eq!(
-            allowed(list),
+            allowed(list, NAMESPACE),
             "a-trusted-key namespaces=\"rattle-anything\" ssh-ed25519 AAAA\nsam@example.com ssh-ed25519 BBBB\n"
         );
     }

@@ -1,6 +1,7 @@
 //! Rattle Anything: port code to Rattle, check it against the original, and gate on proofs.
 
 mod analyze;
+mod assurance;
 mod bugs;
 mod check;
 mod dependencies;
@@ -343,10 +344,14 @@ enum Cmd {
         /// RATTLE_ANYTHING_SIGNERS names, if any). Keep it outside the port's repository.
         #[arg(long, value_name = "FILE")]
         signers: Option<PathBuf>,
+        #[command(flatten)]
+        policy: assurance::Strict,
         /// Write a JUnit XML report for CI, including failures and setup errors.
         #[arg(long, value_name = "FILE")]
         junit: Option<PathBuf>,
     },
+    /// Verify signed evidence against this snapshot and an independently recorded head.
+    Evidence(assurance::Verify),
     /// Change the level that a unit aims for.
     Level { dir: PathBuf, level: String },
     /// One page on what the port's proofs rest on: what Rattle proved, what only tests show, what a
@@ -856,28 +861,47 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             },
         )?,
         Cmd::Maintain { dir, output } => maintain::check(&Project::load(&dir)?, output.as_deref())?,
+        Cmd::Evidence(args) => assurance::verify(args)?,
         Cmd::Gate {
             dir,
             runner,
             held_out,
             signers,
+            policy,
             junit,
         } => {
+            let strict = policy.strict;
             let result = (|| {
                 let p = Project::load(&dir)?;
                 let r = PortRunner::parse(&runner, &p)?;
-                gate::gate(
+                let keys = sign::signers(signers);
+                if policy.strict {
+                    assurance::require_contract(&p, keys.as_deref())?;
+                    if r != PortRunner::Rattle {
+                        bail!("strict verification requires --runner rattle");
+                    }
+                }
+                let mut report = gate::gate(
                     &p,
                     &gate::GateArgs {
                         runner: r,
                         held_out,
                         accept_excluded: None,
-                        signers: sign::signers(signers),
+                        signers: keys.clone(),
                     },
-                )
+                )?;
+                if policy.strict && report.ok {
+                    let current = Project::load(&dir)?;
+                    assurance::require_contract(&current, keys.as_deref())?;
+                    if report.json["fingerprint"] != evidence::fingerprint(&current)? {
+                        bail!("project changed during strict verification");
+                    }
+                    assurance::publish(&current, &mut report, policy, held_out)?;
+                }
+                Ok(report)
             })();
             if let Some(path) = junit {
-                junit::write(&path, &result)?;
+                junit::write(&path, &result, strict)?;
             }
             result?
         }

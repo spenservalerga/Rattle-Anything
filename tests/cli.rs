@@ -3609,3 +3609,65 @@ fn sandbox_refuses_links_before_starting_a_child() {
         .unwrap();
     assert!(!out.status.success() && text(&out).contains("links and special files"));
 }
+
+#[test]
+fn strict_gate_rejects_unsigned_untrusted_and_preview_without_exporting() {
+    if Command::new("ssh-keygen").arg("-?").output().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(&tmp.path().join("repo"));
+    std::fs::create_dir(tmp.path().join("repo/.git")).unwrap();
+    let signer = ssh_key(tmp.path(), "fixture");
+    let reporter = ssh_key(tmp.path(), "reporter");
+    let bundle = tmp.path().join("bundle");
+    let run_strict = |keys: Option<&Path>, why: &str| {
+        let mut cmd = bin();
+        cmd.current_dir(&port)
+            .env_remove("RATTLE_ANYTHING_SIGNERS")
+            .args(["gate", "--strict", "--runner", "preview", "--bundle"])
+            .arg(&bundle)
+            .arg("--report-key")
+            .arg(&reporter);
+        if let Some(file) = keys {
+            cmd.arg("--signers").arg(file);
+        }
+        let result = cmd.output().unwrap();
+        assert!(
+            !result.status.success() && text(&result).contains(why),
+            "{}",
+            text(&result)
+        );
+        assert!(!bundle.exists());
+    };
+    run_strict(None, "requires --signers");
+    let keys = signer.with_extension("pub");
+    run_strict(Some(&keys), "Not signed");
+    assert!(
+        run(
+            &["contract", "sign", ".", "--key", signer.to_str().unwrap()],
+            &port
+        )
+        .status
+        .success()
+    );
+    run_strict(Some(&reporter.with_extension("pub")), "isn't among");
+    run_strict(Some(&keys), "requires --runner rattle");
+    let out = run(
+        &["gate", "--bundle", "oops", "--report-key", "missing"],
+        &port,
+    );
+    assert!(!out.status.success() && text(&out).contains("--strict"));
+    assert!(!port.join("oops").exists());
+
+    std::fs::write(&bundle, "prior evidence").unwrap();
+    let out = bin()
+        .current_dir(&port)
+        .env_remove("RATTLE_ANYTHING_SIGNERS")
+        .args(["gate", "--strict", "--junit"])
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read_to_string(bundle).unwrap(), "prior evidence");
+}
