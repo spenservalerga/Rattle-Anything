@@ -1,16 +1,28 @@
 name: Rattle toolchain
 
 # Builds Rattle's compiler from Anthropic's source, and checks that it is, byte for byte, the one
-# that toolchain/rattle.lock names. Started by hand, and it publishes nothing: the compiler is an
+# that toolchain/rattle.lock names. Called for independent candidate builds too. The compiler is an
 # artifact of the run. It takes several hours, and a job may take 6, so the parts are separate.
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      candidate:
+        required: true
+        type: string
+      replica:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
-concurrency: rattle-toolchain
+concurrency: rattle-toolchain-${{ inputs.replica || 'stable' }}
+
+env:
+  CANDIDATE: ${{ inputs.candidate }}
+  REPLICA: ${{ inputs.replica || 'stable' }}
 
 jobs:
   stage1:
@@ -18,6 +30,8 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - &prepare
         name: Make room, and add swap
         run: |
@@ -28,6 +42,10 @@ jobs:
           sudo swapon /rattle.swap
           free -g
           df -h /
+          if [[ -n "$CANDIDATE" ]]; then
+            [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$REPLICA" =~ ^[ab]$ ]]
+            sed -i "s/^commit=.*/commit=$CANDIDATE/" toolchain/rattle.lock
+          fi
           toolchain/build.sh fetch "$RUNNER_TEMP/rattle"
       - &stage1
         name: Stages 0 and 1
@@ -37,7 +55,7 @@ jobs:
         run: tar -C "$RUNNER_TEMP/rattle/rattle/build" -cf - stage1 | zstd -T0 -3 -o stage1.tar.zst
       - uses: actions/upload-artifact@v4
         with:
-          name: stage1-first
+          name: stage1-first-${{ env.REPLICA }}
           path: stage1.tar.zst
           compression-level: 0
           retention-days: 5
@@ -49,10 +67,12 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - *prepare
       - uses: actions/download-artifact@v4
         with:
-          name: stage1-first
+          name: stage1-first-${{ env.REPLICA }}
       - &unpack
         name: Unpack stage 1
         run: |
@@ -63,7 +83,7 @@ jobs:
       - *pack
       - uses: actions/upload-artifact@v4
         with:
-          name: stage1
+          name: stage1-${{ env.REPLICA }}
           path: stage1.tar.zst
           compression-level: 0
           retention-days: 5
@@ -74,19 +94,26 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - *prepare
       - uses: actions/download-artifact@v4
         with:
-          name: stage1
+          name: stage1-${{ env.REPLICA }}
       - *unpack
       - name: Stages 2 to 5
         run: toolchain/build.sh finish "$RUNNER_TEMP/rattle"
-      - name: Pack the compiler, and check that it is the expected one
-        run: toolchain/build.sh pack "$RUNNER_TEMP/rattle" out
+      - name: Check the stable pin or package a candidate for independent comparison
+        run: |
+          if [[ -n "$CANDIDATE" ]]; then
+            toolchain/build.sh candidate-archive "$RUNNER_TEMP/rattle" out
+          else
+            toolchain/build.sh pack "$RUNNER_TEMP/rattle" out
+          fi
       # Also when the compiler isn't the expected one, to compare the two.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: rattle-toolchain
+          name: ${{ inputs.replica && format('compiler-{0}', inputs.replica) || 'rattle-toolchain' }}
           path: out/
           retention-days: 30

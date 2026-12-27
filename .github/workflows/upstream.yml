@@ -1,0 +1,236 @@
+name: Upstream compatibility
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Auto skips recent attempts. Main and release retry. Smoke uses the stable archive.
+        type: choice
+        options: [auto, main, release, smoke]
+        default: auto
+  pull_request:
+    paths:
+      - ".github/workflows/upstream.yml"
+      - ".github/workflows/rattle-toolchain.yml"
+      - ".github/actions/experimental/**"
+      - "toolchain/build.sh"
+      - "toolchain/upstream.py"
+      - "toolchain/test_upstream.py"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: upstream-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.event_name == 'pull_request' || (github.repository == 'spenservalerga/Rattle-Anything' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.check.outputs.revision }}
+      smoke: ${{ steps.check.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 toolchain/test_upstream.py
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.target || 'auto' }}
+        run: python3 toolchain/upstream.py discover --target "$TARGET"
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.revision != '' && steps.check.outputs.smoke == 'false'
+        with:
+          name: attempt-${{ steps.check.outputs.revision }}
+          path: discovery.json
+          retention-days: 90
+          if-no-files-found: error
+
+  build:
+    needs: discover
+    if: github.event_name != 'pull_request' && needs.discover.outputs.revision != '' && needs.discover.outputs.smoke == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [a, b]
+    uses: ./.github/workflows/rattle-toolchain.yml
+    with:
+      candidate: ${{ needs.discover.outputs.revision }}
+      replica: ${{ matrix.replica }}
+
+  verify:
+    needs: [discover, build]
+    if: >-
+      !cancelled() && needs.discover.result == 'success' && needs.discover.outputs.revision != '' &&
+      (needs.build.result == 'success' || needs.discover.outputs.smoke == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.compare.outputs.digest }}
+    env:
+      REVISION: ${{ needs.discover.outputs.revision }}
+      SMOKE: ${{ needs.discover.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: env.SMOKE == 'false'
+        with:
+          pattern: compiler-*
+          path: inputs
+      - name: Exercise the same installer with the published pin on pull requests
+        if: env.SMOKE == 'true'
+        run: |
+          mkdir -p inputs/compiler-a
+          file="rattle-${REVISION:0:12}-x86_64-linux.tar.xz"
+          curl --fail --location --retry 3 "https://github.com/spenservalerga/Rattle-Anything/releases/download/toolchain-${REVISION:0:12}/$file" -o "inputs/compiler-a/$file"
+      - id: compare
+        run: python3 toolchain/upstream.py verify inputs/compiler-*/*.tar.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-compiler
+          path: inputs/compiler-a/*.tar.xz
+          if-no-files-found: error
+          retention-days: 30
+
+  cli:
+    needs: [discover, verify]
+    # The build job is deliberately skipped in smoke mode.
+    if: "!cancelled() && needs.verify.result == 'success'"
+    runs-on: ubuntu-latest
+    env:
+      REVISION: ${{ needs.discover.outputs.revision }}
+      DIGEST: ${{ needs.verify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.12"
+          cache: false
+      - run: python3 toolchain/upstream.py stage
+      - run: python3 bench/prove/test_matrix.py
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo run --locked --quiet -- selftest
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-cli
+          path: target/release/rattle-anything
+          if-no-files-found: error
+          retention-days: 1
+
+  ports:
+    needs: [discover, verify, cli]
+    if: "!cancelled() && needs.cli.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      REVISION: ${{ needs.discover.outputs.revision }}
+      DIGEST: ${{ needs.verify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/experimental
+      - if: matrix.part == 1
+        run: tests/writing.sh target/release/rattle-anything
+      - run: tests/proofs.sh target/release/rattle-anything ${{ matrix.part }}/4
+      - if: matrix.part == 4
+        run: tests/stress.sh target/release/rattle-anything
+      - run: target/release/rattle-anything toolchain status
+
+  benchmarks:
+    needs: [discover, verify, cli]
+    if: "!cancelled() && needs.cli.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      REVISION: ${{ needs.discover.outputs.revision }}
+      DIGEST: ${{ needs.verify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/experimental
+      - name: Check Go path with the real proof gate
+        run: python3 bench/path/run.py --work "$RUNNER_TEMP/go-path"
+      - name: Check all proof tasks without invoking a model
+        run: python3 bench/prove/run.py --check --slots 1 --work "$RUNNER_TEMP/tasks" | tee "$RUNNER_TEMP/tasks.log"
+        shell: bash
+      - run: target/release/rattle-anything toolchain status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experimental-measurements
+          path: |
+            ${{ runner.temp }}/go-path/measurements.json
+            ${{ runner.temp }}/go-path/gate.json
+            ${{ runner.temp }}/go-path/cover.out
+            ${{ runner.temp }}/tasks.log
+
+  report:
+    needs: [discover, build, verify, cli, ports, benchmarks]
+    if: "!cancelled() && needs.discover.outputs.revision != ''"
+    runs-on: ubuntu-latest
+    env:
+      REVISION: ${{ needs.discover.outputs.revision }}
+      DIGEST: ${{ needs.verify.outputs.digest }}
+      SMOKE: ${{ needs.discover.outputs.smoke }}
+      JOBS: ${{ toJSON(needs) }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 toolchain/upstream.py report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-report
+          path: compatibility.json
+          if-no-files-found: error
+
+  propose:
+    needs: [discover, verify, report]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.discover.outputs.smoke == 'false' && needs.report.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Only the original workflow revision. Never run candidate code or download artifacts here.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Propose the verified lock for human review
+        env:
+          REVISION: ${{ needs.discover.outputs.revision }}
+          DIGEST: ${{ needs.verify.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 toolchain/upstream.py propose

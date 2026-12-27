@@ -1,0 +1,30 @@
+name: Install the experimental compiler
+description: Use a verified archive and a disposable checkout, without restoring stable proof caches.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: actions/setup-go@v5
+      with:
+        go-version: "1.22.12"
+        cache: false
+    - uses: actions/download-artifact@v4
+      with:
+        name: experimental-cli
+        path: target/release
+    - uses: actions/download-artifact@v4
+      with:
+        name: experimental-compiler
+        path: ${{ runner.temp }}/compiler
+    - name: Install Bazelisk and the checked compiler
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/bin"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.27.0/bazelisk-linux-amd64
+        echo "e1508323f347ad1465a887bc5d2bfb91cffc232d11e8e997b623227c6b32fb76  $RUNNER_TEMP/bin/bazel" | sha256sum --check
+        chmod +x "$RUNNER_TEMP/bin/bazel" target/release/rattle-anything
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        export PATH="$RUNNER_TEMP/bin:$PATH"
+        python3 toolchain/upstream.py stage
+        target/release/rattle-anything toolchain install --from "$RUNNER_TEMP/compiler/rattle-${REVISION:0:12}-x86_64-linux.tar.xz"
+        target/release/rattle-anything doctor
