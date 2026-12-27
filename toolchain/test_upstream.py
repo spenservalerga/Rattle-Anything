@@ -1,6 +1,9 @@
 """Offline coordinator tests. No GitHub writes, bootstrap or model calls."""
 import contextlib
 import io
+import hashlib
+import shutil
+import subprocess
 import json
 import os
 from pathlib import Path
@@ -20,7 +23,7 @@ class Compatibility(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.enterContext(contextlib.chdir(tmp.name))
-        self.enterContext(patch.dict(os.environ, GITHUB_SHA=OLD, GITHUB_REPOSITORY="example/project",
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=OLD, GITHUB_RUN_ID="42", GITHUB_REPOSITORY="example/project",
                                      GITHUB_STEP_SUMMARY="summary", RUN_URL="https://example.org/run"))
         self.enterContext(patch.object(u, "LOCK", Path("lock")))
         u.LOCK.write_text(LOCK)
@@ -56,6 +59,30 @@ class Compatibility(unittest.TestCase):
         with self.assertRaises(ValueError):
             u.pin(LOCK + f"commit={NEW}\n")
 
+    def test_candidate_packaging_and_stable_mismatch_end_to_end(self):
+        # Call the same shell dispatcher as the two hosted bootstrap jobs.
+        shutil.copy(Path(u.__file__).with_name("build.sh"), "build.sh")
+        Path("rattle.lock").write_text(LOCK)
+        root = Path("source/rattle")
+        (root / "bootstrap").mkdir(parents=True)
+        (root / "bootstrap/notices.sh").write_text("mkdir -p build/notices\n")
+        compiler = root / "build/stage5/rattle"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_bytes(b"test compiler")
+        archives = []
+        for replica in ("a", "b"):
+            subprocess.run(["bash", "build.sh", "candidate-archive", "source", replica],
+                           check=True, capture_output=True)
+            archives.append(Path(replica) / f"rattle-{OLD[:12]}-x86_64-linux.tar.xz")
+        digest = u.verify(OLD, archives, (NEW, "c"*64))
+        self.assertEqual(digest, hashlib.sha256(compiler.read_bytes()).hexdigest())
+        cmd = ["bash", "build.sh", "pack", "source", "stable"]
+        failed = subprocess.run(cmd, capture_output=True)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn(b"rattle.lock expects", failed.stderr)
+        Path("rattle.lock").write_text(u.update(LOCK, OLD, digest))
+        subprocess.run(cmd, check=True, capture_output=True)
+
     def test_two_builds_required_and_stable_smoke_checks_the_pin(self):
         def pack(file, content, count=1):
             with tarfile.open(file, "w:xz") as archive:
@@ -76,7 +103,8 @@ class Compatibility(unittest.TestCase):
         with self.assertRaises(ValueError):
             u.verify(NEW, ["c"], (NEW, digest))
 
-    def test_report_fails_closed(self):
+    @patch.object(u, "api", return_value={"jobs": []})
+    def test_report_fails_closed(self, _api):
         jobs = {key: {"result": "success"} for key in ("build", "verify", "cli", "ports", "benchmarks")}
         self.assertTrue(u.report(NEW, "a"*64, False, jobs))
         for key in jobs:
@@ -86,6 +114,15 @@ class Compatibility(unittest.TestCase):
             self.assertEqual(data["failed_or_skipped"], [key])
             self.assertEqual(u.report(OLD, "a"*64, True, jobs), key == "build")
             jobs[key]["result"] = "success"
+
+    def test_diagnosis_links_failing_step_and_ignores_successful_jobs(self):
+        broken = {"name": "ports (3)", "html_url": "https://example.org/job", "conclusion": "failure",
+                  "steps": [{"name": "proofs.sh", "conclusion": "failure"}]}
+        with patch.object(u, "api", return_value={"jobs": [broken, {"conclusion": "success"}]}):
+            self.assertEqual(u.failures(), [{"name": "ports (3)", "url": "https://example.org/job",
+                                            "steps": ["proofs.sh"]}])
+        with patch.object(u, "api", side_effect=OSError):
+            self.assertEqual(u.failures(), [])
 
     def test_proposal_is_draft_and_only_stages_the_pin(self):
         with patch.object(u, "api", side_effect=[{"sha": OLD}, []]), patch.object(u.subprocess, "run") as run:

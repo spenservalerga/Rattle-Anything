@@ -116,5 +116,6 @@ pack() {
 
 case "${1:-}-$#" in
   fetch-2 | stage1-3 | finish-2 | pack-3) "$@" ;;
+  candidate-archive-3) pack "$2" "$3" candidate ;;
   *) usage ;;
 esac

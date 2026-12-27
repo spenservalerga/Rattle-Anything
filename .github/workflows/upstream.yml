@@ -91,7 +91,13 @@ jobs:
           file="rattle-${REVISION:0:12}-x86_64-linux.tar.xz"
           curl --fail --location --retry 3 "https://github.com/spenservalerga/Rattle-Anything/releases/download/toolchain-${REVISION:0:12}/$file" -o "inputs/compiler-a/$file"
       - id: compare
-        run: python3 toolchain/upstream.py verify inputs/compiler-*/*.tar.xz
+        run: |
+          file="rattle-${REVISION:0:12}-x86_64-linux.tar.xz"
+          archives=("inputs/compiler-a/$file")
+          if [[ "$SMOKE" == false ]]; then
+            archives+=("inputs/compiler-b/$file")
+          fi
+          python3 toolchain/upstream.py verify "${archives[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-compiler
@@ -206,6 +212,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 toolchain/upstream.py report
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

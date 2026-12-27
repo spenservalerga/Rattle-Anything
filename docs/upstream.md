@@ -55,8 +55,8 @@ check run `python3 toolchain/test_upstream.py` with Python 3.11 or later.
    run with `--check`, which checks their setup and open goals without a writer.
 
 See the run summary, `compatibility-report` JSON and `experimental-measurements`.
-A failed build or check blocks the draft. Inspect the first failed job and its
-logs. For a changed language rule or API, adapt the port or generator in a
+A failed build or check blocks the draft. The report links to failed jobs, lists failing steps when the
+Actions API is available, and suggests where to look first. For a changed language rule or API, adapt the port or generator in a
 reviewed change and retry. Preserve the negative tests and proof gate.
 
 ## Review and promotion

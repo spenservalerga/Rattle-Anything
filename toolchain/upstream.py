@@ -132,6 +132,28 @@ def verify(revision, archives, stable):
     return digest
 
 
+ADVICE = {
+    "build": "Inspect the failing bootstrap stage and check stages 4 and 5 for differences.",
+    "verify": "Compare the compiler hashes and archive layouts from both runners.",
+    "cli": "Check CLI compilation, the lock format and the failing regression test.",
+    "ports": "Inspect the failing port and whether Rattle rejected the planted bug for the expected reason.",
+    "benchmarks": "Inspect Go coverage and gate output, then check the open goals in tasks.log.",
+}
+
+
+def failures():
+    """Include failing steps and links without copying untrusted compiler logs."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    run = os.environ["GITHUB_RUN_ID"]
+    try:
+        entries = api(f"repos/{repo}/actions/runs/{run}/jobs?per_page=100")["jobs"]
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
+        return []
+    return [{"name": job["name"], "url": job["html_url"],
+             "steps": [s["name"] for s in job.get("steps", []) if s["conclusion"] == "failure"]}
+            for job in entries if job["conclusion"] in ("failure", "timed_out")]
+
+
 def report(revision, digest, smoke, jobs):
     checked(revision)
     failed = [name for name in ("verify", "cli", "ports", "benchmarks") if jobs[name]["result"] != "success"]
@@ -144,6 +166,8 @@ def report(revision, digest, smoke, jobs):
         "run": os.environ["RUN_URL"], "tested_base": os.environ["GITHUB_SHA"],
         "jobs": {key: job["result"] for key, job in jobs.items()},
         "failed_or_skipped": failed,
+        "failures": failures() if failed else [],
+        "advice": ADVICE[failed[0]] if failed else None,
     }
     Path("compatibility.json").write_text(json.dumps(result, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
@@ -152,6 +176,9 @@ def report(revision, digest, smoke, jobs):
             print(f"- {key}: {status}", file=f)
         if failed:
             print(f"\nInspect [{failed[0]}]({result['run']}) first. Stable is unchanged.", file=f)
+            print(result["advice"], file=f)
+            for job in result["failures"]:
+                print(f"- [{job['name']}]({job['url']}): {', '.join(job['steps'])}", file=f)
         elif smoke:
             print("\nStable smoke test only. No upstream build or pull request.", file=f)
         else:
