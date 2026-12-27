@@ -1,0 +1,332 @@
+//! Lexical paths on byte strings, with slash as the separator.
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn is_abs(p: &[u8]) -> bool
+    // An absolute path begins with a slash (byte 47).
+    ensures { result ≡ specs.absolute p.now }
+{
+    p.len() != 0 && p[0] == b'/'
+}
+
+#[total]
+pub fn split(p: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let mut prefix = Vec::new();
+    let mut file = Vec::new();
+    for &byte in p {
+        if byte == b'/' {
+            prefix.extend_from_slice(file.as_slice());
+            prefix.push(byte);
+            file = Vec::new();
+        } else {
+            file.push(byte);
+        }
+    }
+    (prefix, file)
+}
+
+#[total]
+pub fn ext(p: &[u8]) -> Vec<u8> {
+    let mut suffix = Vec::new();
+    for &byte in p {
+        if byte == b'/' || byte == b'.' {
+            suffix = Vec::new();
+        }
+        if byte == b'.' || suffix.len() != 0 {
+            suffix.push(byte);
+        }
+    }
+    suffix
+}
+
+#[total]
+pub fn base(p: &[u8]) -> Vec<u8>
+    // Every input, even an empty path, produces a nonempty name.
+    ensures { 0 < length result }
+{
+    let mut last = Vec::new();
+    if p.len() == 0 {
+        last.push(b'.');
+        return last;
+    }
+    let mut start = true;
+    for &byte in p {
+        if byte == b'/' {
+            start = true;
+        } else {
+            if start {
+                last = Vec::new();
+                start = false;
+            }
+            last.push(byte);
+        }
+    }
+    if last.len() == 0 {
+        last.push(b'/');
+    }
+    last
+}
+
+// Keep the leading parent references apart from the stack of names they cannot cancel.
+#[total]
+fn component(rooted: bool, parents: &mut Vec<u8>, names: &mut Vec<Vec<u8>>, part: Vec<u8>) {
+    if part.len() == 0 || (part.len() == 1 && part[0] == b'.') {
+        return;
+    }
+    if part.len() == 2 && part[0] == b'.' && part[1] == b'.' {
+        if names.len() != 0 {
+            names.pop();
+        } else if !rooted {
+            if parents.len() != 0 {
+                parents.push(b'/');
+            }
+            parents.push(b'.');
+            parents.push(b'.');
+        }
+    } else {
+        names.push(part);
+    }
+}
+
+#[total]
+pub fn clean(p: &[u8]) -> Vec<u8>
+    // Every input, even an empty path, produces a nonempty name.
+    ensures { 0 < length result }
+{
+    let rooted = is_abs(p);
+    let mut out = Vec::new();
+    let mut names = Vec::new();
+    let mut part = Vec::new();
+    for &byte in p {
+        if byte == b'/' {
+            component(rooted, &mut out, &mut names, part);
+            part = Vec::new();
+        } else {
+            part.push(byte);
+        }
+    }
+    component(rooted, &mut out, &mut names, part);
+    let mut separator = out.len() != 0;
+    if rooted {
+        out.push(b'/');
+    }
+    for name in names.as_slice() {
+        if separator {
+            out.push(b'/');
+        }
+        out.extend_from_slice(name.as_slice());
+        separator = true;
+    }
+    if out.len() == 0 {
+        out.push(b'.');
+    }
+    out
+}
+
+#[total]
+pub fn dir(p: &[u8]) -> Vec<u8>
+    // Every input, even an empty path, produces a nonempty name.
+    ensures { 0 < length result }
+{
+    let (prefix, _) = split(p);
+    clean(prefix.as_slice())
+}
+
+#[total]
+pub fn join(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for part in parts {
+        if all.len() != 0 {
+            all.push(b'/');
+        }
+        all.extend_from_slice(part.as_slice());
+    }
+    if all.len() == 0 {
+        all
+    } else {
+        clean(all.as_slice())
+    }
+}
+
+// UTF-8 for ? and bracket expressions. An ill-formed byte consumes just itself.
+// Pattern literals and * operate on bytes, as they do in Go.
+#[total]
+fn rune(data: &[u8], at: usize) -> (u32, usize, bool) {
+    if at >= data.len() {
+        return (0, at, false);
+    }
+    let rest = data.split_at(at).1;
+    if rest.len() == 0 {
+        return (0, at, false);
+    }
+    let a = rest[0] as u32;
+    if a < 128 {
+        return (a, at + 1, true);
+    }
+    if rest.len() >= 2 && data.len() - at >= 2 && a >= 194 && a <= 244 {
+        let b = rest[1] as u32;
+        if b >= 128 && b < 192 {
+            if a < 224 {
+                return ((a % 32) * 64 + b % 64, at + 2, true);
+            }
+            if rest.len() >= 3 && data.len() - at >= 3 {
+                let c = rest[2] as u32;
+                if c >= 128 && c < 192 {
+                    let low = (b % 64) * 64 + c % 64;
+                    if a < 240 {
+                        let value = (a % 16) * 4096 + low;
+                        if value >= 2048 && (value < 55296 || value > 57343) {
+                            return (value, at + 3, true);
+                        }
+                    } else if rest.len() >= 4 && data.len() - at >= 4 {
+                        let d = rest[3] as u32;
+                        let value = (a % 8) * 262144 + low * 64 + d % 64;
+                        if d >= 128 && d < 192 && value >= 65536 && value <= 1114111 {
+                            return (value, at + 4, true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (65533, at + 1, false)
+}
+
+#[total]
+fn endpoint(p: &[u8], at: usize) -> (u32, usize, bool) {
+    if at >= p.len() || p[at] == b'-' || p[at] == b']' {
+        return (0, at, false);
+    }
+    let pos = if p[at] == b'\\' { at + 1 } else { at };
+    rune(p, pos)
+}
+
+// A class may match a slash. Only ? and * exclude it.
+#[total]
+fn bracket(p: &[u8], at: usize, value: u32) -> (usize, bool, bool) {
+    let mut pos = at;
+    let mut negate = false;
+    if pos < p.len() && p[pos] == b'^' {
+        negate = true;
+        pos += 1;
+    }
+    let mut found = false;
+    for _range in p {
+        let (lo, next, valid) = endpoint(p, pos);
+        if !valid {
+            return (pos, false, true);
+        }
+        let mut hi = lo;
+        pos = next;
+        if pos < p.len() && p[pos] == b'-' {
+            let (end, after, good) = endpoint(p, pos + 1);
+            if !good {
+                return (pos, false, true);
+            }
+            hi = end;
+            pos = after;
+        }
+        if lo <= value && value <= hi {
+            found = true;
+        }
+        if pos < p.len() && p[pos] == b']' {
+            return (pos + 1, found != negate, false);
+        }
+    }
+    (pos, false, true)
+}
+
+// Match through the next unescaped star. Keep parsing after a mismatch so
+// an invalid pattern is reported even if the name has already run out.
+#[total]
+fn chunk(p: &[u8], start: usize, name: &[u8], offset: usize) -> (usize, usize, bool, bool) {
+    let mut i = start;
+    let mut j = offset;
+    let mut same = true;
+    for _token in p {
+        if i >= p.len() || p[i] == b'*' {
+            break;
+        }
+        let token = p[i];
+        i += 1;
+        if j >= name.len() {
+            same = false;
+        }
+        if token == b'[' {
+            let (value, next, _) = rune(name, j);
+            let (after, hit, bad) = bracket(p, i, value);
+            if bad {
+                return (i, j, false, true);
+            }
+            same = same && hit;
+            i = after;
+            j = next;
+        } else if token == b'?' {
+            if j < name.len() && name[j] == b'/' {
+                same = false;
+            }
+            let (_, next, _) = rune(name, j);
+            j = next;
+        } else {
+            let mut literal = token;
+            if token == b'\\' {
+                if i >= p.len() {
+                    return (i, j, false, true);
+                }
+                literal = p[i];
+                i += 1;
+            }
+            if j < name.len() {
+                if name[j] != literal {
+                    same = false;
+                }
+                j += 1;
+            }
+        }
+    }
+    (i, j, same, false)
+}
+
+#[total]
+pub fn match_path(pattern: &[u8], name: &[u8]) -> (bool, bool) {
+    let mut pos = 0usize;
+    let mut offset = 0usize;
+    let mut matched = true;
+    for _piece in pattern {
+        if pos >= pattern.len() {
+            break;
+        }
+        let mut star = false;
+        for _prefix in pattern {
+            if pos >= pattern.len() || pattern[pos] != b'*' {
+                break;
+            }
+            pos += 1;
+            star = true;
+        }
+        let (end, tail, hit, invalid) = chunk(pattern, pos, name, offset);
+        if invalid {
+            return (false, true);
+        }
+        let mut found = hit && (end < pattern.len() || tail == name.len());
+        let mut next = tail;
+        if star && !found && matched {
+            for _skip in name {
+                if offset >= name.len() || name[offset] == b'/' {
+                    break;
+                }
+                offset += 1;
+                let (_, rest, fits, _) = chunk(pattern, pos, name, offset);
+                if fits && (end < pattern.len() || rest == name.len()) {
+                    found = true;
+                    next = rest;
+                    break;
+                }
+            }
+        }
+        pos = end;
+        offset = next;
+        matched = matched && found;
+    }
+    (matched && offset == name.len(), false)
+}

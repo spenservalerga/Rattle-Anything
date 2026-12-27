@@ -1,0 +1,3 @@
+-- An absolute path begins with slash, never an empty list of bytes.
+abbrev pub absolute : List ℕ → Bool
+absolute p = eqb (get_or p 0 0) 47
