@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0 (2026-12-27)
+
+- Require a signed, matching contract and Rattle in strict mode. Optionally sign canonical evidence files and verify their history against an independent digest.
+
 ## 0.13.0 (2026-12-27)
 
 - Run CLI commands and local proof writers in an opt-in Linux sandbox with isolated networking, a clean environment and resource limits.

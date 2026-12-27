@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.13.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.14.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -505,7 +505,8 @@ the parts that matter.
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `contract sign [DIR] --key KEY` | Signs the lock with your SSH key. `--print` and `--signature FILE` are for a key on another device. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
-| `gate [DIR] [--signers FILE] [--junit FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
+| `evidence DIR FILE... --head SHA256 --signers FILE --report-signers FILE` | Checks the [signed history and current snapshot](SECURITY.md). |
+| `gate [DIR] [--strict] [--signers FILE] [--junit FILE]` | Decides whether the port is done. Strict mode requires a trusted signed lock and Rattle. Use `--bundle FILE --report-key KEY` to sign a passing strict report. |
 | `stress [DIR] [--cases N] [--inputs FILE] [--unit U] [--runner R]` | What the proofs leave out: inputs on which Rattle's build of the port and rustc's differ, and the size of argument at which the port runs out of stack. |
 | `trust [DIR] [--signers FILE]` | One page on what the port's proofs rest on, and what they don't cover. |
 | `prove [DIR] [--with CMD] [--rounds N] [--minutes M] [--code]` | Has a command, such as an AI, answer the goals that Rattle can't prove by itself, until the whole gate passes. Alone, it shows what the command would read. |
@@ -727,7 +728,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.13.0. What has been run:
+Version 0.14.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step
