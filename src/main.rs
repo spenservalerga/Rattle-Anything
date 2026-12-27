@@ -31,6 +31,7 @@ mod reach;
 mod review;
 mod runner;
 mod runners;
+mod sandbox;
 mod scaffold;
 mod selftest;
 mod setup;
@@ -401,8 +402,14 @@ enum Cmd {
         #[arg(long)]
         keep: bool,
     },
-    /// Serve the same steps as MCP tools over stdio.
-    Mcp,
+    /// Run this CLI on a disposable copy with no network (Linux, bubblewrap).
+    Sandbox(sandbox::Options),
+    /// Serve embedded documentation over stdio. Full tools require explicit trust.
+    Mcp {
+        /// Allow project access, file changes and command execution as this user.
+        #[arg(long)]
+        trusted: bool,
+    },
     /// Add the MCP server and the skill to the coding agents on this machine (Claude Code, Codex,
     /// Cursor, Gemini CLI, OpenCode), or take them out with --remove.
     Setup {
@@ -926,8 +933,12 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             ToolchainCmd::Status => toolchain::status()?,
             ToolchainCmd::Path => toolchain::path()?,
         },
-        Cmd::Mcp => {
-            mcp::serve()?;
+        Cmd::Sandbox(options) => {
+            let code = sandbox::run(options)?;
+            std::process::exit(code);
+        }
+        Cmd::Mcp { trusted } => {
+            mcp::serve(trusted)?;
             return Ok(None);
         }
     }))

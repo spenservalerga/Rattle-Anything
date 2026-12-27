@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.12.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.13.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -517,7 +517,8 @@ the parts that matter.
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `proofs`, `writing`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
-| `mcp` | Serves the same steps as MCP tools over stdio. |
+| `mcp [--trusted]` | Serves embedded documentation over stdio. Full project tools require explicit trust. |
+| `sandbox DIR -- ARGS...` | Runs the CLI on a disposable tree with networking disabled. See [limits and writer permissions](SECURITY.md). |
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
@@ -699,7 +700,7 @@ Or connect an agent yourself:
 - **Skill.** [`skills/rattle-anything`](skills/rattle-anything/SKILL.md) follows the Agent
   Skills format. It tells an agent the loop, the ladder and the rules, and points it at
   Rattle's own `rattle` and `antt` skills for the proof language.
-- **MCP.** `rattle-anything mcp`, also declared in [`.mcp.json`](.mcp.json).
+- **MCP.** `rattle-anything mcp`, also declared in [`.mcp.json`](.mcp.json). By default only `explain` is available, including after setup. To allow project writes and command execution, explicitly configure `mcp --trusted` for a trusted client and project.
 - **Claude Code plugin.** This repository is a plugin marketplace:
   `/plugin marketplace add spenservalerga/Rattle-Anything`, then
   `/plugin install rattle-anything@rattle-anything`.
@@ -726,7 +727,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.12.1. What has been run:
+Version 0.13.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

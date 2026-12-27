@@ -26,6 +26,19 @@ jobs:
           arguments: --locked
           command: check advisories licenses sources
 
+  sandbox:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: cargo build --locked
+      - run: RA_TEST_TOOLS="$(rustc --print sysroot)" bash security/test_sandbox.sh target/debug/rattle-anything
+
   codeql:
     runs-on: ubuntu-latest
     permissions:

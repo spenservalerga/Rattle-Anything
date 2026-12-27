@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.0 (2026-12-27)
+
+- Run CLI commands and local proof writers in an opt-in Linux sandbox with isolated networking, a clean environment and resource limits.
+- MCP serves embedded documentation by default. Start with `mcp --trusted` only for projects and clients you trust.
+
 ## 0.12.1 (2026-12-27)
 
 - Pin workflow actions, check RustSec advisories and licenses, and scan source and workflows with CodeQL.
