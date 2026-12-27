@@ -6,6 +6,7 @@
 #   build.sh stage1 DIR MINUTES   stages 0 and 1; if the time runs out, the next run goes on
 #   build.sh finish DIR           stages 2 to 5, from DIR/rattle/build/stage1
 #   build.sh pack DIR OUT         packs the compiler and its notices in OUT, and checks its hash
+#   build.sh candidate-archive DIR OUT   package for comparison only, without claiming a match
 set -euo pipefail
 
 here=$(dirname "$(realpath "$0")")
@@ -13,7 +14,7 @@ commit=$(sed -n 's/^commit=//p' "$here/rattle.lock")
 sha256=$(sed -n 's/^sha256=//p' "$here/rattle.lock")
 
 usage() {
-  sed -n '5,8s/^# *//p' "$0" >&2
+  sed -n '5,9s/^# *//p' "$0" >&2
   exit 2
 }
 
@@ -102,6 +103,10 @@ pack() {
 
   got=$(sha256sum build/stage5/rattle | cut -d ' ' -f 1)
   echo "compiler: $got"
+  if [ "${3:-}" = candidate ]; then
+    echo "Experimental build only. Compare with an independent build before use."
+    return
+  fi
   if [ "$got" != "$sha256" ]; then
     echo "error: rattle.lock expects $sha256" >&2
     exit 1
@@ -111,5 +116,6 @@ pack() {
 
 case "${1:-}-$#" in
   fetch-2 | stage1-3 | finish-2 | pack-3) "$@" ;;
+  candidate-archive-3) pack "$2" "$3" candidate ;;
   *) usage ;;
 esac

@@ -87,6 +87,8 @@ To check proofs as well, on x86-64 Linux, install
 [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` and run
 `rattle-anything toolchain install`, which gets Rattle's source and compiler: see
 [Verify with Rattle](docs/verify-with-rattle.md).
+The CLI pins a verified compiler. [Following Rattle upstream](docs/upstream.md)
+explains daily candidate checks, review and rollback.
 
 `selftest` builds a throwaway project from a one-line Python function, `"@" in text`, and
 plants wrong Rattle ports to check that each check refuses its port:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Check Rattle upstream daily. Compare independent compiler builds and test
+  candidate revisions on disposable runners before proposing a reviewed lock
+  update. Existing CLI installations keep their pinned compiler.
+
 ## 0.11.0 (2026-12-27)
 
 ### Added
