@@ -435,7 +435,7 @@ the parts that matter.
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `contract sign [DIR] --key KEY` | Signs the lock with your SSH key. `--print` and `--signature FILE` are for a key on another device. |
 | `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
-| `gate [DIR] [--signers FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
+| `gate [DIR] [--signers FILE] [--junit FILE]` | Decides whether the port is done. With a list of public keys, one of them has to have signed the lock. |
 | `stress [DIR] [--cases N] [--inputs FILE] [--unit U] [--runner R]` | What the proofs leave out: inputs on which Rattle's build of the port and rustc's differ, and the size of argument at which the port runs out of stack. |
 | `trust [DIR] [--signers FILE]` | One page on what the port's proofs rest on, and what they don't cover. |
 | `prove [DIR] [--with CMD] [--rounds N] [--minutes M] [--code]` | Has a command, such as an AI, answer the goals that Rattle can't prove by itself, until the whole gate passes. Alone, it shows what the command would read. |
@@ -451,6 +451,23 @@ the parts that matter.
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Verification reports in CI
+
+```sh
+rattle-anything --json gate port --runner rattle --junit gate.xml > gate.json
+```
+
+Publish `gate.xml` as a JUnit test report even if the command fails. Each gate step
+is a test case. Failures carry the diagnostics, and notes appear in `system-out`.
+The suite properties identify the first unit, level, runner and input fingerprint.
+A setup error such as a missing manifest produces one error case. Use a writable
+output directory outside the port. The report replaces any file at the given path.
+
+The exit code is 0 for a passed gate, 1 for a failed gate and 2 for a command error.
+A preview run always fails the proof check. For completed runs, `gate.json` also
+includes per-unit comparison counts in `result.comparisons`. A command error goes
+to stderr and can leave redirected JSON empty.
 
 ### Proofs that an AI writes
 

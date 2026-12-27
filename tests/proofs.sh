@@ -33,8 +33,20 @@ fail() {
 # gate LOG EXPECTED_EXIT_STATUS
 gate() {
   local status=0
-  "$tool" gate "$port" --runner rattle 2>&1 | tee "$1" || status=$?
+  "$tool" gate "$port" --runner rattle --junit "$1.xml" 2>&1 | tee "$1" || status=$?
   [ "$status" = "$2" ] || fail "the gate's exit status is $status, not $2"
+  python3 - "$1.xml" "$status" <<'CHECK'
+import sys
+import xml.etree.ElementTree as ET
+
+suite = ET.parse(sys.argv[1]).getroot()
+failed = suite.findall("testcase/failure")
+assert int(suite.get("tests")) == len(suite.findall("testcase"))
+assert int(suite.get("failures")) == len(failed)
+assert suite.get("errors") == "0"
+assert bool(failed) == (sys.argv[2] == "1")
+assert (suite.find("testcase[@name='proofs']/failure") is not None) == bool(failed)
+CHECK
 }
 
 # check NAME BUG REASON: the port passes, and with the sed script BUG it is refused, for that reason.

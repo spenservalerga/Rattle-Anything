@@ -13,6 +13,7 @@ mod goals;
 mod harness;
 mod improve;
 mod inputs;
+mod junit;
 mod lacks;
 mod lint;
 mod mcp;
@@ -331,6 +332,9 @@ enum Cmd {
         /// RATTLE_ANYTHING_SIGNERS names, if any). Keep it outside the port's repository.
         #[arg(long, value_name = "FILE")]
         signers: Option<PathBuf>,
+        /// Write a JUnit XML report for CI, including failures and setup errors.
+        #[arg(long, value_name = "FILE")]
+        junit: Option<PathBuf>,
     },
     /// Change the level that a unit aims for.
     Level { dir: PathBuf, level: String },
@@ -821,18 +825,25 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             runner,
             held_out,
             signers,
+            junit,
         } => {
-            let p = Project::load(&dir)?;
-            let r = PortRunner::parse(&runner, &p)?;
-            gate::gate(
-                &p,
-                &gate::GateArgs {
-                    runner: r,
-                    held_out,
-                    accept_excluded: None,
-                    signers: sign::signers(signers),
-                },
-            )?
+            let result = (|| {
+                let p = Project::load(&dir)?;
+                let r = PortRunner::parse(&runner, &p)?;
+                gate::gate(
+                    &p,
+                    &gate::GateArgs {
+                        runner: r,
+                        held_out,
+                        accept_excluded: None,
+                        signers: sign::signers(signers),
+                    },
+                )
+            })();
+            if let Some(path) = junit {
+                junit::write(&path, &result)?;
+            }
+            result?
         }
         Cmd::Level { dir, level } => {
             let mut p = Project::load(&dir)?;
