@@ -36,7 +36,7 @@ jobs:
       revision: ${{ steps.check.outputs.revision }}
       smoke: ${{ steps.check.outputs.smoke }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 toolchain/test_upstream.py
@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ github.event_name == 'pull_request' && 'smoke' || inputs.target || 'auto' }}
         run: python3 toolchain/upstream.py discover --target "$TARGET"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: steps.check.outputs.revision != '' && steps.check.outputs.smoke == 'false'
         with:
           name: attempt-${{ steps.check.outputs.revision }}
@@ -77,10 +77,10 @@ jobs:
       REVISION: ${{ needs.discover.outputs.revision }}
       SMOKE: ${{ needs.discover.outputs.smoke }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         if: env.SMOKE == 'false'
         with:
           pattern: compiler-*
@@ -99,7 +99,7 @@ jobs:
             archives+=("inputs/compiler-b/$file")
           fi
           python3 toolchain/upstream.py verify "${archives[@]}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: experimental-compiler
           path: inputs/compiler-a/*.tar.xz
@@ -115,19 +115,21 @@ jobs:
       REVISION: ${{ needs.discover.outputs.revision }}
       DIGEST: ${{ needs.verify.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
+          package-manager-cache: false
           node-version: "22"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: "1.22.12"
           cache: false
@@ -138,7 +140,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo run --locked --quiet -- selftest
       - run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: experimental-cli
           path: target/release/rattle-anything
@@ -158,7 +160,7 @@ jobs:
       REVISION: ${{ needs.discover.outputs.revision }}
       DIGEST: ${{ needs.verify.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/experimental
@@ -178,7 +180,7 @@ jobs:
       REVISION: ${{ needs.discover.outputs.revision }}
       DIGEST: ${{ needs.verify.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/experimental
@@ -188,7 +190,7 @@ jobs:
         run: python3 bench/prove/run.py --check --slots 1 --work "$RUNNER_TEMP/tasks" | tee "$RUNNER_TEMP/tasks.log"
         shell: bash
       - run: target/release/rattle-anything toolchain status
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: experimental-measurements
@@ -209,13 +211,13 @@ jobs:
       JOBS: ${{ toJSON(needs) }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: python3 toolchain/upstream.py report
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
           name: compatibility-report
@@ -233,7 +235,7 @@ jobs:
       pull-requests: write
     steps:
       # Only the original workflow revision. Never run candidate code or download artifacts here.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
       - name: Propose the verified lock for human review

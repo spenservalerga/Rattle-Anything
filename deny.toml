@@ -1,0 +1,9 @@
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0", "Unlicense"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

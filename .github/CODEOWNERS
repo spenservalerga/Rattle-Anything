@@ -1,0 +1,8 @@
+/.github/ @spenservalerga
+/security/ @spenservalerga
+/SECURITY.md @spenservalerga
+/install.sh @spenservalerga
+/toolchain/ @spenservalerga
+/Cargo.* @spenservalerga
+/deny.toml @spenservalerga
+/src/ @spenservalerga
