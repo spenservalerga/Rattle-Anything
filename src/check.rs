@@ -567,7 +567,7 @@ pub fn render_args(sig: &Signature, args: &[Value]) -> String {
         .join(", ")
 }
 
-fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
+pub(crate) fn as_cases(recs: &[CaseRec]) -> Vec<Case<'_>> {
     recs.iter()
         .map(|r| Case {
             id: r.id,

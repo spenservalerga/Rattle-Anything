@@ -3404,3 +3404,84 @@ fn changing_only_a_dependency_invalidates_saved_evidence() {
     assert_eq!(after["gate_stale"], true);
     assert_eq!(after["units"][0]["diff_stale"], true);
 }
+
+#[test]
+fn maintenance_stages_changes_without_updating_the_baseline() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let source = port.join("../../originals/larger.rs");
+    let lock = port.join("rattle-anything.json");
+    let cases = port.join(".rattle-anything/cases.jsonl");
+    let approved = std::fs::read(&lock).unwrap();
+    let recorded = std::fs::read_to_string(&cases).unwrap();
+    let initial = run(&["maintain"], &port);
+    assert!(initial.status.success(), "{}", text(&initial));
+    replace(&source, "if x < y", "if x > y");
+    let args = ["maintain", "--json", "--output", "../candidate"];
+    let o = run(&args, &port);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(port.join("../candidate/report.json")).unwrap())
+            .unwrap();
+    assert_eq!(report["result"], saved);
+    assert_eq!(saved["reference_changed"], true);
+    let unit = &saved["units"][0];
+    assert_eq!(unit["comparison"]["mismatched"], 111);
+    assert_eq!(unit["changes"].as_array().unwrap().len(), 111);
+    let proposed = std::fs::read_to_string(port.join("../candidate/cases.jsonl")).unwrap();
+    assert_ne!(proposed, recorded);
+    assert_eq!(proposed.lines().count(), recorded.lines().count());
+    for (a, b) in proposed.lines().zip(recorded.lines()) {
+        let mut a: Value = serde_json::from_str(a).unwrap();
+        let b: Value = serde_json::from_str(b).unwrap();
+        a["expect"] = b["expect"].clone();
+        assert_eq!(a, b);
+    }
+    assert_eq!(run(&args, &port).status.code(), Some(2));
+    assert_eq!(std::fs::read(&lock).unwrap(), approved);
+    assert_eq!(std::fs::read_to_string(&cases).unwrap(), recorded);
+    replace(
+        &port.join("src/lib.rt"),
+        "ensures {",
+        "ensures { true ≡ true }\n    ensures {",
+    );
+    let invalid = run(&["maintain", "--output", "../bad"], &port);
+    assert_eq!(invalid.status.code(), Some(2), "{}", text(&invalid));
+    assert!(!port.join("../bad").exists());
+}
+
+#[test]
+fn maintenance_flags_dependency_changes_even_when_answers_match() {
+    if !has("rustc") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let helper = port.join("../../originals/table.bin");
+    std::fs::write(&helper, [0]).unwrap();
+    for args in [
+        &[
+            "contract",
+            "track",
+            "--include",
+            "../../originals/table.bin",
+        ][..],
+        &["contract", "lock"],
+    ] {
+        let o = run(args, &port);
+        assert!(o.status.success(), "{}", text(&o));
+    }
+    std::fs::write(&helper, [1]).unwrap();
+    let o = run(&["maintain", "--json"], &port);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let r: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let result = &r["result"];
+    assert_eq!(result["dependencies"][0]["state"], "modified");
+    assert_eq!(result["units"][0]["changes"], json!([]));
+    assert_eq!(result["units"][0]["comparison"]["matched"], 120);
+    assert_eq!(result["clean"], false);
+}
