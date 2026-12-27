@@ -259,6 +259,10 @@ Three things differ from Go. A Go string can hold any bytes, so the functions on
 twins. `EncodeRune` panics in Go if the buffer is too short, and here a caller has to prove that it isn't.
 And where Go saves a branch with a mask of all ones or none, the port has an `if`.
 
+The [Go path benchmark](bench/path) exercises a second standard library package.
+It compares all eight exported functions with Go 1.22.12, measures upstream statement
+coverage and checks an L2 port with Rattle. Its generated contract awaits human review.
+
 ## Why a lock, lint and mutants
 
 A proof is only as good as the claim it proves. Rattle's own skill for agents warns: "Never get

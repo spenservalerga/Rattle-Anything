@@ -9,6 +9,7 @@ on:
     paths: &paths
       - "src/**"
       - "examples/**"
+      - "bench/path/**"
       - "tests/proofs.sh"
       - "tests/writing.sh"
       - "tests/stress.sh"
@@ -114,6 +115,17 @@ jobs:
       - run: tests/proofs.sh target/release/rattle-anything ${{ matrix.part }}/4
       - if: matrix.part == 4
         run: tests/stress.sh target/release/rattle-anything
+      - name: Check all eight functions of Go path and measure coverage
+        if: matrix.part == 1
+        run: python3 bench/path/run.py --work "$RUNNER_TEMP/go-path"
+      - uses: actions/upload-artifact@v4
+        if: matrix.part == 1 && always()
+        with:
+          name: go-path
+          path: |
+            ${{ runner.temp }}/go-path/measurements.json
+            ${{ runner.temp }}/go-path/cover.out
+            ${{ runner.temp }}/go-path/gate.json
       - name: The installed toolchain is unchanged
         run: target/release/rattle-anything toolchain status
 
