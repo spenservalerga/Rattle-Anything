@@ -341,11 +341,12 @@ pub fn lock(
     // What an earlier lock accepted carries over, unless someone edited it since.
     let mut previous = project.manifest.lock.clone();
     let mut dropped = "";
-    if let Some(l) = &previous {
-        if !l.seal.is_empty() && seal(l)? != l.seal {
-            previous = None;
-            dropped = "The earlier lock was edited after the user made it, so nothing it accepted carries over.\n";
-        }
+    if let Some(l) = &previous
+        && !l.seal.is_empty()
+        && seal(l)? != l.seal
+    {
+        previous = None;
+        dropped = "The earlier lock was edited after the user made it, so nothing it accepted carries over.\n";
     }
     let first = project.manifest.unit.clone();
     let target = unit.unwrap_or(&first).to_string();

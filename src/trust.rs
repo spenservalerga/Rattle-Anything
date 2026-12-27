@@ -213,13 +213,13 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
                 let _ = writeln!(text, "  - `{}` is generic: {note}.", g.name);
             }
         }
-        if v.is_program() {
-            if let crate::shell::Proof::None(why) = crate::shell::proof(v) {
-                let _ = writeln!(
-                    text,
-                    "- That the program around `{name}` reads and prints right. It isn't proved: {why}."
-                );
-            }
+        if v.is_program()
+            && let crate::shell::Proof::None(why) = crate::shell::proof(v)
+        {
+            let _ = writeln!(
+                text,
+                "- That the program around `{name}` reads and prints right. It isn't proved: {why}."
+            );
         }
     }
     text.push_str(

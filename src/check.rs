@@ -686,20 +686,20 @@ pub fn diff(project: &Project, runner: &PortRunner) -> Result<Report> {
         let _ = writeln!(text, "... and {} more", c.mismatched - 10);
     }
     let mut ok = c.passed();
-    if c.passed() {
-        if let Some(s) = shell_check(project, runner)? {
-            let _ = writeln!(
-                text,
-                "through the built program (shell/{}): {}/{} match",
-                project.manifest.unit,
-                s.matched,
-                s.compared()
-            );
-            for d in &s.details {
-                let _ = writeln!(text, "{d}");
-            }
-            ok &= s.passed();
+    if c.passed()
+        && let Some(s) = shell_check(project, runner)?
+    {
+        let _ = writeln!(
+            text,
+            "through the built program (shell/{}): {}/{} match",
+            project.manifest.unit,
+            s.matched,
+            s.compared()
+        );
+        for d in &s.details {
+            let _ = writeln!(text, "{d}");
         }
+        ok &= s.passed();
     }
     if *runner == PortRunner::Preview {
         let _ = writeln!(

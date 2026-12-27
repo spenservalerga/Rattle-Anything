@@ -477,10 +477,10 @@ fn read_blocks(
         }
         // `/src/a.c:12`, or `/src/a.c:12 (discriminator 3)`
         let l = l.split(" (").next().unwrap_or(l);
-        if let Some((f, n)) = l.rsplit_once(':') {
-            if let Ok(n) = n.trim().parse() {
-                line = Some((f == file).then_some(n));
-            }
+        if let Some((f, n)) = l.rsplit_once(':')
+            && let Ok(n) = n.trim().parse()
+        {
+            line = Some((f == file).then_some(n));
         }
     }
     if let Some(starts) = starts {

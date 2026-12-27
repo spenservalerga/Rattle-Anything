@@ -299,13 +299,13 @@ impl Ty {
 
     /// Every enum in this type, once each, as (name, variant names).
     pub fn enums(&self, out: &mut Vec<(String, Vec<String>)>) {
-        if let Ty::Enum { name, variants } = self {
-            if !out.iter().any(|(n, _)| n == name) {
-                out.push((
-                    name.clone(),
-                    variants.iter().map(|v| v.name.clone()).collect(),
-                ));
-            }
+        if let Ty::Enum { name, variants } = self
+            && !out.iter().any(|(n, _)| n == name)
+        {
+            out.push((
+                name.clone(),
+                variants.iter().map(|v| v.name.clone()).collect(),
+            ));
         }
         for c in self.children() {
             c.enums(out);
@@ -2755,10 +2755,12 @@ fn ts_classes(source: &str, code: &str) -> Vec<(String, Vec<(String, String)>)> 
                     let member = source[start..i].trim();
                     let (decl, _) = strip(member);
                     let head = decl.split(['=', ':']).next().unwrap_or("");
-                    if !decl.starts_with("static") && !head.contains('(') && !decl.is_empty() {
-                        if let Some(f) = field(&decl) {
-                            fields.push(f);
-                        }
+                    if !decl.starts_with("static")
+                        && !head.contains('(')
+                        && !decl.is_empty()
+                        && let Some(f) = field(&decl)
+                    {
+                        fields.push(f);
                     }
                     start = i + 1;
                 }

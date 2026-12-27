@@ -85,12 +85,13 @@ pub fn source_ints(source: &str) -> Vec<i128> {
     while i < b.len() && out.len() < MAX_CONSTS {
         let c = b[i];
         if c == b'\'' && i + 2 < b.len() && b[i + 1] == b'\\' {
-            if let Some((n, end)) = char_escape(b, i + 2) {
-                if end < b.len() && b[end] == b'\'' {
-                    add(n, &mut out);
-                    i = end + 1;
-                    continue;
-                }
+            if let Some((n, end)) = char_escape(b, i + 2)
+                && end < b.len()
+                && b[end] == b'\''
+            {
+                add(n, &mut out);
+                i = end + 1;
+                continue;
             }
             i += 1;
             continue;
@@ -114,12 +115,12 @@ pub fn source_ints(source: &str) -> Vec<i128> {
                 while j < b.len() && b[j] == b' ' {
                     j += 1;
                 }
-                if j < b.len() && b[j].is_ascii_digit() {
-                    if let Some((sh, _)) = int_literal(b, j) {
-                        if sh < 64 {
-                            add(n << sh, &mut out);
-                        }
-                    }
+                if j < b.len()
+                    && b[j].is_ascii_digit()
+                    && let Some((sh, _)) = int_literal(b, j)
+                    && sh < 64
+                {
+                    add(n << sh, &mut out);
                 }
             }
             i = end;
@@ -336,10 +337,10 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             // A byte is often compared with a character.
             if *k == IntKind::U8 {
                 for w in &opts.words {
-                    if let [c] = w.as_bytes() {
-                        if !v.contains(&i128::from(*c)) {
-                            v.push(i128::from(*c));
-                        }
+                    if let [c] = w.as_bytes()
+                        && !v.contains(&i128::from(*c))
+                    {
+                        v.push(i128::from(*c));
                     }
                 }
             }
@@ -383,19 +384,19 @@ fn edge_values(ty: &Ty, opts: &Options) -> Vec<Value> {
             let mut v: Vec<char> = CHARS.to_vec();
             for w in &opts.words {
                 let mut chars = w.chars();
-                if let (Some(c), None) = (chars.next(), chars.next()) {
-                    if !v.contains(&c) {
-                        v.push(c);
-                    }
+                if let (Some(c), None) = (chars.next(), chars.next())
+                    && !v.contains(&c)
+                {
+                    v.push(c);
                 }
             }
             // A number the source names may be a code point it compares with.
             for c in &opts.consts {
                 for n in [*c, c - 1, c + 1] {
-                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32) {
-                        if !v.contains(&ch) {
-                            v.push(ch);
-                        }
+                    if let Some(ch) = u32::try_from(n).ok().and_then(char::from_u32)
+                        && !v.contains(&ch)
+                    {
+                        v.push(ch);
                     }
                 }
             }

@@ -645,39 +645,39 @@ fn c_funcs(text: &str) -> Vec<Func> {
         match b[i] {
             b'{' if depth == 0 => {
                 let head = code[stmt_start..i].trim_end();
-                if head.ends_with(')') {
-                    if let Some(open) = head.rfind('(') {
-                        let name: String = head[..open]
-                            .trim_end()
-                            .chars()
-                            .rev()
-                            .take_while(|c| c.is_alphanumeric() || *c == '_')
-                            .collect::<String>()
-                            .chars()
-                            .rev()
-                            .collect();
-                        let keyword = matches!(
-                            name.as_str(),
-                            "if" | "while" | "for" | "switch" | "return" | "sizeof"
-                        );
-                        if let (false, false, Some(close)) =
-                            (name.is_empty(), keyword, source::matching(&code, i))
-                        {
-                            out.push(Func {
-                                name,
-                                line: line_at(
-                                    text,
-                                    stmt_start
-                                        + (code[stmt_start..].len()
-                                            - code[stmt_start..].trim_start().len()),
-                                ),
-                                body: text[i..=close].to_string(),
-                                method: false,
-                            });
-                            i = close + 1;
-                            stmt_start = i;
-                            continue;
-                        }
+                if head.ends_with(')')
+                    && let Some(open) = head.rfind('(')
+                {
+                    let name: String = head[..open]
+                        .trim_end()
+                        .chars()
+                        .rev()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect();
+                    let keyword = matches!(
+                        name.as_str(),
+                        "if" | "while" | "for" | "switch" | "return" | "sizeof"
+                    );
+                    if let (false, false, Some(close)) =
+                        (name.is_empty(), keyword, source::matching(&code, i))
+                    {
+                        out.push(Func {
+                            name,
+                            line: line_at(
+                                text,
+                                stmt_start
+                                    + (code[stmt_start..].len()
+                                        - code[stmt_start..].trim_start().len()),
+                            ),
+                            body: text[i..=close].to_string(),
+                            method: false,
+                        });
+                        i = close + 1;
+                        stmt_start = i;
+                        continue;
                     }
                 }
                 depth += 1;

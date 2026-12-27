@@ -59,10 +59,10 @@ pub fn go_siblings(path: &Path, source: &str) -> Vec<(PathBuf, String)> {
         {
             continue;
         }
-        if let Ok(text) = std::fs::read_to_string(&p) {
-            if go_package(&text) == Some(package) {
-                out.push((p, text));
-            }
+        if let Ok(text) = std::fs::read_to_string(&p)
+            && go_package(&text) == Some(package)
+        {
+            out.push((p, text));
         }
     }
     out.sort();
@@ -261,10 +261,10 @@ fn package_files(dir: &Path, skip: &Path) -> Vec<PathBuf> {
                     continue;
                 }
                 walk(&p, root, skip, out);
-            } else if p.is_file() {
-                if let Ok(r) = p.strip_prefix(root) {
-                    out.push(r.to_path_buf());
-                }
+            } else if p.is_file()
+                && let Ok(r) = p.strip_prefix(root)
+            {
+                out.push(r.to_path_buf());
             }
         }
     }

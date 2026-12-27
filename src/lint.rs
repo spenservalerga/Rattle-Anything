@@ -281,10 +281,10 @@ fn defined_name(line: &str) -> Option<String> {
         rest = rest.strip_prefix(p).unwrap_or(rest);
         rest = rest.strip_prefix("pub ").unwrap_or(rest);
     }
-    if let Some(alias) = rest.rsplit_once(" as ") {
-        if rest.starts_with("from ") || rest.starts_with("use ") {
-            return Some(alias.1.trim().to_string());
-        }
+    if let Some(alias) = rest.rsplit_once(" as ")
+        && (rest.starts_with("from ") || rest.starts_with("use "))
+    {
+        return Some(alias.1.trim().to_string());
     }
     if rest.starts_with("from ") || rest.starts_with("use ") || rest.starts_with("mod ") {
         return None;

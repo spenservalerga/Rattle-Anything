@@ -59,8 +59,9 @@ can be proved, and the easiest way for an agent to get a proof to pass is to pro
 
 ## Try it
 
-You need Rust (for previews and Rust originals). Python is used by the selftest; Node.js
-22.7+ handles TypeScript originals, `cc` C originals and `go` Go originals.
+Use Rust 1.88 or newer to build the CLI. Previews and Rust originals also need Rust.
+The selftest uses Python. Node.js 22.7+ handles TypeScript originals, `cc` C originals
+and `go` Go originals.
 
 ```sh
 cargo install rattle-anything-cli
@@ -628,10 +629,9 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 Version 0.10. What has been run:
 
-- The CLI, all of its checks, and its unit and integration tests (186), on Linux with Rust
-  1.97, Python 3.13 and Node 22. CI runs them and the selftest on every push, and gates eight of the shipped
-  examples (`larger`, the Game of Life, UTF-8, the QR code maker, the prime counter, the two ships and `wc`) with the preview runner,
-  where every step but proofs must pass.
+- CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
+  on stable Rust. The preview tests cover eleven example ports and require every step
+  that can run without Rattle to pass.
 - `stress`, on all example ports but the two with `std::simd`: no difference between the compilers, on over 150,000 inputs,
   and no stack that grows. It does find a mistake in Rattle's compiler that its threat model lists, and the size that
   kills [a proved port that calls itself](examples/README.md#proved-and-it-still-dies).
