@@ -35,7 +35,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Allow bubblewrap to set up user namespaces on this disposable Ubuntu runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor
+          # Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor.
+          # Grant this to the packaged executable only. Keep the host sysctl intact.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          fi
       - run: cargo build --locked
       - run: RA_TEST_TOOLS="$(rustc --print sysroot)" bash security/test_sandbox.sh target/debug/rattle-anything
 
