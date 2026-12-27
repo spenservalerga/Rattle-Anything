@@ -1,12 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-27)
 
-- `contract track` selects additional files for review, locks, signatures and saved
-  checks. Use `--auto` to scan local packages and `--include FILE` for other inputs.
-  Existing locks retain their original scope.
-- `maintain` replays the same inputs after an upstream change and can stage
-  proposed recordings without touching the lock or the existing recordings.
+### Added
+
+- `contract track DIR --auto` includes local source files and manifests in contract
+  review, locks and signatures. Use `--include FILE` for additional inputs. Review
+  shows added, changed and removed files. Changes invalidate saved evidence.
+- `maintain DIR --output NEW_DIR` replays recorded inputs against the current
+  original and a preview of the port. It stages proposed recordings and a JSON
+  report for review, leaving the existing recordings and lock untouched.
+- `gate DIR --junit FILE` writes a JUnit XML report for CI, including setup errors.
+  It works alongside JSON output and preserves the gate's exit status.
+
+### Benchmarks
+
+- The [Go path benchmark](https://github.com/spenservalerga/Rattle-Anything/tree/v0.11.0/bench/path)
+  covers all eight exported functions in Go 1.22.12. Rattle checked termination and
+  panic safety. The port matched Go on 1,018 recorded and 800 held-out inputs.
+  These comparisons sample behavior. The benchmark leaves the contract unlocked.
+- The [proof benchmark](https://github.com/spenservalerga/Rattle-Anything/tree/v0.11.0/bench/prove)
+  now has 20 tasks and can compare multiple writers. In an offline pilot, two
+  Qwen2.5-Coder models each attempted the four new tasks once. Neither proved any.
+
+### Upgrading
+
+Rerun checks after upgrading. Saved results are tied to the CLI version.
+Existing locks keep their original scope. To include dependencies, run
+`contract track`, review the selection and approve the updated contract yourself.
+Run the full gate again after approval.
 
 ## 0.10.1 (2026-12-27)
 
