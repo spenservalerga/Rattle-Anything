@@ -871,6 +871,9 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             junit,
         } => {
             let strict = policy.strict;
+            if strict {
+                evidence::check_outputs(&dir, policy.bundle.as_deref(), junit.as_deref())?;
+            }
             let result = (|| {
                 let p = Project::load(&dir)?;
                 let r = PortRunner::parse(&runner, &p)?;

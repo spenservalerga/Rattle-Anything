@@ -110,7 +110,7 @@ rattle-anything evidence port first.json second.json --head "$LATEST" \
   --signers "$HOME/approvers" --report-signers "$HOME/verifiers"
 ```
 
-Use a fresh output path for every strict JUnit report as well.
+Use distinct fresh paths outside fingerprinted inputs for both the bundle and strict JUnit report. For example, keep both in a separate audit directory.
 The two trust lists accept bare public keys or OpenSSH allowed-signers entries.
 The contract namespace is rattle-anything and the report namespace is
 rattle-anything-evidence. Keep previous public keys available for historical

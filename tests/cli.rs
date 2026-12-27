@@ -3671,3 +3671,53 @@ fn strict_gate_rejects_unsigned_untrusted_and_preview_without_exporting() {
     assert!(!out.status.success());
     assert_eq!(std::fs::read_to_string(bundle).unwrap(), "prior evidence");
 }
+
+#[test]
+fn strict_outputs_cannot_invalidate_the_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = tmp.path().join("port");
+    std::fs::create_dir_all(port.join("proofs/nested")).unwrap();
+    let rejected = |path: &str| {
+        for option in ["--junit", "--bundle"] {
+            let mut cmd = bin();
+            cmd.current_dir(&port)
+                .args(["gate", "--strict", option, path]);
+            if option == "--bundle" {
+                cmd.args(["--report-key", "absent"]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                !out.status.success() && text(&out).contains("would change the snapshot"),
+                "{}",
+                text(&out)
+            );
+            assert!(!port.join(path).exists());
+        }
+    };
+    rejected("proofs/nested/audit.json");
+    rejected("proofs/../proofs/run.json");
+    rejected(".bazelrc");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(port.join("proofs"), tmp.path().join("alias")).unwrap();
+        rejected("../alias/report.xml");
+        std::fs::create_dir(tmp.path().join("external")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("external"), port.join("proofs/link")).unwrap();
+        rejected("../external/run.json");
+    }
+    let out = run(
+        &[
+            "gate",
+            "--strict",
+            "--bundle",
+            "audit",
+            "--report-key",
+            "absent",
+            "--junit",
+            "./audit",
+        ],
+        &port,
+    );
+    assert!(!out.status.success() && text(&out).contains("must be distinct"));
+    assert!(!port.join("audit").exists());
+}
