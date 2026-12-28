@@ -31,6 +31,7 @@ mod program;
 mod project;
 mod prove;
 mod reach;
+mod relation;
 mod resources;
 mod review;
 mod runner;
@@ -83,6 +84,8 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
+    /// Prove that the second function reverses the first over an entire input domain.
+    Roundtrip(relation::Options),
     /// Plan or execute an inventory of Rattle ports, host tests and verification gaps.
     VerifyProject(portfolio::Options),
     /// Rank a repository's functions by readiness for Rattle, with a starting level for each.
@@ -594,6 +597,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
+        Cmd::Roundtrip(opts) => relation::prove(opts)?,
         Cmd::VerifyProject(opts) => portfolio::verify(opts)?,
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
         Cmd::ProgramHarness {

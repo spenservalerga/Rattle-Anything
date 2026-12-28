@@ -118,6 +118,16 @@ port_larger() {
   "$tool" bridge --refresh "$port"
   "$tool" mutate "$port" --runner rattle --proofs | tee "$work/mutate.log"
   grep -q '^same .*`<` → `<=`: missed by cases, STILL PROVES$' "$work/mutate.log" || fail "mutate refuses a change that changes nothing"
+  # Independent, unsigned theorems in the same Rattle workspace.
+  rel="$port/relations"
+  mkdir -p "$rel/src" "$rel/proofs"
+  cp "$(dirname "$0")/relations/lib.rt" "$rel/src/lib.rt"
+  cp "$(dirname "$0")/relations/Lib.antt" "$rel/proofs/Lib.antt"
+  "$tool" roundtrip "$rel" encode decode
+  "$tool" roundtrip "$rel" keep keep --domain bytes
+  if "$tool" roundtrip "$rel" encode wrong > "$work/wrong-relation.log" 2>&1; then fail "wrong inverse accepted"; fi
+  grep -q "goal returns" "$work/wrong-relation.log" || fail "wrong inverse failed for an unrelated reason"
+  cmp "$rel/src/lib.rt" "$(dirname "$0")/relations/lib.rt"
   # Exercise a separately compiled module in this disposable copy only.
   sed -i '/^#!\[targets/a mod helper;' "$port/src/lib.rt"
   sed -i '/^    if x < y/i\    let _ = helper::bump(x);' "$port/src/lib.rt"

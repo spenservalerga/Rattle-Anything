@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.0 (2026-12-28)
+
+- Add `roundtrip` to check a total composition in an isolated Rattle package. Preview the generated theorem with `--show` and inspect the input digest in JSON.
+
 ## 0.17.0 (2026-12-28)
 
 - Follow direct calls across source modules during mutation testing. Focus on a single file with `--file` and inspect per-file mutation results in JSON.
