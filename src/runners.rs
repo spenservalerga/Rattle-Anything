@@ -404,15 +404,11 @@ pub fn shell_binary(project: &Project, runner: &PortRunner) -> Result<Option<Pat
         PortRunner::Cmd(_) => Ok(None),
         PortRunner::Rattle => {
             let target = format!("//shell/{name}:{name}");
-            let out = Command::new("bazel")
-                .args(["build", &target])
-                .current_dir(&project.dir)
-                .output()
-                .context("running bazel")?;
-            if !out.status.success() {
+            let (ok, log) = crate::resources::run_bazel(&project.dir, "build", &target)?;
+            if !ok {
                 bail!(
-                    "`bazel build {target}` failed:\n{}",
-                    crate::runner::tail(&String::from_utf8_lossy(&out.stderr), 60)
+                    "'bazel build {target}' failed:\n{}",
+                    crate::runner::tail(&log, 60)
                 );
             }
             let bin = project.dir.join("bazel-bin/shell").join(&name).join(&name);
@@ -636,23 +632,14 @@ pub fn bazel_build(dir: &Path, label: &str) -> Result<(bool, String)> {
 }
 
 pub fn bazel(dir: &Path, verb: &str, label: &str) -> Result<(bool, String)> {
-    // `.bazelrc` puts the proved library there. Bazel's own output is kept for the report, so the wait has no other sign.
-    if cache_dir().is_some_and(|c| !c.join("bazel").exists()) {
+    if crate::resources::mode() != Some(crate::resources::Mode::Local)
+        && cache_dir().is_some_and(|c| !c.join("bazel").exists())
+    {
         eprintln!(
-            "This first build also proves Rattle's standard library: once per compiler, it takes minutes."
+            "A cold build also proves Rattle's standard library. Use --progress to follow Bazel."
         );
     }
-    let out = Command::new("bazel")
-        .args([verb, label])
-        .current_dir(workspace(dir).0)
-        .output()
-        .context("running bazel")?;
-    let log = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok((out.status.success(), log))
+    crate::resources::run_bazel(&workspace(dir).0, verb, label)
 }
 
 pub fn needs_bazel() -> Result<()> {

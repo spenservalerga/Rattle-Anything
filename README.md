@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.14.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.15.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -529,6 +529,22 @@ the parts that matter.
 
 Every command takes `--json`.
 
+### CI storage and build progress
+
+A single-project runner can keep Bazel's workspace cache without making a second copy of the proved standard library.
+
+```sh
+rattle-anything doctor --ci --cache-mode local
+rattle-anything bridge --refresh my-port --cache-mode local
+rattle-anything gate my-port --runner rattle --cache-mode local --progress --json > gate.json
+```
+
+The optional CI preflight exits unsuccessfully if the proof toolchain is unavailable or estimated cold build space is missing or unknown. It checks the usual Bazel output location and the shared cache filesystem. Check custom Bazel output locations separately. Budget about 10 GiB free for one local workspace, or 16 GiB with a shared cache, including roughly 7 GiB for cached objects. These are conservative estimates for the pinned toolchain. Ordinary `doctor` still supports preview-only setups. Warm builds can need considerably less space.
+
+Bridge and refresh default to shared storage. A gate without an override follows the generated workspace configuration. Explicit `--cache-mode local` or `--cache-mode shared` on the gate overrides it for that invocation. Progress streams Bazel diagnostics and elapsed seconds to stderr. Only enable it in logs where build paths and diagnostic details are appropriate.
+
+`cache status` reports the shared Bazel entry count and bytes. `cache clean` previews deletion. Stop all builds and confirm the path points to your private cache before using `cache clean --apply`. It removes generated action and content records only. Workspace outputs, compiler installs and the unproved library cache are separate. Use Bazel's own clean command in a workspace to reclaim its local outputs.
+
 ### Verification reports in CI
 
 ```sh
@@ -733,7 +749,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.14.1. What has been run:
+Version 0.15.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

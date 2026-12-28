@@ -787,7 +787,9 @@ fn bazelrc(home: &Path) -> String {
         "# Rattle's options for builds outside its repository, such as its toolchain path.\ntry-import {}/rattle/user.bazelrc\n",
         home.display()
     );
-    if let Some(cache) = crate::runners::cache_dir() {
+    if let Some(cache) = crate::runners::cache_dir()
+        .filter(|_| crate::resources::mode() != Some(crate::resources::Mode::Local))
+    {
         // Proving the standard library takes minutes, and every port's build needs it. Bazel's
         // disk cache shares those results between ports, keyed by every input, as its own
         // cache does within one.

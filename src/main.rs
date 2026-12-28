@@ -30,6 +30,7 @@ mod program;
 mod project;
 mod prove;
 mod reach;
+mod resources;
 mod review;
 mod runner;
 mod runners;
@@ -68,6 +69,12 @@ struct Cli {
     /// Print JSON in place of text.
     #[arg(long, global = true)]
     json: bool,
+    /// Use Bazel's local workspace only or share the disk cache between ports.
+    #[arg(long, value_enum, global = true)]
+    cache_mode: Option<resources::Mode>,
+    /// Stream Bazel progress with elapsed seconds to stderr.
+    #[arg(long, global = true)]
+    progress: bool,
     #[command(subcommand)]
     command: Cmd,
 }
@@ -399,7 +406,17 @@ enum Cmd {
         program: Vec<String>,
     },
     /// Check the tools for recording, previews and Rattle builds.
-    Doctor { dir: Option<PathBuf> },
+    Doctor {
+        dir: Option<PathBuf>,
+        /// Require a proof-ready toolchain and estimated cold build space.
+        #[arg(long)]
+        ci: bool,
+    },
+    /// Inspect the shared Bazel disk cache or remove its generated entries.
+    Cache {
+        #[command(subcommand)]
+        command: CacheCmd,
+    },
     /// Docs on each concept: ladder, loop, wire, clauses, runners, gate, rules, proofs, writing, python, typescript, rust, c, go.
     Explain { topic: Option<String> },
     /// Check that the checks catch planted wrong ports (needs Python and rustc).
@@ -534,9 +551,22 @@ enum ContractCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum CacheCmd {
+    /// Report stored bytes and free space.
+    Status,
+    /// Preview removals. Only use on an idle, trusted, private cache.
+    Clean {
+        /// Remove shared Bazel action and content entries.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
 fn main() {
     let cli = Cli::parse();
     let json = cli.json;
+    resources::configure(cli.cache_mode, cli.progress);
     match run(cli) {
         Ok(Some(report)) => {
             if json {
@@ -926,7 +956,15 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             new::run(Path::new(&program[0]), &program[1..], release)?;
             return Ok(None);
         }
-        Cmd::Doctor { dir } => doctor::doctor(dir.as_deref()),
+        Cmd::Doctor { dir, ci } => {
+            let mut report = doctor::doctor(dir.as_deref());
+            resources::inspect(&mut report, ci);
+            report
+        }
+        Cmd::Cache { command } => match command {
+            CacheCmd::Status => resources::cache(false, false)?,
+            CacheCmd::Clean { apply } => resources::cache(true, apply)?,
+        },
         Cmd::Explain { topic } => {
             let text = match topic {
                 Some(t) => match explain::explain(&t) {

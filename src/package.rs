@@ -191,7 +191,7 @@ pub fn build_go_in_module(
     // Always runs: Go's own cache knows whether any file of the package changed.
     run_compiler(
         Command::new("go")
-            .args(["build", "-overlay"])
+            .args(["build", "-buildvcs=false", "-overlay"])
             .arg(&list)
             .arg("-o")
             .arg(&bin)
