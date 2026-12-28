@@ -58,9 +58,38 @@ check() {
   gate "$work/right.log" 0
   grep -q '^pass  proofs .* checked every proof, with no axioms' "$work/right.log" || fail "the gate doesn't say that it checked the proofs"
 
+  if [ "$1" = larger-rt ]; then
+    # Only the temporary copy of the already locked test fixture. No production keys.
+    git init -q "$work/examples"
+    ssh-keygen -q -t ed25519 -N '' -f "$work/fixture"
+    ssh-keygen -q -t ed25519 -N '' -f "$work/reporter"
+    "$tool" contract sign "$port" --key "$work/fixture"
+    strict() {
+      "$tool" gate "$port" --runner rattle --strict --signers "$work/fixture.pub" \
+        --report-key "$work/reporter" "$@"
+    }
+    verify() {
+      "$tool" evidence "$port" --signers "$work/fixture.pub" --report-signers "$work/reporter.pub" "$@"
+    }
+    strict --bundle "$work/first"
+    head1=$(sha256sum "$work/first" | cut -d' ' -f1)
+    verify --head "$head1" "$work/first"
+    strict --previous "$head1" --bundle "$work/second"
+    head2=$(sha256sum "$work/second" | cut -d' ' -f1)
+    verify --head "$head2" "$work/first" "$work/second"
+    if verify --head "$head2" "$work/first"; then fail "truncated history accepted"; fi
+    if verify --head "$head2" "$work/second"; then fail "missing predecessor accepted"; fi
+    sed 's/"requested_held_out":100/"requested_held_out":1/' "$work/first" > "$work/edited"
+    edited=$(sha256sum "$work/edited" | cut -d' ' -f1)
+    if verify --head "$edited" "$work/edited"; then fail "edited report accepted"; fi
+  fi
+
   echo "== $1 with a bug: its proof is refused"
   sed -i "$2" "$port/src/lib.rt"
   ! cmp -s "$port/src/lib.rt" "$examples/ports/$1/src/lib.rt" || fail "the bug wasn't planted: has the example changed?"
+  if [ "$1" = larger-rt ] && verify --head "$head2" "$work/first" "$work/second"; then
+    fail "stale evidence accepted"
+  fi
   gate "$work/wrong.log" 1
   grep -q '^FAIL  proofs' "$work/wrong.log" || fail "the gate didn't refuse the proof"
   # Not for another reason, such as a build that broke.

@@ -6,9 +6,9 @@
 //! was downloaded from doesn't matter. Proofs are still checked on this machine, by Rattle.
 
 use crate::check::Report;
+use crate::checksum::file as sha256;
 use anyhow::{Context, Result, bail};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -367,14 +367,6 @@ fn output(c: &mut Command) -> Result<String> {
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-fn sha256(path: &Path) -> Result<String> {
-    let mut file =
-        std::fs::File::open(path).with_context(|| format!("can't read {}", path.display()))?;
-    let mut d = Sha256::new();
-    std::io::copy(&mut file, &mut d)?;
-    Ok(d.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(all(test, unix))]

@@ -3609,3 +3609,115 @@ fn sandbox_refuses_links_before_starting_a_child() {
         .unwrap();
     assert!(!out.status.success() && text(&out).contains("links and special files"));
 }
+
+#[test]
+fn strict_gate_rejects_unsigned_untrusted_and_preview_without_exporting() {
+    if Command::new("ssh-keygen").arg("-?").output().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(&tmp.path().join("repo"));
+    std::fs::create_dir(tmp.path().join("repo/.git")).unwrap();
+    let signer = ssh_key(tmp.path(), "fixture");
+    let reporter = ssh_key(tmp.path(), "reporter");
+    let bundle = tmp.path().join("bundle");
+    let run_strict = |keys: Option<&Path>, why: &str| {
+        let mut cmd = bin();
+        cmd.current_dir(&port)
+            .env_remove("RATTLE_ANYTHING_SIGNERS")
+            .args(["gate", "--strict", "--runner", "preview", "--bundle"])
+            .arg(&bundle)
+            .arg("--report-key")
+            .arg(&reporter);
+        if let Some(file) = keys {
+            cmd.arg("--signers").arg(file);
+        }
+        let result = cmd.output().unwrap();
+        assert!(
+            !result.status.success() && text(&result).contains(why),
+            "{}",
+            text(&result)
+        );
+        assert!(!bundle.exists());
+    };
+    run_strict(None, "requires --signers");
+    let keys = signer.with_extension("pub");
+    run_strict(Some(&keys), "Not signed");
+    assert!(
+        run(
+            &["contract", "sign", ".", "--key", signer.to_str().unwrap()],
+            &port
+        )
+        .status
+        .success()
+    );
+    run_strict(Some(&reporter.with_extension("pub")), "isn't among");
+    run_strict(Some(&keys), "requires --runner rattle");
+    let out = run(
+        &["gate", "--bundle", "oops", "--report-key", "missing"],
+        &port,
+    );
+    assert!(!out.status.success() && text(&out).contains("--strict"));
+    assert!(!port.join("oops").exists());
+
+    std::fs::write(&bundle, "prior evidence").unwrap();
+    let out = bin()
+        .current_dir(&port)
+        .env_remove("RATTLE_ANYTHING_SIGNERS")
+        .args(["gate", "--strict", "--junit"])
+        .arg(&bundle)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read_to_string(bundle).unwrap(), "prior evidence");
+}
+
+#[test]
+fn strict_outputs_cannot_invalidate_the_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = tmp.path().join("port");
+    std::fs::create_dir_all(port.join("proofs/nested")).unwrap();
+    let rejected = |path: &str| {
+        for option in ["--junit", "--bundle"] {
+            let mut cmd = bin();
+            cmd.current_dir(&port)
+                .args(["gate", "--strict", option, path]);
+            if option == "--bundle" {
+                cmd.args(["--report-key", "absent"]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                !out.status.success() && text(&out).contains("would change the snapshot"),
+                "{}",
+                text(&out)
+            );
+            assert!(!port.join(path).exists());
+        }
+    };
+    rejected("proofs/nested/audit.json");
+    rejected("proofs/../proofs/run.json");
+    rejected(".bazelrc");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(port.join("proofs"), tmp.path().join("alias")).unwrap();
+        rejected("../alias/report.xml");
+        std::fs::create_dir(tmp.path().join("external")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("external"), port.join("proofs/link")).unwrap();
+        rejected("../external/run.json");
+    }
+    let out = run(
+        &[
+            "gate",
+            "--strict",
+            "--bundle",
+            "audit",
+            "--report-key",
+            "absent",
+            "--junit",
+            "./audit",
+        ],
+        &port,
+    );
+    assert!(!out.status.success() && text(&out).contains("must be distinct"));
+    assert!(!port.join("audit").exists());
+}
