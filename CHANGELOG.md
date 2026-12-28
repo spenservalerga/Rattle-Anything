@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.0 (2026-12-28)
+
+- Follow direct calls across source modules during mutation testing. Focus on a single file with `--file` and inspect per-file mutation results in JSON.
+
 ## 0.16.0 (2026-12-28)
 
 - Add `verify-project` with a plan preview, explicit execution, per-port minimum levels, test-only results, declared gaps and JSON output. Strict runs require every listed component to pass its signed Rattle gate.

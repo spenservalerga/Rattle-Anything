@@ -281,6 +281,9 @@ enum Cmd {
         runner: String,
         #[arg(long, default_value_t = 12)]
         max: usize,
+        /// Restrict sites to a reachable source file, for example src/rules.rt.
+        #[arg(long)]
+        file: Option<String>,
         /// Also build each mutant with Rattle: at L3 it must fail to prove.
         #[arg(long)]
         proofs: bool,
@@ -841,6 +844,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             }
         },
         Cmd::Mutate {
+            file,
             dir,
             runner,
             max,
@@ -851,7 +855,7 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             let r = PortRunner::parse(&runner, &p)?;
             let looks = Default::default();
             check::each_unit(&p, unit.as_deref(), |v| {
-                mutate::run(v, &r, max, proofs, &looks)
+                mutate::run(v, &r, max, proofs, &looks, file.as_deref())
             })?
         }
         Cmd::Improve {

@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.16.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.17.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -509,7 +509,7 @@ the parts that matter.
 | `contract review [DIR] [--unit U]` | The contract in plain words, to read before you lock it: what it promises, the original's answers to a few inputs, and wrong answers it would still accept. |
 | `contract show\|lock\|check [DIR]` | Shows, locks or checks the contract. |
 | `contract sign [DIR] --key KEY` | Signs the lock with your SSH key. `--print` and `--signature FILE` are for a key on another device. |
-| `mutate [DIR] [--proofs] [--unit U]` | Plants bugs in each ported function and what it calls in `src/lib.rt`, each of which must be caught. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
+| `mutate [DIR] [--proofs] [--unit U] [--file src/rules.rt]` | Plants bugs in a function and direct helpers across declared source modules. Reports sites, samples and detections per file. One that still proves a contract fixing a total function's result is marked `same`: it computes the same function. |
 | `evidence DIR FILE... --head SHA256 --signers FILE --report-signers FILE` | Checks the [signed history and current snapshot](SECURITY.md). |
 | `gate [DIR] [--strict] [--signers FILE] [--junit FILE]` | Decides whether the port is done. Strict mode requires a trusted signed lock and Rattle. Use `--bundle FILE --report-key KEY` to sign a passing strict report. |
 | `stress [DIR] [--cases N] [--inputs FILE] [--unit U] [--runner R]` | What the proofs leave out: inputs on which Rattle's build of the port and rustc's differ, and the size of argument at which the port runs out of stack. |
@@ -529,6 +529,10 @@ the parts that matter.
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Mutation coverage across modules
+
+Use `mutate DIR --file src/rules.rt --proofs --runner rattle --json` to focus on a helper file. Omit --file to sample across reachable files. Discovery follows direct free-function calls and ordinary module paths including self, super and crate. It looks for a unique .rs or .rt file or mod file for each declared module. Aliases, method dispatch, macros, inline modules and unusual path syntax can hide calls. The counts describe mutation sites found by this scan. They do not measure executed lines. Each change is isolated in a copy. A sampled site may fail to compile or survive because the change has the same behavior.
 
 ### Verify multiple ports in one checkout
 
@@ -769,7 +773,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.16.0. What has been run:
+Version 0.17.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step
