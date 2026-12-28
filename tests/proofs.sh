@@ -128,6 +128,10 @@ port_larger() {
   if "$tool" roundtrip "$rel" encode wrong > "$work/wrong-relation.log" 2>&1; then fail "wrong inverse accepted"; fi
   grep -q "goal returns" "$work/wrong-relation.log" || fail "wrong inverse failed for an unrelated reason"
   cmp "$rel/src/lib.rt" "$(dirname "$0")/relations/lib.rt"
+  "$tool" equivalent "$rel" encode decode
+  if "$tool" equivalent "$rel" encode wrong > "$work/unequal.log" 2>&1; then fail "unequal functions accepted"; fi
+  grep -q "goal returns" "$work/unequal.log" || fail "unequal functions failed for an unrelated reason"
+  bash "$(dirname "$0")/relations/cross.sh" "$tool" "$work"
   # Exercise a separately compiled module in this disposable copy only.
   sed -i '/^#!\[targets/a mod helper;' "$port/src/lib.rt"
   sed -i '/^    if x < y/i\    let _ = helper::bump(x);' "$port/src/lib.rt"
