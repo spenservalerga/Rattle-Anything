@@ -15,11 +15,13 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
+use std::path::Path;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Mutant {
+    pub file: String,
     /// The function it is in: the unit, or one that the unit calls.
     pub function: String,
     pub at: usize,
@@ -54,44 +56,152 @@ const SWAPS: &[(&str, &str)] = &[
     (".checked_sub(", ".checked_add("),
 ];
 
-/// Mutation sites in `unit` and in the free functions of the same file that it calls, directly or not:
-/// a unit may leave all of its work to them.
-pub fn mutants(src: &str, units: &[String]) -> Vec<Mutant> {
-    let code = mask(src);
-    let mut names = units.to_vec();
-    let mut starts = Vec::new();
-    let mut out = Vec::new();
-    let mut k = 0;
-    while k < names.len() {
-        let name = names[k].clone();
-        k += 1;
+#[derive(Default, Serialize)]
+struct Coverage {
+    sites: usize,
+    sampled: usize,
+    compiled: usize,
+    caught_by_cases: usize,
+    refused_by_proof: usize,
+}
+
+struct Tree {
+    sources: BTreeMap<String, String>,
+    coverage: BTreeMap<String, Coverage>,
+    mutations: Vec<Mutant>,
+}
+
+// Follow ordinary module declarations only. A name from source never becomes a path
+// until every component has been checked. Nothing outside src can be selected.
+fn module_file(dir: &Path, module: &[String], root: &str) -> Option<String> {
+    if module.is_empty() {
+        return Some(root.to_string());
+    }
+    let mut current = root.to_string();
+    let mut prefix = String::from("src");
+    for part in module {
+        if part.is_empty() || !part.bytes().all(is_ident_byte) {
+            return None;
+        }
+        let code = mask(&std::fs::read_to_string(dir.join(&current)).ok()?);
+        let declared = code.split(';').any(|s| {
+            let mut words = s.split_whitespace().rev();
+            words.next() == Some(part.as_str()) && words.next() == Some("mod")
+        });
+        if !declared {
+            return None;
+        }
+        prefix.push('/');
+        prefix.push_str(part);
+        if dir.join(&prefix).is_symlink() {
+            return None;
+        }
+        let choices = [
+            format!("{prefix}.rt"),
+            format!("{prefix}.rs"),
+            format!("{prefix}/mod.rt"),
+            format!("{prefix}/mod.rs"),
+        ];
+        let mut matches = choices
+            .into_iter()
+            .filter(|file| dir.join(file).symlink_metadata().is_ok_and(|m| m.is_file()));
+        current = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+    }
+    Some(current)
+}
+
+fn walk(dir: &Path, root: &str, original: &str, units: &[String]) -> Result<Tree> {
+    let mut tree = Tree {
+        sources: BTreeMap::from([(root.to_owned(), original.to_owned())]),
+        coverage: BTreeMap::new(),
+        mutations: vec![],
+    };
+    let mut queue: Vec<_> = units
+        .iter()
+        .map(|name| (Vec::<String>::new(), name.clone()))
+        .collect();
+    let mut visited = HashSet::new();
+    let mut files = BTreeMap::new();
+    while let Some((module, name)) = queue.pop() {
+        if !visited.insert((module.clone(), name.clone())) {
+            continue;
+        }
+        let Some(file) = files
+            .entry(module.clone())
+            .or_insert_with(|| module_file(dir, &module, root))
+            .clone()
+        else {
+            continue;
+        };
+        if !tree.sources.contains_key(&file) {
+            tree.sources
+                .insert(file.clone(), std::fs::read_to_string(dir.join(&file))?);
+        }
+        let src = &tree.sources[&file];
         let Ok(f) = source::find_unit(src, &name) else {
             continue;
         };
-        if starts.contains(&f.fn_start) {
-            continue;
-        }
-        starts.push(f.fn_start);
+        let code = mask(src);
         let (lo, hi) = (f.body_open + 1, f.body_close);
-        out.extend(sites(src, &code, &name, lo, hi));
-        names.extend(calls(&code, lo, hi));
+        let mut changes = sites(src, &code, &name, lo, hi);
+        for m in &mut changes {
+            m.file = file.clone();
+        }
+        tree.coverage.entry(file).or_default().sites += changes.len();
+        tree.mutations.extend(changes);
+        for call in calls(&code, lo, hi) {
+            let mut path = module.clone();
+            let mut parts: Vec<_> = call.split("::").collect();
+            let Some(target) = parts.pop() else { continue };
+            for part in parts {
+                match part {
+                    "self" => {}
+                    "crate" => path.clear(),
+                    "super" => {
+                        path.pop();
+                    }
+                    child => path.push(child.to_owned()),
+                }
+            }
+            queue.push((path, target.to_owned()));
+        }
     }
-    out.sort_by_key(|m| m.at);
-    out
+    tree.mutations
+        .sort_by(|a, b| (&a.file, a.at).cmp(&(&b.file, b.at)));
+    Ok(tree)
 }
 
-/// The free functions that the code from `lo` to `hi` calls as `f(..)`, without those of other modules
-/// and methods.
+#[cfg(test)]
+fn mutants(src: &str, units: &[String]) -> Vec<Mutant> {
+    walk(Path::new("."), "src/lib.rt", src, units)
+        .unwrap()
+        .mutations
+}
+
+/// Direct calls, including ordinary qualified paths. Skip method dispatch and proof-only code.
 fn calls(code: &str, lo: usize, hi: usize) -> Vec<String> {
     let b = code.as_bytes();
     let mut out = Vec::new();
+    let skip = ghost_ranges(code, lo, hi);
     for open in (lo..hi).filter(|i| b[*i] == b'(') {
-        let mut start = open;
-        while start > lo && is_ident_byte(b[start - 1]) {
+        if skip.iter().any(|&(a, z)| a <= open && open < z) {
+            continue;
+        }
+        let mut end = open;
+        while end > lo && b[end - 1].is_ascii_whitespace() {
+            end -= 1
+        }
+        let mut start = end;
+        while start > lo && (is_ident_byte(b[start - 1]) || b[start - 1] == b':') {
             start -= 1;
         }
-        if start < open && !code[lo..start].ends_with(['.', ':']) {
-            out.push(code[start..open].to_string());
+        let call = &code[start..end];
+        if !call.is_empty() && !call.starts_with(':') && !code[lo..start].trim_end().ends_with('.')
+        {
+            out.push(call.to_owned());
         }
     }
     out
@@ -112,6 +222,7 @@ fn sites(src: &str, code: &str, function: &str, lo: usize, hi: usize) -> Vec<Mut
                 continue;
             }
             out.push(Mutant {
+                file: String::new(),
                 function: function.into(),
                 at,
                 line: line(at),
@@ -134,6 +245,7 @@ fn sites(src: &str, code: &str, function: &str, lo: usize, hi: usize) -> Vec<Mut
                 if word == "true" || word == "false" {
                     let to = if word == "true" { "false" } else { "true" };
                     out.push(Mutant {
+                        file: String::new(),
                         function: function.into(),
                         at: i,
                         line: line(i),
@@ -143,6 +255,7 @@ fn sites(src: &str, code: &str, function: &str, lo: usize, hi: usize) -> Vec<Mut
                 } else if word.chars().all(|c| c.is_ascii_digit()) && word.len() < 10 {
                     let n: u64 = word.parse().unwrap_or(0);
                     out.push(Mutant {
+                        file: String::new(),
                         function: function.into(),
                         at: i,
                         line: line(i),
@@ -267,6 +380,7 @@ pub fn run(
     max: usize,
     proofs: bool,
     looks: &Cell<Option<bool>>,
+    focus: Option<&str>,
 ) -> Result<Report> {
     let root = project.port_root()?;
     let original = std::fs::read_to_string(&root)?;
@@ -276,7 +390,23 @@ pub fn run(
         .into_iter()
         .map(|f| f.name)
         .collect();
-    let all = mutants(&original, &names);
+    let entry = root
+        .strip_prefix(&project.dir)?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let Tree {
+        sources,
+        mut coverage,
+        mutations: mut all,
+    } = walk(&project.dir, &entry, &original, &names)?;
+    if let Some(path) = focus {
+        anyhow::ensure!(
+            coverage.contains_key(path),
+            "no reachable function in {path}"
+        );
+        all.retain(|m| m.file == path);
+        coverage.retain(|file, _| file == path);
+    }
     let total_sites = all.len();
     let picked = sample(all, max);
     let sig = project.sig()?;
@@ -292,7 +422,7 @@ pub fn run(
     let check_proofs = proofs && runners::rattle_available(project);
     let fixed = crate::strength::result_fixed(&original, &project.manifest.unit, &sig);
     let copy = Copy::new(project)?;
-    let root = copy.project.port_root()?;
+
     // Rattle's quick look keeps what hasn't changed, so it can refuse a mutant in a second where a build takes as long
     // as the whole proof. It has to pass on the port itself, or its no would say nothing.
     let quick = check_proofs
@@ -308,7 +438,9 @@ pub fn run(
     let mut results = Vec::new();
     for (k, m) in picked.iter().enumerate() {
         let start = std::time::Instant::now();
-        std::fs::write(&root, apply(&original, m))?;
+        let path = copy.project.dir.join(&m.file);
+        let clean = &sources[&m.file];
+        std::fs::write(&path, apply(clean, m))?;
         let mut trouble = None;
         let mut cases = match runners::port(&copy.project, runner) {
             Ok(mut h) => {
@@ -344,12 +476,19 @@ pub fn run(
         } else {
             None
         };
+        std::fs::write(&path, clean)?;
+        let count = coverage.get_mut(&m.file).context("missing source file")?;
+        count.sampled += 1;
+        count.compiled += usize::from(cases.is_some());
+        count.caught_by_cases += usize::from(cases == Some(true));
+        count.refused_by_proof += usize::from(proof == Some(true));
         // As it goes, since each may take a proof's time and a run that is stopped prints no report.
         eprintln!(
-            "{} of {}, {}s: line {}, `{}` → `{}`{}{}",
+            "{} of {}, {}s: {} line {}, `{}` → `{}`{}{}",
             k + 1,
             picked.len(),
             start.elapsed().as_secs(),
+            m.file,
             m.line,
             m.from.trim(),
             m.to.trim(),
@@ -383,8 +522,15 @@ pub fn run(
         project.manifest.unit,
         runner.label()
     );
+    for (file, c) in &coverage {
+        writeln!(
+            text,
+            "{file}  {} sites, {} sampled, {} compiled, {} caught by cases, {} refused by proofs",
+            c.sites, c.sampled, c.compiled, c.caught_by_cases, c.refused_by_proof
+        )?;
+    }
     if picked.is_empty() {
-        text.push_str("There was no operator or number to change in it or in what it calls in src/lib.rt, so this says nothing about the cases or the contract.\n");
+        text.push_str("There was no operator or number to change in it or in what it calls in the selected sources, so this says nothing about the cases or the contract.\n");
     }
     let mut survivors = 0;
     let mut equivalent = 0;
@@ -417,7 +563,7 @@ pub fn run(
         }
         let _ = writeln!(
             text,
-            "{} line {}{}: `{}` → `{}`: {c}{p}",
+            "{} {} line {}{}: `{}` → `{}`: {c}{p}",
             if same {
                 "same    "
             } else if survived {
@@ -429,6 +575,7 @@ pub fn run(
             } else {
                 "killed  "
             },
+            r.mutant.file,
             r.mutant.line,
             if r.mutant.function == project.manifest.unit {
                 String::new()
@@ -476,7 +623,7 @@ pub fn run(
     }
     Ok(Report {
         ok: survivors == 0 && tested && broken == 0,
-        json: json!({"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "invalid": invalid, "untested": broken, "results": results}),
+        json: json!({"files":coverage,"sites": total_sites, "planted": picked.len(), "survivors": survivors, "equivalent": equivalent, "invalid": invalid, "untested": broken, "results": results}),
         text,
     })
 }
@@ -517,9 +664,66 @@ mod tests {
     }
 
     #[test]
+    fn follows_only_direct_reachable_module_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("math")).unwrap();
+        let original = r#"mod math;
+mod unused;
+pub fn root(x:u8)->u8 {
+    // unused::trap(x)
+    math::pick(x)
+}
+fn local(x:u8)->u8 { x + 1 }
+"#;
+        std::fs::write(src.join("lib.rs"), original).unwrap();
+        std::fs::write(
+            src.join("math.rt"),
+            "mod nested;\npub fn pick(x:u8)->u8 { nested::test(x) }\nfn decoy()->u8 { 9 }",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("math/nested.rs"),
+            "pub fn test(x:u8)->u8 { crate::local(x) + 2 }",
+        )
+        .unwrap();
+        std::fs::write(src.join("unused.rt"), "pub fn trap(x:u8)->u8 { x - 3 }").unwrap();
+        let tree = walk(dir.path(), "src/lib.rs", original, &["root".into()]).unwrap();
+        assert_eq!(tree.coverage.len(), 3);
+        assert_eq!(tree.coverage["src/math.rt"].sites, 0);
+        assert_eq!(tree.coverage["src/math/nested.rs"].sites, 2);
+        assert_eq!(tree.coverage["src/lib.rs"].sites, 2);
+        assert_eq!(tree.mutations.len(), 4);
+        assert!(
+            tree.mutations
+                .iter()
+                .all(|m| ["test", "local"].contains(&m.function.as_str()))
+        );
+        for m in tree.mutations {
+            let body = &tree.sources[&m.file];
+            assert_ne!(apply(body, &m), *body);
+        }
+    }
+
+    #[test]
+    fn cyclic_module_calls_terminate_and_ambiguity_is_skipped() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        let root = "mod a;\nfn start()->u8 { self::a::run() + 2 }";
+        std::fs::write(src.join("lib.rt"), root).unwrap();
+        std::fs::write(src.join("a.rs"), "fn run()->u8 { super::start() + 1 }").unwrap();
+        let walk_once = || walk(d.path(), "src/lib.rt", root, &["start".into()]).unwrap();
+        assert_eq!(walk_once().mutations.len(), 4);
+        std::fs::write(src.join("a.rt"), "fn run()->u8 { 8 }").unwrap();
+        assert_eq!(walk_once().mutations.len(), 2);
+    }
+
+    #[test]
     fn samples_evenly() {
         let ms: Vec<Mutant> = (0..10)
             .map(|i| Mutant {
+                file: String::new(),
                 function: "f".into(),
                 at: i,
                 line: 1,

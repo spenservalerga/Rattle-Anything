@@ -118,6 +118,27 @@ port_larger() {
   "$tool" bridge --refresh "$port"
   "$tool" mutate "$port" --runner rattle --proofs | tee "$work/mutate.log"
   grep -q '^same .*`<` → `<=`: missed by cases, STILL PROVES$' "$work/mutate.log" || fail "mutate refuses a change that changes nothing"
+  # Exercise a separately compiled module in this disposable copy only.
+  sed -i '/^#!\[targets/a mod helper;' "$port/src/lib.rt"
+  sed -i '/^    if x < y/i\    let _ = helper::bump(x);' "$port/src/lib.rt"
+  cat > "$port/src/helper.rt" <<'HELPER'
+#[total]
+pub fn bump(x: u8) -> usize
+    ensures { result ≡ x + 2 }
+{
+    x as usize + 2
+}
+HELPER
+  "$tool" mutate "$port" --runner rattle --proofs --file src/helper.rt --json > "$work/modules.json"
+  python3 - "$work/modules.json" <<'MODULES'
+import json, sys
+with open(sys.argv[1]) as stream:
+    report = json.load(stream)["result"]
+assert report["files"]["src/helper.rt"]["refused_by_proof"] == 2
+assert all(r["mutant"]["file"] == "src/helper.rt" for r in report["results"])
+MODULES
+  cp "$examples/ports/larger-rt/src/lib.rt" "$port/src/lib.rt"
+  rm "$port/src/helper.rt"
   (cd "$port" && bazel clean --expunge) > /dev/null 2>&1
 }
 

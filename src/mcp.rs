@@ -234,7 +234,7 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
                 .unwrap_or(false);
             let looks = Default::default();
             check::each_unit(&p, s(args, "unit"), |v| {
-                mutate::run(v, &r, max, proofs, &looks)
+                mutate::run(v, &r, max, proofs, &looks, None)
             })
         }
         "prove" => crate::prove::prove(
