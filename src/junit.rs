@@ -54,7 +54,7 @@ fn render(result: &Result<Report>) -> Result<String> {
             let gate = &report.json;
             let field = |key: &str| escape(gate[key].as_str().unwrap_or_default());
             writeln!(body, "  <properties>")?;
-            for key in ["unit", "level", "runner", "fingerprint"] {
+            for key in ["unit", "level", "runner", "fingerprint", "lock_status"] {
                 writeln!(
                     body,
                     r#"    <property name="{key}" value="{}"/>"#,

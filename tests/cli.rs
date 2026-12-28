@@ -727,6 +727,7 @@ fn junit_reports_gate_failures_and_setup_errors() {
     let out = run(&args, &port);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let gate: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(gate["result"]["lock_status"], "matches");
     let steps = gate["result"]["steps"].as_array().unwrap();
     let xml = std::fs::read_to_string(port.join("gate.xml")).unwrap();
     assert_eq!(xml.matches("<testcase ").count(), steps.len());
@@ -734,6 +735,7 @@ fn junit_reports_gate_failures_and_setup_errors() {
         xml.matches("<failure ").count(),
         steps.iter().filter(|s| s["status"] == "fail").count()
     );
+    assert!(xml.contains(r#"name="lock_status" value="matches""#));
     assert!(xml.contains("proofs failed"));
     assert!(xml.contains(gate["result"]["fingerprint"].as_str().unwrap()));
     if has("python3") {

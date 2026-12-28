@@ -528,6 +528,20 @@ pub struct GateArgs {
     pub signers: Option<PathBuf>,
 }
 
+fn success_summary(level: Level, lock: &LockState) -> &'static str {
+    match (level, lock) {
+        (Level::Safe, LockState::Missing) => {
+            "Gate passed at L0. Rattle checked memory safety. No contract was locked. Behavior matched on the inputs compared."
+        }
+        (Level::Safe, _) => {
+            "Gate passed at L0. Rattle checked memory safety. The lock matched. Behavior matched on the inputs compared."
+        }
+        _ => {
+            "Gate passed. Rattle checked that the port meets its locked contract, and it matched the original on every input tried."
+        }
+    }
+}
+
 pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let fingerprint = crate::evidence::fingerprint(project)?;
     let mut comparisons = serde_json::Map::new();
@@ -570,7 +584,14 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     );
 
     // 3. Contract lock
-    match lock_state(project)? {
+    let lock = lock_state(project)?;
+    let lock_status = match &lock {
+        LockState::Missing => "missing",
+        LockState::Matches => "matches",
+        LockState::Changed { .. } => "changed",
+        LockState::Broken(_) => "broken",
+    };
+    match &lock {
         LockState::Matches => {
             let s = crate::sign::check(project, args.signers.as_deref())?;
             push("contract", s.ok, format!("unchanged since it was locked. {}", s.text));
@@ -588,13 +609,13 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         LockState::Missing => push(
             "contract",
             true,
-            format!("no contract at this level. Not locked, so check what the port is compared with:\n{}", reference(project)?.trim_end()),
+            format!("L0 requires no lock. This port is unlocked, so check what the port is compared with:\n{}", reference(project)?.trim_end()),
         ),
         LockState::Broken(why) => push("contract", false, format!("the lock isn't valid: {why}")),
         LockState::Changed { locked, now } => push(
             "contract",
             false,
-            format!("changed since it was locked; only the user relocks.\n{}", line_diff(&locked, &now)),
+            format!("changed since it was locked; only the user relocks.\n{}", line_diff(locked, now)),
         ),
     }
 
@@ -875,10 +896,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
         .filter(|s| !NEEDS_RATTLE.contains(&s.name))
         .all(|s| s.status != "fail");
     if passed {
-        let _ = writeln!(
-            text,
-            "\nGate passed. Rattle checked that the port meets its locked contract, and it matched the original on every input tried."
-        );
+        let _ = writeln!(text, "\n{}", success_summary(level, &lock));
         if steps.iter().any(|s| s.status == "note") {
             let _ = writeln!(
                 text,
@@ -897,7 +915,7 @@ pub fn gate(project: &Project, args: &GateArgs) -> Result<Report> {
     let json = json!({
         "unit": project.manifest.unit, "units": units, "level": level.name(),
         "passed": passed, "runner": args.runner.label(), "steps": steps,
-        "fingerprint": fingerprint, "comparisons": comparisons,
+        "fingerprint": fingerprint, "comparisons": comparisons, "lock_status": lock_status,
     });
     std::fs::create_dir_all(project.state())?;
     std::fs::write(
@@ -1050,6 +1068,18 @@ fn together(detail: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successful_gate_distinguishes_an_optional_lock_from_a_proof() {
+        let safe = success_summary(Level::Safe, &LockState::Missing);
+        assert!(safe.contains("memory safety") && safe.contains("No contract was locked"));
+        assert!(!safe.contains("locked contract"));
+        let locked = success_summary(Level::Safe, &LockState::Matches);
+        assert!(locked.contains("memory safety") && locked.contains("lock matched"));
+        for level in [Level::PanicFree, Level::Total, Level::Correct] {
+            assert!(success_summary(level, &LockState::Matches).contains("locked contract"));
+        }
+    }
 
     #[test]
     fn the_same_of_many_functions_is_said_once() {
