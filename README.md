@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.15.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.16.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -523,11 +523,31 @@ the parts that matter.
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `proofs`, `writing`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
+| `verify-project [MANIFEST] [--run] [--strict] [--signers KEYS]` | Review a verification plan, then run each Rattle gate and host test. Reports verification gaps separately. |
 | `mcp [--trusted]` | Serves embedded documentation over stdio. Full project tools require explicit trust. |
 | `sandbox DIR -- ARGS...` | Runs the CLI on a disposable tree with networking disabled. See [limits and writer permissions](SECURITY.md). |
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Verify multiple ports in one checkout
+
+Save an inventory as `rattle-project.json` at the repository root. Each port directory must be inside that root. Set a minimum level for every port to catch accidental downgrades.
+
+~~~json
+{
+  "version": 1,
+  "components": [
+    {"kind":"port", "name":"larger", "path":"examples/ports/larger-rt", "minimum":"correct"},
+    {"kind":"test", "name":"host", "argv":["cargo","test","--locked"]},
+    {"kind":"unverified", "name":"deployment", "reason":"managed by the operator"}
+  ]
+}
+~~~
+
+Preview with `rattle-anything verify-project`. Inspect the inventory, original programs and builds before running `rattle-anything verify-project --run --json` in a trusted checkout. This can execute arbitrary local code. Test arguments are passed directly from the inventory with its directory as the working directory. Test output goes to stderr. Use the CI job timeout to bound commands.
+
+A run needs at least one successful Rattle gate and fails on any failing port or test. Test-only work and declared gaps appear separately. Each listed port uses the real Rattle runner. Results include the level, lock status, comparison counts and proof steps. The summary covers the inventory only. A plan can validate without running any proof. For release policies use `--run --strict --signers KEYS` to require a matching signed contract for every component and reject test-only components or gaps. This checks signatures and rechecks fingerprints after the run. Use a separate strict gate per port for signed evidence bundles.
 
 ### CI storage and build progress
 
@@ -749,7 +769,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.15.0. What has been run:
+Version 0.16.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step
