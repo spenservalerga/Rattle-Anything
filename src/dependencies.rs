@@ -5,7 +5,6 @@ use crate::project::{MANIFEST, Project, relative_to};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::fs;
@@ -251,10 +250,7 @@ pub fn append(p: &Project, text: &mut String, strict: bool) -> Result<()> {
                 path.is_file() && !path.is_symlink(),
                 "missing or invalid dependency: {name}"
             );
-            let mut file = fs::File::open(&path).with_context(|| format!("reading {name}"))?;
-            let mut hash = Sha256::new();
-            std::io::copy(&mut file, &mut hash)?;
-            format!("{:x}", hash.finalize())
+            crate::checksum::file(&path)?
         };
         writeln!(text, "{PREFIX}{}", serde_json::to_string(&(name, digest))?)?;
     }

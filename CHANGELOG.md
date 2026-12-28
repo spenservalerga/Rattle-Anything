@@ -1,8 +1,15 @@
 # Changelog
 
-## 0.14.0 (2026-12-27)
+## 0.14.0 (2026-12-28)
 
 - Require a signed, matching contract and Rattle in strict mode. Optionally sign canonical evidence files and verify their history against an independent digest.
+- Upgrade SHA-2 and pinned GitHub Actions. Existing file checksums and evidence use the same lowercase hexadecimal format.
+
+### Upgrading from 0.11.0
+
+- MCP now serves documentation by default. Only enable `mcp --trusted` for trusted clients and projects. Linux users can run verification in a disposable sandbox without network access.
+- The installer requires GitHub CLI and signed build provenance. Release assets include a CycloneDX dependency inventory for each platform.
+- Daily upstream compatibility checks propose reviewed compiler updates. Installed toolchains stay pinned.
 
 ## 0.13.0 (2026-12-27)
 

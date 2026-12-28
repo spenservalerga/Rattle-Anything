@@ -116,7 +116,7 @@ pub fn fingerprint(project: &Project) -> Result<String> {
             .as_encoded_bytes());
         add(&std::fs::read(path)?);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::checksum::finish(hash))
 }
 
 pub enum Saved {

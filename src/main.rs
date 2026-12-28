@@ -4,6 +4,7 @@ mod analyze;
 mod assurance;
 mod bugs;
 mod check;
+mod checksum;
 mod dependencies;
 mod doctor;
 mod domain;
