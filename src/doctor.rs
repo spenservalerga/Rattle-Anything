@@ -54,7 +54,12 @@ pub fn doctor(dir: Option<&Path>) -> Report {
                 .nth(1)
                 .and_then(|k| k.parse::<u64>().ok())
         })
-        .map(|kib| kib / 1024 / 1024);
+        .map(|kib| {
+            let limit = std::fs::read_to_string("/sys/fs/cgroup/memory.max")
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            kib.min(limit.map_or(u64::MAX, |bytes| bytes / 1024)) / 1024 / 1024
+        });
     items.push(Item {
         name: "memory",
         ok: mem_gib.is_some_and(|g| g >= 15),

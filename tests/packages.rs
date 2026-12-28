@@ -207,6 +207,9 @@ fn a_go_file_records_in_its_package() {
             ("src2/b.go", "package p\n\nconst two = 2\n"),
         ],
     );
+    // A source export can sit below unavailable Git metadata. Building the
+    // temporary Go harness must not consult its enclosing repository.
+    std::fs::create_dir(dir.join(".git")).unwrap();
     for file in ["lib/add.go", "cmd/add.go"] {
         let inside = dir.join(file.replace('/', "-"));
         std::fs::create_dir(&inside).unwrap();

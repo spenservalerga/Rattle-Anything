@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0 (2026-12-28)
+
+- Add single-workspace cache mode, resource diagnostics with CI exit status, and a dry-run shared cache cleanup command.
+- Stream Bazel progress to stderr on request. Explain disk and memory failures while keeping the original diagnostics and proof requirements.
+- Disable VCS stamping in temporary Go harness builds so incomplete Git metadata cannot block verification.
+
 ## 0.14.1 (2026-12-28)
 
 - Report L0 memory safety separately from behavior comparisons and optional contract locks. Expose the lock state in JSON and JUnit, including on failed gates. Proof and signature requirements are unchanged.

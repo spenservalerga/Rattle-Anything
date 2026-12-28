@@ -3723,3 +3723,132 @@ fn strict_outputs_cannot_invalidate_the_snapshot() {
     assert!(!out.status.success() && text(&out).contains("must be distinct"));
     assert!(!port.join("audit").exists());
 }
+
+#[test]
+fn cache_cleanup_needs_opt_in_and_keeps_non_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("bazel");
+    let shard = root.join("cas/ab");
+    std::fs::create_dir_all(&shard).unwrap();
+    let digest = shard.join("ab".repeat(32));
+    let other = shard.join("readme");
+    std::fs::write(&digest, b"data").unwrap();
+    std::fs::write(&other, b"keep").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, shard.join(format!("ab{}", "c".repeat(62)))).unwrap();
+    let call = |args: &[&str]| {
+        let o = bin()
+            .args(["--json", "cache"])
+            .args(args)
+            .env("RATTLE_ANYTHING_CACHE", tmp.path())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let value: Value = serde_json::from_slice(&o.stdout).unwrap();
+        value["result"].clone()
+    };
+    assert_eq!(call(&["status"])["bytes"], 4);
+    assert_eq!(call(&["clean"])["removed"], false);
+    assert!(digest.is_file());
+    assert_eq!(call(&["clean", "--apply"])["files"], 1);
+    assert!(!digest.exists() && other.is_file());
+    assert_eq!(call(&["status"])["files"], 0);
+}
+
+#[test]
+fn local_mode_omits_the_shared_copy_and_reports_ci_readiness() {
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    for (mode, shared) in [("local", false), ("shared", true)] {
+        let o = bin()
+            .args(["bridge", "--refresh", ".", "--rattle-home"])
+            .arg(tmp.path())
+            .args(["--cache-mode", mode])
+            .current_dir(&port)
+            .env("RATTLE_ANYTHING_CACHE", tmp.path().join("cache"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let rc = std::fs::read_to_string(port.join(".bazelrc")).unwrap();
+        assert_eq!(rc.contains("--disk_cache="), shared);
+        let o = run(
+            &["doctor", "--ci", "--json", "--cache-mode", mode],
+            tmp.path(),
+        );
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert!(!o.status.success());
+        assert_eq!(v["result"]["ci_ready"], false);
+        assert_eq!(v["result"]["storage"]["mode"], mode);
+        assert_eq!(
+            v["result"]["storage"]["cold_estimate_gib"],
+            if shared { 16 } else { 10 }
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn live_bazel_logs_do_not_corrupt_json_or_mask_failures() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has("python3") {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let port = example(tmp.path());
+    let fake = tmp.path().join("bazel");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\necho \"checking $*\" >&2\necho 'No space left on device' >&2\nexit 36\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tmp.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let o = bin()
+        .args([
+            "gate",
+            ".",
+            "--runner",
+            "rattle",
+            "--cache-mode",
+            "local",
+            "--progress",
+            "--json",
+        ])
+        .env("PATH", path)
+        .current_dir(&port)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let errors = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        errors.contains("checking build") && errors.contains("--disk_cache="),
+        "{errors}"
+    );
+    // This failure occurs during harness setup, before a report exists.
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty());
+    assert!(errors.contains("Storage exhausted"), "{errors}");
+}
+
+#[cfg(unix)]
+#[test]
+fn clean_refuses_linked_stores_before_deleting_any_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("bazel");
+    let shard = root.join("ac/ef");
+    std::fs::create_dir_all(&shard).unwrap();
+    let item = shard.join("ef".repeat(32));
+    std::fs::write(&item, "keep").unwrap();
+    std::os::unix::fs::symlink(root.join("ac"), root.join("cas")).unwrap();
+    let out = bin()
+        .args(["cache", "clean", "--apply"])
+        .env("RATTLE_ANYTHING_CACHE", tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(item.is_file());
+}

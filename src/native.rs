@@ -2009,7 +2009,7 @@ pub fn build_go(
     }
     let built = run_compiler(
         Command::new("go")
-            .args(["build", "-o", "../harness", "."])
+            .args(["build", "-buildvcs=false", "-o", "../harness", "."])
             .current_dir(&copy)
             .env("GOFLAGS", "-mod=mod")
             .env("GOTOOLCHAIN", "local"),
