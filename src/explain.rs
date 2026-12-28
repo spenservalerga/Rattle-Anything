@@ -254,9 +254,9 @@ const GATE: &str = "\
              accepts one that the original doesn't give. That can be right, as when several
              answers are equally good, so it is a NOTE and never fails (rattle runner only)
 
-What a pass means: Rattle checked the locked contract for every input, and the port agreed
-with the original on every input tried. What it doesn't mean: that the contract says
-everything the original does. `contract review` has it in plain words, with what else it would
+At L0 Rattle checks memory safety. A lock is optional unless a signature is required.
+From L1 up Rattle checks the locked contract over its domain. The behavior comparisons
+cover the inputs tried. A contract may leave some behavior unspecified. `contract review` has it in plain words, with what else it would
 accept, and `mutate --proofs` shows which bugs it lets through.
 The lock shows accidents and careless edits. It isn't a signature: whoever can write
 rattle-anything.json can also run `contract lock`, so review a change to it like one to code,

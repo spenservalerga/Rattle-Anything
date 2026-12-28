@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1 (2026-12-28)
+
+- Report L0 memory safety separately from behavior comparisons and optional contract locks. Expose the lock state in JSON and JUnit, including on failed gates. Proof and signature requirements are unchanged.
+
 ## 0.14.0 (2026-12-28)
 
 - Require a signed, matching contract and Rattle in strict mode. Optionally sign canonical evidence files and verify their history against an independent digest.

@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.14.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.14.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -172,6 +172,11 @@ Not passed: every behavior check passes, but no proof was checked. Run the gate 
 
 The gate never passes on a preview. With Rattle's toolchain, the `proofs` step runs
 `bazel build //:port`, which checks every proof and prints any axioms the build assumed.
+
+At L0 a passing gate establishes memory safety and reports the behavior comparisons separately.
+Signing policy can require a lock even at L0. JSON and JUnit report the lock state under
+`lock_status` (`missing`, `matches`, `changed` or `broken`). A matching lock does not establish
+the signer's identity. Check the contract step for the signature result.
 
 ### A proved example that you can watch
 
@@ -728,7 +733,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.14.0. What has been run:
+Version 0.14.1. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

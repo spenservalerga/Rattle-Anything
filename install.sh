@@ -3,7 +3,7 @@
 #
 #   sh install.sh  (from a reviewed checkout, with current GitHub CLI)
 #
-# RATTLE_ANYTHING_VERSION picks a release, such as v0.14.0 (default: the latest).
+# RATTLE_ANYTHING_VERSION picks a release, such as v0.14.1 (default: the latest).
 # RATTLE_ANYTHING_INSTALL_DIR picks the folder (default: ~/.local/bin).
 # RATTLE_ANYTHING_RELEASES points at another copy of the releases page, such as a mirror.
 set -eu
