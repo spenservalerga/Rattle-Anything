@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.17.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.18.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -523,12 +523,19 @@ the parts that matter.
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `proofs`, `writing`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
+| `roundtrip DIR FIRST SECOND [--domain TYPE] [--show]` | Check a total left inverse with Rattle or preview the proposed theorem. |
 | `verify-project [MANIFEST] [--run] [--strict] [--signers KEYS]` | Review a verification plan, then run each Rattle gate and host test. Reports verification gaps separately. |
 | `mcp [--trusted]` | Serves embedded documentation over stdio. Full project tools require explicit trust. |
 | `sandbox DIR -- ARGS...` | Runs the CLI on a disposable tree with networking disabled. See [limits and writer permissions](SECURITY.md). |
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Prove a round trip
+
+In a trusted Rattle workspace, `rattle-anything roundtrip DIR encode decode` asks Rattle to prove a total function returning `decode(encode(input))` equals `input` on every value of the chosen domain. The default is u8. Use `--domain bytes` for borrowed byte slices with an owned byte vector result. Both functions must be defined in src/lib.rt. Their preconditions, result contracts and proofs must suffice for the composition. Inspect the exact statement with `--show`. This only previews it.
+
+The command checks a disposable copy of src, specs, lemmas and proofs with a standard library build rule. The JSON snapshot identifies these copied sources, the generated theorem and build rule. This is a separate theorem for the Rattle implementations. It gives no claim about an unported encoder or an external host. It does not approve a contract, replace the gate or prove the reverse direction. Run the reverse composition separately if both directions matter.
 
 ### Mutation coverage across modules
 
@@ -773,7 +780,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.17.0. What has been run:
+Version 0.18.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

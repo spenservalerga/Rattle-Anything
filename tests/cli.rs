@@ -3915,3 +3915,38 @@ fn invalid_project_inventory_stops_before_running_any_test() {
         assert!(!d.path().join("marker").exists());
     }
 }
+
+#[test]
+fn relation_preview_is_not_a_proof_and_refuses_injected_source() {
+    let d = tempfile::tempdir().unwrap();
+    let invoke = |first: &str, domain: &str| {
+        bin()
+            .current_dir(d.path())
+            .args([
+                "roundtrip",
+                ".",
+                first,
+                "decode",
+                "--domain",
+                domain,
+                "--show",
+                "--json",
+            ])
+            .output()
+            .unwrap()
+    };
+    for domain in ["bytes", "u8", "i32", "bool"] {
+        let plan = invoke("encode", domain);
+        assert!(plan.status.success());
+        let v: Value = serde_json::from_slice(&plan.stdout).unwrap();
+        let result = &v["result"];
+        assert_eq!(result["executed"], false);
+        assert_eq!(result["proved"], false);
+        let theorem = result["theorem"].as_str().unwrap();
+        assert!(theorem.contains("ensures { result ≡ input"));
+        assert_eq!(theorem.contains("decode(&encoded)"), domain == "bytes");
+    }
+    assert!(!invoke("encode(x); panic!()", "u8").status.success());
+    assert!(!invoke("encode", "u8) {}").status.success());
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+}

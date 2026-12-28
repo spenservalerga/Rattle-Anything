@@ -1,0 +1,29 @@
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn encode(x: u8) -> u8
+    ensures { result ≡ 255 - x }
+{
+    255u8 - x
+}
+
+#[total]
+pub fn decode(x: u8) -> u8
+    ensures { result ≡ 255 - x }
+{
+    255u8 - x
+}
+
+#[total]
+pub fn wrong(x: u8) -> u8
+    ensures { result ≡ x }
+{
+    x
+}
+
+#[total]
+pub fn keep(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ input.now }
+{
+    input.to_vec()
+}
