@@ -3852,3 +3852,66 @@ fn clean_refuses_linked_stores_before_deleting_any_entries() {
     assert_eq!(out.status.code(), Some(2));
     assert!(item.is_file());
 }
+
+#[test]
+fn project_inventory_is_explicit_and_does_not_execute_on_preview() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("rattle-project.json");
+    let inventory = json!({"version":1,"components":[
+        {"kind":"test","name":"client","argv":["python3","-c","open('marker','w').close(); print('logged')"]},
+        {"kind":"unverified","name":"host","reason":"outside the port"}
+    ]});
+    std::fs::write(&file, inventory.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        bin()
+            .current_dir(d.path())
+            .args(["verify-project", "--json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let planned = run(&[]);
+    assert!(planned.status.success());
+    let v: Value = serde_json::from_slice(&planned.stdout).unwrap();
+    assert_eq!(v["result"]["executed"], false);
+    assert_eq!(v["result"]["passed"], false);
+    assert!(!d.path().join("marker").exists());
+    assert_eq!(run(&["--run", "--strict"]).status.code(), Some(1));
+    assert!(!d.path().join("marker").exists());
+    if has("python3") {
+        let tests = run(&["--run"]);
+        assert_eq!(tests.status.code(), Some(1));
+        assert!(d.path().join("marker").exists());
+        let result: Value = serde_json::from_slice(&tests.stdout).unwrap();
+        assert_eq!(result["result"]["components"][0]["status"], "test-only");
+        assert_eq!(result["result"]["gates_passed"], 0);
+        assert!(result["result"]["components"][1]["ok"].is_null());
+        assert_eq!(result["result"]["all_listed_gated"], false);
+        assert_eq!(result["result"]["components"][1]["status"], "unverified");
+    }
+}
+
+#[test]
+fn invalid_project_inventory_stops_before_running_any_test() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("rattle-project.json");
+    for entry in [
+        json!({"kind":"port","path":"../","minimum":"safe","name":"outside"}),
+        json!({"kind":"test","name":"empty","argv":[]}),
+        json!({"kind":"port","name":"unknown","path":".","minimum":"magic"}),
+        json!({"kind":"unverified","name":"missing","reason":" "}),
+        json!({"kind":"test","name":"one","argv":["ls"]}),
+        json!({"kind":"test","name":"typo","argv":["ls"],"ignored":true}),
+    ] {
+        std::fs::write(&file,json!({"version":1,"components":[
+            {"kind":"test","name":"one","argv":["python3","-c","open('marker','w').close()"]},entry
+        ]}).to_string()).unwrap();
+        let out = bin()
+            .current_dir(d.path())
+            .args(["verify-project", "--run"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(!d.path().join("marker").exists());
+    }
+}

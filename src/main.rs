@@ -26,6 +26,7 @@ mod native;
 mod new;
 mod objects;
 mod package;
+mod portfolio;
 mod program;
 mod project;
 mod prove;
@@ -82,6 +83,8 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
+    /// Plan or execute an inventory of Rattle ports, host tests and verification gaps.
+    VerifyProject(portfolio::Options),
     /// Rank a repository's functions by readiness for Rattle, with a starting level for each.
     Analyze {
         #[arg(default_value = ".")]
@@ -588,6 +591,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
+        Cmd::VerifyProject(opts) => portfolio::verify(opts)?,
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
         Cmd::ProgramHarness {
             timeout,

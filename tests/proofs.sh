@@ -71,6 +71,17 @@ check() {
     verify() {
       "$tool" evidence "$port" --signers "$work/fixture.pub" --report-signers "$work/reporter.pub" "$@"
     }
+    cat > "$work/rattle-project.json" <<'INVENTORY'
+{"version":1,"components":[{"kind":"port","name":"larger","path":"examples/ports/larger-rt","minimum":"correct"}]}
+INVENTORY
+    "$tool" verify-project "$work/rattle-project.json" --run --strict --signers "$work/fixture.pub" --json > "$work/project.json"
+    python3 - "$work/project.json" <<'REPORT'
+import json, sys
+with open(sys.argv[1]) as stream:
+    report = json.load(stream)["result"]
+assert report["passed"] and report["gates_passed"] == 1
+assert report["components"][0]["status"] == "locked-proof"
+REPORT
     strict --bundle "$work/first"
     head1=$(sha256sum "$work/first" | cut -d' ' -f1)
     verify --head "$head1" "$work/first"
