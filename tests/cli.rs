@@ -3950,3 +3950,56 @@ fn relation_preview_is_not_a_proof_and_refuses_injected_source() {
     assert!(!invoke("encode", "u8) {}").status.success());
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn library_installs_once_and_equivalence_preview_reports_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir(dir.join("src")).unwrap();
+    let install = || {
+        bin()
+            .current_dir(dir)
+            .args(["proof-library", "--install", "."])
+            .output()
+            .unwrap()
+    };
+    assert!(install().status.success());
+    let file = dir.join("src/ra_library.rt");
+    let library = std::fs::read_to_string(&file).unwrap();
+    assert!(library.contains("pub fn byte_complement"));
+    std::fs::write(&file, "local edits").unwrap();
+    assert!(!install().status.success());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "local edits");
+    let plan = bin()
+        .current_dir(dir)
+        .args([
+            "equivalent",
+            ".",
+            "one",
+            "two",
+            "--domain",
+            "bytes",
+            "--show",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(plan.status.success());
+    let v: Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(v["result"]["proved"], false);
+    assert!(
+        v["result"]["theorem"]
+            .as_str()
+            .unwrap()
+            .contains("result.0 ≡ result.1")
+    );
+    assert!(
+        !bin()
+            .current_dir(dir)
+            .args(["equivalent", ".", "one", "two", "--originals", "--show"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}

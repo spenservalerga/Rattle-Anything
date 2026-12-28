@@ -1,0 +1,29 @@
+// Reusable total primitives. Rattle checks the contracts again in the importing crate.
+#[total]
+pub fn byte_complement(x: u8) -> u8
+    ensures { result ≡ 255 - x }
+{
+    255u8 - x
+}
+
+#[total]
+pub fn copy_bytes(input: &[u8]) -> Vec<u8>
+    ensures { result ≡ input.now }
+{
+    input.to_vec()
+}
+
+#[total]
+pub fn add_byte(x: u8, delta: u8) -> u8
+    ensures { result ≡ (x + delta) % 256 }
+{
+    ((x as usize + delta as usize) % 256) as u8
+}
+
+#[total]
+pub fn contains_range(limit: usize, start: usize, count: usize) -> bool
+    ensures inside { result ≡ true → start + count ≤ limit }
+    ensures outside { result ≡ false → limit < start + count }
+{
+    start <= limit && count <= limit - start
+}

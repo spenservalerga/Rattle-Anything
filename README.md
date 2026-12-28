@@ -81,7 +81,7 @@ release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.lo
 sh install.sh
 ```
 
-`RATTLE_ANYTHING_VERSION=v0.18.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.19.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for prerequisites and older releases.
 
@@ -523,6 +523,8 @@ the parts that matter.
 | `doctor [DIR]` | What this machine can do, and the command that fixes each missing piece. |
 | `explain [TOPIC]` | `ladder`, `loop`, `wire`, `clauses`, `runners`, `gate`, `rules`, `proofs`, `writing`, `python`, `typescript`, `rust`, `c`, `go`. |
 | `selftest` | Checks that the checks catch planted wrong ports. |
+| `equivalent DIR FIRST SECOND [--domain TYPE] [--originals]` | Check equal outputs for two Rattle functions and optionally compare source-language runs. |
+| `proof-library [--install DIR]` | Print reusable Rattle primitives or write a new source module. |
 | `roundtrip DIR FIRST SECOND [--domain TYPE] [--show]` | Check a total left inverse with Rattle or preview the proposed theorem. |
 | `verify-project [MANIFEST] [--run] [--strict] [--signers KEYS]` | Review a verification plan, then run each Rattle gate and host test. Reports verification gaps separately. |
 | `mcp [--trusted]` | Serves embedded documentation over stdio. Full project tools require explicit trust. |
@@ -530,6 +532,14 @@ the parts that matter.
 | `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
 
 Every command takes `--json`.
+
+### Compare two implementations
+
+Run `rattle-anything equivalent DIR first second --domain u8` for a total proof of equal results on the two Rattle functions. As for round trips, use `--show` to inspect the proposed theorem. The JSON flag `proved` applies only to the Rattle implementations.
+
+For a trusted multi-unit project add `--originals` to run both original programs and both compiled ports. Use `bridge --into` to add the second unit. Both signatures must match the chosen input and output type. The comparison uses all boolean or 8-bit inputs, or a deterministic shared sample for larger domains. A failed comparison fails the command even when the Rattle theorem holds. This tests the originals under their configured harnesses. It does not prove that either compiler, runtime or translation is correct. See [the Python and Rust regression](tests/relations/cross.sh) for an example that catches a changed Python implementation.
+
+Run `rattle-anything proof-library` to review the source of four reusable total functions covering byte complement, copying a byte slice, addition modulo 256 and range checks. `proof-library --install DIR` creates src/ra_library.rt and refuses to overwrite an existing file. Add `mod ra_library;` to src/lib.rt to use the module. Rattle checks its proofs in your project. Review changes to the contract before any new approval.
 
 ### Prove a round trip
 
@@ -780,7 +790,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.18.0. What has been run:
+Version 0.19.0. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

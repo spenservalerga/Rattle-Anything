@@ -29,7 +29,7 @@ fn identifier(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn theorem(opts: &Options) -> Result<String> {
+fn theorem(opts: &Options, equivalent: bool) -> Result<String> {
     ensure!(
         identifier(&opts.first) && identifier(&opts.second),
         "use simple function names"
@@ -40,6 +40,12 @@ fn theorem(opts: &Options) -> Result<String> {
     } else {
         (domain, domain, "input", "")
     };
+    if equivalent {
+        return Ok(format!(
+            "#[total]\npub fn ra_equivalent(input: {arg}) -> ({out}, {out})\n    ensures {{ result.0 ≡ result.1 }}\n{{\n    ({}(input), {}(input))\n}}\n",
+            opts.first, opts.second
+        ));
+    }
     Ok(format!(
         "#[total]\npub fn ra_roundtrip(input: {arg}) -> {out}\n    ensures {{ result ≡ {expect} }}\n{{\n    let encoded = {}(input);\n    {}({borrow}encoded)\n}}\n",
         opts.first, opts.second
@@ -104,8 +110,13 @@ fn copy_sources(from: &Path, to: &Path, digest: &mut Sha256) -> Result<()> {
     Ok(())
 }
 
-pub fn prove(opts: Options) -> Result<Report> {
-    let proof = theorem(&opts)?;
+pub fn prove(opts: &Options, equivalent: bool) -> Result<Report> {
+    let proof = theorem(opts, equivalent)?;
+    let property = if equivalent {
+        "equivalence"
+    } else {
+        "the round trip"
+    };
     if opts.show {
         return Ok(Report {
             ok: true,
@@ -147,7 +158,7 @@ pub fn prove(opts: Options) -> Result<Report> {
     let ok = built && !log.to_lowercase().contains("axiom");
     let message = if ok {
         format!(
-            "Rattle proved the round trip on {}. This result covers the Rattle functions only.\n",
+            "Rattle proved {property} on {}. This result covers the Rattle functions only.\n",
             opts.domain
         )
     } else {

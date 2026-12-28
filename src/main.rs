@@ -8,6 +8,7 @@ mod checksum;
 mod dependencies;
 mod doctor;
 mod domain;
+mod equivalence;
 mod evidence;
 mod explain;
 mod gate;
@@ -84,6 +85,13 @@ struct Cli {
 #[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Cmd {
+    /// Prove two Rattle functions agree and optionally test their originals on shared inputs.
+    Equivalent(equivalence::Equivalence),
+    /// Print the reusable Rattle primitives or install a new src/ra_library.rt file.
+    ProofLibrary {
+        #[arg(long)]
+        install: Option<PathBuf>,
+    },
     /// Prove that the second function reverses the first over an entire input domain.
     Roundtrip(relation::Options),
     /// Plan or execute an inventory of Rattle ports, host tests and verification gaps.
@@ -597,7 +605,9 @@ fn main() {
 
 fn run(cli: Cli) -> Result<Option<Report>> {
     Ok(Some(match cli.command {
-        Cmd::Roundtrip(opts) => relation::prove(opts)?,
+        Cmd::Equivalent(opts) => equivalence::run(opts)?,
+        Cmd::ProofLibrary { install } => equivalence::library(install)?,
+        Cmd::Roundtrip(opts) => relation::prove(&opts, false)?,
         Cmd::VerifyProject(opts) => portfolio::verify(opts)?,
         Cmd::Analyze { path, limit } => analyze::analyze(&path, limit)?,
         Cmd::ProgramHarness {

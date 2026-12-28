@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0 (2026-12-28)
+
+- Add model equivalence proofs and optional comparisons of two source-language originals and their ports. Ship reusable total primitives with `proof-library`.
+
 ## 0.18.0 (2026-12-28)
 
 - Add `roundtrip` to check a total composition in an isolated Rattle package. Preview the generated theorem with `--show` and inspect the input digest in JSON.
