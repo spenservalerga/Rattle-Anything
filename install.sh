@@ -7,7 +7,7 @@
 # release workflow built the download, and installs nothing if that fails.
 #
 # RATTLE_ANYTHING_REQUIRE_PROVENANCE=1 installs nothing without that second check.
-# RATTLE_ANYTHING_VERSION picks a release, such as v0.19.0 (default: the latest).
+# RATTLE_ANYTHING_VERSION picks a release, such as v0.19.1 (default: the latest).
 # RATTLE_ANYTHING_INSTALL_DIR picks the folder (default: ~/.local/bin).
 # RATTLE_ANYTHING_RELEASES points at another copy of the releases page, such as a mirror.
 set -eu
