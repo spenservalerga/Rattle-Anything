@@ -15,6 +15,7 @@ mod gate;
 mod generics;
 mod goals;
 mod harness;
+mod imports;
 mod improve;
 mod inputs;
 mod junit;
@@ -465,6 +466,10 @@ enum Cmd {
         /// The program the agents run with `mcp` (default: this executable's path).
         #[arg(long)]
         command: Option<String>,
+        /// Give the agents every MCP tool, not only the docs: they can change files and run code as you. A later
+        /// setup keeps this, until --remove.
+        #[arg(long, conflicts_with = "remove")]
+        trusted: bool,
     },
     /// Install Rattle's source and its compiler, already built, to check proofs with.
     Toolchain {
@@ -1007,10 +1012,12 @@ fn run(cli: Cli) -> Result<Option<Report>> {
             remove,
             dry_run,
             command,
+            trusted,
         } => setup::setup(&setup::Options {
             places: setup::Places::from_env()?,
             agents,
             command: command.map_or_else(setup::this_command, Ok)?,
+            trusted,
             remove,
             dry_run,
         })?,

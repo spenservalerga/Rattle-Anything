@@ -128,7 +128,8 @@ a preview result as verified.
 - **A `requires` must let in every input the original answers.** The gate's `requires` step has
   Rattle prove it for each recorded one. If it names inputs, weaken the `requires`. If the port
   can't take them, tell the user which and why: only they accept them (`--accept-refused N`).
-- For a multi-file original, before review use `contract track DIR --auto` and add
+- `bridge` and `contract review` name the original's local files that the lock wouldn't cover.
+  For those, before review, use `contract track DIR --auto` and add
   `--include FILE` for local inputs outside the package scan. Each call replaces the
   selection across all units. Check the list in `contract review` with the user.
   Changing this selection changes what needs their approval.
@@ -183,8 +184,9 @@ a preview result as verified.
 
 ## Tools
 
-By default `rattle-anything mcp` provides only embedded documentation via `explain`.
-Only the user should enable `mcp --trusted`. It allows file changes and arbitrary
+Run the `rattle-anything` command in a shell. By default `rattle-anything mcp` provides only
+embedded documentation via `explain`. Only the user should enable the other MCP tools, with
+`rattle-anything setup --trusted`. That allows file changes and arbitrary
 commands. When enabled, the MCP tools are `analyze`, `bridge`,
 `record`, `bugs`, `diff`, `lint`, `goals`, `prove`, `contract` (show only), `review`, `mutate`, `gate`, `stress`, `improve`, `raise_level`, `doctor`,
 `explain`. `bridge` takes `into` to add a unit and `all` for a whole file; `record`, `bugs`, `diff`, `mutate` and `stress` take `unit`. If neither is available, ask the user to install it:

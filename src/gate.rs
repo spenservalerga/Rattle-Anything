@@ -402,7 +402,7 @@ pub fn lock(
         .iter()
         .map(|(u, n)| format!("{n} (`{u}`)"))
         .collect();
-    let text = format!(
+    let mut text = format!(
         "{dropped}Locked the contract of {}. The gate now refuses any change to it, to the specs or to the original.\n\
          Inputs that the port may leave out where the original gives no answer: {}. Where it does: {}. Axioms allowed: {}.\n\n{}\nCompared with:\n{}\n\
          Locking is the user's decision. `contract review` has it in plain words, with examples and the wrong\n\
@@ -427,11 +427,20 @@ pub fn lock(
         review_view(&snap),
         lock.reference
     );
+    let untracked = crate::dependencies::untracked(project)?;
+    if !untracked.is_empty() {
+        let _ = write!(
+            text,
+            "\nThe lock doesn't cover these files, which the original uses or is built with: {}.\n\
+             A change there goes unnoticed. `contract track DIR --auto` selects them, and then the user locks again.\n",
+            crate::dependencies::named(&untracked)
+        );
+    }
     project.manifest.lock = Some(lock);
     project.save()?;
     Ok(Report {
         ok: true,
-        json: json!({"hash": project.manifest.lock.as_ref().unwrap().hash}),
+        json: json!({"hash": project.manifest.lock.as_ref().unwrap().hash, "untracked": untracked}),
         text,
     })
 }

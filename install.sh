@@ -1,8 +1,12 @@
 #!/bin/sh
 # Installs the rattle-anything command from a GitHub release of Rattle Anything:
 #
-#   sh install.sh  (from a reviewed checkout, with current GitHub CLI)
+#   curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 #
+# It checks the download's SHA-256. If the GitHub CLI is here and signed in, it also checks that this repository's
+# release workflow built the download, and installs nothing if that fails.
+#
+# RATTLE_ANYTHING_REQUIRE_PROVENANCE=1 installs nothing without that second check.
 # RATTLE_ANYTHING_VERSION picks a release, such as v0.19.0 (default: the latest).
 # RATTLE_ANYTHING_INSTALL_DIR picks the folder (default: ~/.local/bin).
 # RATTLE_ANYTHING_RELEASES points at another copy of the releases page, such as a mirror.
@@ -24,7 +28,6 @@ case "$(uname -s)-$(uname -m)" in
   *) fail "no prebuilt binary for $(uname -s) $(uname -m); with Rust, run: cargo install rattle-anything-cli" ;;
 esac
 
-command -v gh > /dev/null || fail "needs GitHub CLI with gh attestation verify"
 command -v curl > /dev/null || fail "needs curl"
 command -v tar > /dev/null || fail "needs tar"
 if command -v sha256sum > /dev/null; then
@@ -61,11 +64,29 @@ want=$(cut -d ' ' -f 1 < "$tmp/$name.tar.gz.sha256")
 got=$(sha "$tmp/$name.tar.gz")
 [ -n "$want" ] && [ "$want" = "$got" ] || fail "checksum mismatch for $name.tar.gz: expected $want, got $got"
 
+# The checksum comes from the same page as the archive, so it finds a broken download and not a replaced one.
+# No input for gh: this script may be coming in on it.
 repo=spenservalerga/Rattle-Anything
-gh attestation verify "$tmp/$name.tar.gz" --repo "$repo" \
-  --signer-workflow "$repo/.github/workflows/release.yml" \
-  --source-ref "refs/tags/$version" --deny-self-hosted-runners ||
-  fail "release provenance verification failed for $version"
+if ! command -v gh > /dev/null; then
+  missing="the GitHub CLI (gh) isn't installed"
+elif ! gh attestation verify --help > /dev/null 2>&1 < /dev/null; then
+  missing="this GitHub CLI (gh) is too old to check it"
+elif ! gh auth status > /dev/null 2>&1 < /dev/null; then
+  missing="the GitHub CLI isn't signed in (gh auth login)"
+else
+  missing=
+fi
+if [ -z "$missing" ]; then
+  gh attestation verify "$tmp/$name.tar.gz" --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$version" --deny-self-hosted-runners < /dev/null ||
+    fail "release provenance verification failed for $version"
+  checked="its SHA-256 and its build provenance"
+elif [ -n "${RATTLE_ANYTHING_REQUIRE_PROVENANCE:-}" ]; then
+  fail "can't check the build provenance: $missing"
+else
+  checked="its SHA-256 only, not who built it: $missing"
+fi
 
 tar xzf "$tmp/$name.tar.gz" -C "$tmp"
 [ -f "$tmp/$name/rattle-anything" ] || fail "$name.tar.gz has no rattle-anything binary"
@@ -77,6 +98,7 @@ chmod 755 "$stage"
 mv -f "$stage" "$dir/rattle-anything"
 
 echo "Installed $("$dir/rattle-anything" --version) to $dir/rattle-anything"
+echo "Checked $checked"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "Add $dir to your PATH to run it as rattle-anything." ;;

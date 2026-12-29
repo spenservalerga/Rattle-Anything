@@ -73,17 +73,20 @@ The crate is `rattle-anything-cli`; the command it installs is `rattle-anything`
 named `rattle-anything` on crates.io is another project.) To install from this repository's
 main branch, use `cargo install --git https://github.com/spenservalerga/Rattle-Anything`.
 
-On x86-64 Linux or macOS, the install script fetches a prebuilt binary from the latest
-release, verifies its SHA-256 and GitHub build provenance, and puts it in `~/.local/bin`:
+Without Rust, on x86-64 Linux or macOS, the install script fetches a prebuilt binary from the
+latest release, checks its SHA-256, and puts it in `~/.local/bin`:
 
 ```sh
-# From a reviewed checkout of v0.12.1 or later, with a current authenticated GitHub CLI
-sh install.sh
+curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh
 ```
+
+If the [GitHub CLI](https://cli.github.com) is installed and signed in, the script also checks that
+this repository's release workflow built the download, and installs nothing if that fails. It
+says which checks it made. `RATTLE_ANYTHING_REQUIRE_PROVENANCE=1` makes the second one a must.
 
 `RATTLE_ANYTHING_VERSION=v0.19.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
-See [security and provenance](SECURITY.md) for prerequisites and older releases.
+See [security and provenance](SECURITY.md) for what each check is worth.
 
 To check proofs as well, on x86-64 Linux, install
 [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` and run
@@ -352,7 +355,10 @@ Rely on a port's contract from a program that Rattle verified.
 ### Local dependencies
 
 A change in a helper can change an answer even when the original file stays the same.
-Before reviewing a multi-file port, select the local files that affect it.
+`bridge`, `contract review`, `contract lock` and `trust` name the local files that the original imports,
+includes or shares a Go package with and that the lock doesn't cover. They read the source, so they miss
+data files, imports made at run time and other packages. Before reviewing a multi-file port, select
+the local files that affect it.
 
 ```sh
 rattle-anything contract track port --auto --include data/table.bin
@@ -529,7 +535,7 @@ the parts that matter.
 | `verify-project [MANIFEST] [--run] [--strict] [--signers KEYS]` | Review a verification plan, then run each Rattle gate and host test. Reports verification gaps separately. |
 | `mcp [--trusted]` | Serves embedded documentation over stdio. Full project tools require explicit trust. |
 | `sandbox DIR -- ARGS...` | Runs the CLI on a disposable tree with networking disabled. See [limits and writer permissions](SECURITY.md). |
-| `setup` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). |
+| `setup [--trusted]` | Adds the MCP server and the skill to your coding agents, or takes them out (`--remove`). `--trusted` gives them every MCP tool, not only the docs. |
 
 Every command takes `--json`.
 
@@ -543,7 +549,7 @@ Run `rattle-anything proof-library` to review the source of four reusable total 
 
 ### Prove a round trip
 
-In a trusted Rattle workspace, `rattle-anything roundtrip DIR encode decode` asks Rattle to prove a total function returning `decode(encode(input))` equals `input` on every value of the chosen domain. The default is u8. Use `--domain bytes` for borrowed byte slices with an owned byte vector result. Both functions must be defined in src/lib.rt. Their preconditions, result contracts and proofs must suffice for the composition. Inspect the exact statement with `--show`. This only previews it.
+In a trusted Rattle workspace, `rattle-anything roundtrip DIR encode decode` asks Rattle to prove a total function returning `decode(encode(input))` equals `input` on every value of the chosen domain. The default is u8. Use `--domain bytes` for borrowed byte slices with an owned byte vector result. Both functions must be defined in src/lib.rt. Their preconditions, result contracts and proofs must suffice for the composition. The theorem is in a module of its own, `ra_relation`, so a type of the port's that is called `u8` or `Vec` can't stand in for Rust's. Inspect the exact statement with `--show`. This only previews it.
 
 The command checks a disposable copy of src, specs, lemmas and proofs with a standard library build rule. The JSON snapshot identifies these copied sources, the generated theorem and build rule. This is a separate theorem for the Rattle implementations. It gives no claim about an unported encoder or an external host. It does not approve a contract, replace the gate or prove the reverse direction. Run the reverse composition separately if both directions matter.
 
@@ -763,7 +769,7 @@ Or connect an agent yourself:
 - **Skill.** [`skills/rattle-anything`](skills/rattle-anything/SKILL.md) follows the Agent
   Skills format. It tells an agent the loop, the ladder and the rules, and points it at
   Rattle's own `rattle` and `antt` skills for the proof language.
-- **MCP.** `rattle-anything mcp`, also declared in [`.mcp.json`](.mcp.json). By default only `explain` is available, including after setup. To allow project writes and command execution, explicitly configure `mcp --trusted` for a trusted client and project.
+- **MCP.** `rattle-anything mcp`, also declared in [`.mcp.json`](.mcp.json). By default it has only the docs, `explain`, and an agent with the skill runs the `rattle-anything` command for the rest. `rattle-anything setup --trusted`, or `mcp --trusted` in the settings, adds the other tools, which change files and run code as you: only you should turn them on.
 - **Claude Code plugin.** This repository is a plugin marketplace:
   `/plugin marketplace add spenservalerga/Rattle-Anything`, then
   `/plugin install rattle-anything@rattle-anything`.

@@ -17,10 +17,14 @@ A passing proof applies to the stated contract and assumptions.
 
 ## Distribution
 
-Use a reviewed copy of install.sh from v0.12.1 or newer with a current authenticated
-GitHub CLI. It requires a checksum and GitHub provenance from this repository's
-release workflow, hosted runners and the selected tag, even for mirrored archives.
-Pin a known version to prevent rollback. Older unsigned archives will be refused.
+install.sh always checks the archive's SHA-256. That comes from the same release page,
+so it finds a broken download and not a replaced release. With a current GitHub CLI that
+is signed in, the script also requires GitHub provenance from this repository's release
+workflow, hosted runners and the selected tag, even for mirrored archives, and installs
+nothing without it. It prints which checks it made. Where this matters, use a reviewed
+copy of the script, set RATTLE_ANYTHING_REQUIRE_PROVENANCE=1, which refuses to go on
+without the GitHub CLI, and pin a known version to prevent rollback. Archives from
+before v0.12.1 have no provenance, so that check refuses them.
 For older versions use cargo install rattle-anything-cli --locked --version '=0.11.0'
 with the desired exact version. Inspect the target's .cdx.json for Cargo build and
 runtime dependencies. It excludes OS packages and the separately installed compiler.

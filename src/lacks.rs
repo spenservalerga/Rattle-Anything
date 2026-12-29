@@ -559,6 +559,21 @@ fn mask_python(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
+/// The code without its strings and comments, and with `from x import (a,\n b)` on one line.
+pub fn python_lines(text: &str) -> String {
+    let mut flat = String::new();
+    let mut open = 0i32;
+    for c in mask_python(text).chars() {
+        match c {
+            '(' => open += 1,
+            ')' => open -= 1,
+            _ => {}
+        }
+        flat.push(if c == '\n' && open > 0 { ' ' } else { c });
+    }
+    flat
+}
+
 /// What is known of a module, or None if a port can do without a word on it.
 fn module(lang: &str, name: &str) -> Option<(String, String)> {
     let known = |row: &&Row| {
@@ -614,18 +629,7 @@ fn imports(lang: &str, path: &Path, text: &str) -> Vec<Import> {
                 // `_json` and the like are Python's own, in C.
                 (!top.is_empty() && !top.starts_with('_') && !own && !std).then(|| package(top))
             };
-            let code = mask_python(text);
-            // `from x import (a,\n b)` on one line.
-            let mut flat = String::new();
-            let mut open = 0i32;
-            for c in code.chars() {
-                match c {
-                    '(' => open += 1,
-                    ')' => open -= 1,
-                    _ => {}
-                }
-                flat.push(if c == '\n' && open > 0 { ' ' } else { c });
-            }
+            let flat = python_lines(text);
             for l in flat.lines().map(str::trim) {
                 if let Some(rest) = l.strip_prefix("import ") {
                     for part in rest.split(',') {

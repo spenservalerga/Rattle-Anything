@@ -131,6 +131,16 @@ port_larger() {
   "$tool" equivalent "$rel" encode decode
   if "$tool" equivalent "$rel" encode wrong > "$work/unequal.log" 2>&1; then fail "unequal functions accepted"; fi
   grep -q "goal returns" "$work/unequal.log" || fail "unequal functions failed for an unrelated reason"
+  # A port that calls something else `u8` proves nothing about u8, though its own functions fit each other.
+  for disguise in 'pub type u8 = bool;' 'use hidden::u8; mod hidden { pub type u8 = bool; }'; do
+    printf '#![targets("x86_64-linux")]\n%s\n%s\n' "$disguise" \
+      '#[total] pub fn encode(x: u8) -> u8 ensures { result ≡ x } { x }' > "$rel/src/lib.rt"
+    for command in roundtrip equivalent; do
+      if "$tool" "$command" "$rel" encode encode > "$work/disguise.log" 2>&1; then fail "$command took bool for u8"; fi
+      grep -q 'expected `bool`, found `u8`' "$work/disguise.log" || fail "$command refused a disguised u8 for another reason"
+    done
+  done
+  cp "$(dirname "$0")/relations/lib.rt" "$rel/src/lib.rt"
   bash "$(dirname "$0")/relations/cross.sh" "$tool" "$work"
   # Exercise a separately compiled module in this disposable copy only.
   sed -i '/^#!\[targets/a mod helper;' "$port/src/lib.rt"

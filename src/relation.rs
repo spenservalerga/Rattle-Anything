@@ -29,27 +29,41 @@ fn identifier(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// The theorem goes in a module of its own, which sees none of the port's names. So the `u8` or `Vec` that it
+/// states is Rust's, even in a port with a type of that name, whose functions then don't fit it.
 fn theorem(opts: &Options, equivalent: bool) -> Result<String> {
     ensure!(
         identifier(&opts.first) && identifier(&opts.second),
         "use simple function names"
     );
+    let (first, second) = (&opts.first, &opts.second);
     let domain = opts.domain.as_str();
     let (arg, out, expect, borrow) = if domain == "bytes" {
         ("&[u8]", "Vec<u8>", "input.now", "&")
     } else {
         (domain, domain, "input", "")
     };
-    if equivalent {
-        return Ok(format!(
-            "#[total]\npub fn ra_equivalent(input: {arg}) -> ({out}, {out})\n    ensures {{ result.0 ≡ result.1 }}\n{{\n    ({}(input), {}(input))\n}}\n",
-            opts.first, opts.second
-        ));
-    }
-    Ok(format!(
-        "#[total]\npub fn ra_roundtrip(input: {arg}) -> {out}\n    ensures {{ result ≡ {expect} }}\n{{\n    let encoded = {}(input);\n    {}({borrow}encoded)\n}}\n",
-        opts.first, opts.second
-    ))
+    let function = if equivalent {
+        format!(
+            "    pub fn ra_equivalent(input: {arg}) -> ({out}, {out})
+        ensures {{ result.0 ≡ result.1 }}
+    {{
+        (super::{first}(input), super::{second}(input))
+    }}
+"
+        )
+    } else {
+        format!(
+            "    pub fn ra_roundtrip(input: {arg}) -> {out}
+        ensures {{ result ≡ {expect} }}
+    {{
+        let encoded = super::{first}(input);
+        super::{second}({borrow}encoded)
+    }}
+"
+        )
+    };
+    Ok(format!("mod ra_relation {{\n    #[total]\n{function}}}\n"))
 }
 
 struct Scratch(PathBuf);
