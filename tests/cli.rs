@@ -2491,6 +2491,8 @@ fn install_script_installs_a_checked_release() {
         &gh,
         format!(
             r#"#!/bin/sh
+test "$1 $2" = "auth status" && exit 0
+test "$1 $2 $3" = "attestation verify --help" && exit 0
 test "$1 $2" = "attestation verify" && test -f "$3" &&
 test "$4 $5" = "--repo spenservalerga/Rattle-Anything" &&
 test "$6 $7" = "--signer-workflow spenservalerga/Rattle-Anything/.github/workflows/release.yml" &&
@@ -2508,9 +2510,11 @@ test "${{10}}" = "--deny-self-hosted-runners"
             .unwrap()
             .success()
     );
-    let install = |dir: &Path| {
+    let install_with = |dir: &Path, require: &str| {
+        // As `curl .. | sh` runs it.
         Command::new("sh")
-            .arg(repo().join("install.sh"))
+            .stdin(std::fs::File::open(repo().join("install.sh")).unwrap())
+            .env("RATTLE_ANYTHING_REQUIRE_PROVENANCE", require)
             .env(
                 "PATH",
                 format!(
@@ -2528,9 +2532,11 @@ test "${{10}}" = "--deny-self-hosted-runners"
             .output()
             .unwrap()
     };
+    let install = |dir: &Path| install_with(dir, "");
     let dir = tmp.path().join("bin");
-    let out = install(&dir);
+    let out = install_with(&dir, "1");
     assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("and its build provenance"));
     let v = Command::new(dir.join("rattle-anything"))
         .arg("--version")
         .output()
@@ -2540,11 +2546,34 @@ test "${{10}}" = "--deny-self-hosted-runners"
         format!("rattle-anything {}", env!("CARGO_PKG_VERSION"))
     );
 
-    std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
+    // A signed-in gh that refuses the archive is the last word.
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\ncase \"$*\" in \"auth status\" | *--help) exit 0 ;; esac\nexit 1\n",
+    )
+    .unwrap();
     let rejected = tmp.path().join("rejected");
     let out = install(&rejected);
     assert!(!out.status.success() && text(&out).contains("provenance verification failed"));
     assert!(!rejected.exists());
+
+    // One that can't check says so, and the checksum still counts.
+    for (script, why) in [
+        ("#!/bin/sh\ntest \"$1\" = attestation\n", "isn't signed in"),
+        ("#!/bin/sh\nexit 1\n", "too old"),
+    ] {
+        std::fs::write(&gh, script).unwrap();
+        let out = install_with(&rejected, "1");
+        assert!(!out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("can't check the build provenance"));
+        assert!(!rejected.exists());
+        let plain = tmp.path().join("plain");
+        let out = install(&plain);
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("its SHA-256 only"), "{}", text(&out));
+        assert!(text(&out).contains(why), "{}", text(&out));
+        std::fs::remove_dir_all(&plain).unwrap();
+    }
 
     // A download that doesn't match its checksum installs nothing.
     std::fs::write(&sum_file, format!("{}  {tarball}\n", "0".repeat(64))).unwrap();
@@ -3945,10 +3974,60 @@ fn relation_preview_is_not_a_proof_and_refuses_injected_source() {
         let theorem = result["theorem"].as_str().unwrap();
         assert!(theorem.contains("ensures { result ≡ input"));
         assert_eq!(theorem.contains("decode(&encoded)"), domain == "bytes");
+        // In a module of its own, where the port can't give `u8` another meaning.
+        assert!(theorem.starts_with("mod ra_relation {"), "{theorem}");
+        assert!(theorem.contains("super::encode(input)"), "{theorem}");
     }
     assert!(!invoke("encode(x); panic!()", "u8").status.success());
     assert!(!invoke("encode", "u8) {}").status.success());
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn files_that_the_lock_would_not_cover_are_named_until_they_are_tracked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::write(dir.join("helper.py"), "K = 1\n").unwrap();
+    std::fs::write(dir.join("unused.py"), "").unwrap();
+    std::fs::write(
+        dir.join("m.py"),
+        "from helper import K\n\ndef add(x):\n    return (x + K) % 256\n",
+    )
+    .unwrap();
+    let signature = ["--sig", "fn add(x: u8) -> u8", "--level", "total"];
+    let o = run(
+        &[
+            &["bridge", "m.py", "add", "--out", "port"][..],
+            &signature[..],
+        ]
+        .concat(),
+        dir,
+    );
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("`../helper.py`"), "{}", text(&o));
+    assert!(!text(&o).contains("unused.py"), "{}", text(&o));
+    let review = || {
+        let o = run(&["contract", "review", "port", "--json"], dir);
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        (
+            v["result"]["untracked"].clone(),
+            text(&run(&["trust", "port"], dir)),
+        )
+    };
+    let (untracked, trust) = review();
+    assert_eq!(untracked, serde_json::json!(["../helper.py"]));
+    assert!(trust.contains("Not covered by any lock"), "{trust}");
+    let o = run(&["contract", "review", "port"], dir);
+    assert!(text(&o).contains("**The lock doesn't cover a file"));
+    let o = run(&["contract", "lock", "port"], dir);
+    assert!(o.status.success(), "{}", text(&o));
+    assert!(text(&o).contains("doesn't cover these files"));
+
+    let o = run(&["contract", "track", "port", "--auto"], dir);
+    assert!(o.status.success(), "{}", text(&o));
+    let (untracked, trust) = review();
+    assert_eq!(untracked, serde_json::json!([]));
+    assert!(!trust.contains("Not covered by any lock"), "{trust}");
 }
 
 #[test]

@@ -320,6 +320,8 @@ pub fn call(name: &str, args: &Value) -> Result<Report> {
     }
 }
 
+const DOCS_ONLY: &str = " This server has only the documentation. Run the `rattle-anything` command in a shell for the rest. Only the user may turn on the MCP tools, with `rattle-anything setup --trusted` (or `mcp --trusted` in the settings).";
+
 fn allowed(name: &str, trusted: bool) -> bool {
     trusted || name == "explain"
 }
@@ -351,7 +353,10 @@ pub fn serve(trusted: bool) -> Result<()> {
                 "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "rattle-anything", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Port code to Rattle and prove it. Start with `explain` topic `loop`. A unit is done only when `gate` passes; never weaken a contract or skip proofs to get there."
+                "instructions": format!(
+                    "Port code to Rattle and prove it. Start with `explain` topic `loop`. A unit is done only when `gate` passes; never weaken a contract or skip proofs to get there.{}",
+                    if trusted { "" } else { DOCS_ONLY }
+                )
             })),
             "ping" => Ok(json!({})),
             "tools/list" => {
@@ -368,9 +373,7 @@ pub fn serve(trusted: bool) -> Result<()> {
                 let response = if allowed(name, trusted) {
                     call(name, &args)
                 } else {
-                    Err(anyhow!(
-                        "Documentation only. Project tools require mcp --trusted."
-                    ))
+                    Err(anyhow!("`{name}` isn't available.{DOCS_ONLY}"))
                 };
                 Ok(match response {
                     Ok(r) => {

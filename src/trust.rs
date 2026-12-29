@@ -216,6 +216,14 @@ pub fn trust(project: &Project, signers: Option<&Path>) -> Result<Report> {
             );
         }
     }
+    let untracked = crate::dependencies::untracked(project)?;
+    if !untracked.is_empty() {
+        let _ = writeln!(
+            text,
+            "- **Not covered by any lock:** {}, which the original uses or is built with. `contract track DIR --auto` selects such files.",
+            crate::dependencies::named(&untracked)
+        );
+    }
     let mut axioms = Vec::new();
     if let Some(lock) = &project.manifest.lock {
         for v in &views {

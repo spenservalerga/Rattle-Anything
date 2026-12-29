@@ -324,6 +324,7 @@ pub fn add_unit(dir: &Path, a: BridgeArgs) -> Result<Report> {
             "\nThe contract now has a new function, so it no longer matches its lock: the user relocks it after review."
         );
     }
+    text.push_str(&untracked_note(&project)?);
     let _ = writeln!(
         text,
         "\nNext: rattle-anything record {} --unit {}",
@@ -479,6 +480,7 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
     lacks.retain(|(f, _)| joined.iter().any(|n| n.rsplit('.').next() == Some(f)));
     let (note, lacks_json) = lacks_text(&lacks);
     report.push_str(&note);
+    report.push_str(&untracked_note(&Project::load(&dir)?)?);
     let _ = writeln!(
         report,
         "\nNext: rattle-anything record {} (every unit)",
@@ -489,6 +491,20 @@ pub fn bridge_all(a: BridgeArgs, into: Option<PathBuf>, sigs: &[String]) -> Resu
         ok: true,
         json: json!({"dir": dir, "ported": ported, "skipped": skipped_json(&skipped), "lacks": lacks_json}),
     })
+}
+
+/// Which files the lock will say nothing of, while there is time to select them.
+fn untracked_note(project: &Project) -> Result<String> {
+    let files = crate::dependencies::untracked(project)?;
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "\nThe original uses or is built with other files: {}. The contract's lock won't cover them unless you \
+         select them first: rattle-anything contract track {} --auto\n",
+        crate::dependencies::named(&files),
+        project.dir.display()
+    ))
 }
 
 /// The Rust source whose function the port starts from: the original's, or for a method, the
@@ -672,6 +688,7 @@ pub fn bridge(a: BridgeArgs) -> Result<Report> {
             "\nThere is no Rattle toolchain, so MODULE.bazel has a placeholder path. Before a Rattle build, run `rattle-anything toolchain install`, or set RATTLE_HOME to the folder of Rattle's repository (with rattle/ and antt/), then `rattle-anything bridge --refresh`."
         );
     }
+    text.push_str(&untracked_note(&project)?);
     let _ = writeln!(text, "\nNext: rattle-anything record {}", dir.display());
     Ok(Report {
         text,

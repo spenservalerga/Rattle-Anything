@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 const NAME: &str = "rattle-anything";
+const TRUSTED: &str = "--trusted";
 
 macro_rules! skill_files {
     ($($name:literal),* $(,)?) => {
@@ -155,6 +156,8 @@ pub struct Options {
     pub agents: Vec<Agent>,
     /// The program the agents run, with `mcp` as its argument.
     pub command: String,
+    /// Give the agents every MCP tool, not only the docs. Otherwise each keeps what it has.
+    pub trusted: bool,
     pub remove: bool,
     pub dry_run: bool,
 }
@@ -186,6 +189,9 @@ struct Change {
     file: PathBuf,
     action: Action,
     backup: Option<PathBuf>,
+    /// For an agent's server that stays: whether it has every tool, or only the docs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trusted: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -220,14 +226,18 @@ pub fn setup(opts: &Options) -> Result<Report> {
         let skill_dir = agent.dir(&opts.places).join("skills").join(NAME);
         for (done, file) in [
             (server(agent, &settings, opts), &settings),
-            (skill(&skill_dir, opts), &skill_dir),
+            (
+                skill(&skill_dir, opts).map(|(action, backup)| (action, backup, None)),
+                &skill_dir,
+            ),
         ] {
             match done {
-                Ok((action, backup)) => changes.push(Change {
+                Ok((action, backup, trusted)) => changes.push(Change {
                     agent: agent.name(),
                     file: file.clone(),
                     action,
                     backup,
+                    trusted,
                 }),
                 Err(e) => failed.push(Failure {
                     agent: agent.name(),
@@ -246,13 +256,23 @@ fn report(opts: &Options, changes: &[Change], failed: &[Failure]) -> Result<Repo
         text.push_str("Dry run: nothing is written.\n");
     }
     if !opts.remove {
-        let _ = writeln!(text, "MCP server: {} mcp", opts.command);
+        let _ = writeln!(text, "MCP server: {}", opts.command);
     }
     for c in changes {
         let action = format!("{:?}", c.action).to_lowercase();
         let _ = writeln!(text, "{:<9} {action:<9} {}", c.agent, c.file.display());
         if let Some(b) = &c.backup {
             let _ = writeln!(text, "{:20}earlier copy: {}", "", b.display());
+        }
+        match c.trusted {
+            // What the user chose before is worth a word, since this run didn't ask for it.
+            Some(true) if !opts.trusted => {
+                let _ = writeln!(text, "{:20}every tool: it keeps your --trusted", "");
+            }
+            Some(true) => {
+                let _ = writeln!(text, "{:20}every tool, as you asked", "");
+            }
+            _ => {}
         }
         if c.action == Action::Linked {
             let _ = writeln!(text, "{:20}a link, so its files are left as they are", "");
@@ -272,6 +292,20 @@ fn report(opts: &Options, changes: &[Change], failed: &[Failure]) -> Result<Repo
              `rattle-anything doctor` says which tools this machine has.\n"
         });
     }
+    let docs_only: Vec<&str> = changes
+        .iter()
+        .filter(|c| c.trusted == Some(false))
+        .map(|c| c.agent)
+        .collect();
+    if !docs_only.is_empty() {
+        let _ = writeln!(
+            text,
+            "\nThe MCP server gives {} only the docs. The skill has an agent run the `rattle-anything` command for \
+             the rest,\nwhich works wherever it may run commands. To give it the MCP tools too, which change files \
+             and run code as you:\n  rattle-anything setup --trusted",
+            docs_only.join(", ")
+        );
+    }
     Ok(Report {
         ok: failed.is_empty(),
         json: json!({
@@ -286,7 +320,12 @@ fn report(opts: &Options, changes: &[Change], failed: &[Failure]) -> Result<Repo
 }
 
 /// Changes the server's entry in a settings file, and gives the copy kept of the file.
-fn server(agent: Agent, path: &Path, opts: &Options) -> Result<(Action, Option<PathBuf>)> {
+/// Also gives whether the server has every tool, unless it is gone.
+fn server(
+    agent: Agent,
+    path: &Path,
+    opts: &Options,
+) -> Result<(Action, Option<PathBuf>, Option<bool>)> {
     let old = match std::fs::read_to_string(path) {
         Ok(t) => Some(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -308,15 +347,52 @@ fn server(agent: Agent, path: &Path, opts: &Options) -> Result<(Action, Option<P
             )
         }
     })?;
+    let trusted = (!opts.remove).then(|| is_trusted(agent, &new));
     if opts.dry_run || matches!(action, Action::Unchanged | Action::Absent) {
-        return Ok((action, None));
+        return Ok((action, None, trusted));
     }
     let backup = match &old {
         Some(_) => Some(keep_copy(path)?),
         None => None,
     };
     write(path, &new)?;
-    Ok((action, backup))
+    Ok((action, backup, trusted))
+}
+
+/// Whether the entry in these settings runs `mcp --trusted`.
+fn is_trusted(agent: Agent, text: &str) -> bool {
+    if agent == Agent::Codex {
+        let Ok(doc) = text.parse::<DocumentMut>() else {
+            return false;
+        };
+        return doc
+            .get("mcp_servers")
+            .and_then(|s| s.get(NAME)?.get("args")?.as_array())
+            .is_some_and(|a| a.iter().any(|w| w.as_str() == Some(TRUSTED)));
+    }
+    let Ok(settings) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let (servers, words) = match agent {
+        // As `edit_json` picks it.
+        Agent::OpenCode if settings["mcp"]["servers"].is_object() => {
+            (&settings["mcp"]["servers"], "command")
+        }
+        Agent::OpenCode => (&settings["mcp"], "command"),
+        _ => (&settings["mcpServers"], "args"),
+    };
+    servers[NAME][words]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|w| w == TRUSTED))
+}
+
+/// What the program is run with. A choice that the user made before stays until `--remove`.
+fn arguments(agent: Agent, text: &str, opts: &Options) -> Vec<&'static str> {
+    if opts.trusted || is_trusted(agent, text) {
+        vec!["mcp", TRUSTED]
+    } else {
+        vec!["mcp"]
+    }
 }
 
 fn by_hand(agent: Agent, opts: &Options) -> String {
@@ -335,10 +411,15 @@ fn edit_json(agent: Agent, text: &str, opts: &Options) -> Result<(String, Action
     } else {
         serde_json::from_str(text).context("it isn't plain JSON")?
     };
+    let args = arguments(agent, text, opts);
     let set = match agent {
-        Agent::Claude => json!({"type": "stdio", "command": opts.command, "args": ["mcp"]}),
-        Agent::OpenCode => json!({"type": "local", "command": [opts.command, "mcp"]}),
-        _ => json!({"command": opts.command, "args": ["mcp"]}),
+        Agent::Claude => json!({"type": "stdio", "command": opts.command, "args": args}),
+        Agent::OpenCode => {
+            let mut command = vec![opts.command.as_str()];
+            command.extend(args);
+            json!({"type": "local", "command": command})
+        }
+        _ => json!({"command": opts.command, "args": args}),
     };
     let key = if agent == Agent::OpenCode {
         "mcp"
@@ -443,10 +524,14 @@ fn edit_toml(text: &str, opts: &Options) -> Result<(String, Action)> {
             .get_mut(NAME)
             .and_then(Item::as_table_like_mut)
             .context("its `mcp_servers.rattle-anything` isn't a table")?;
-        let args = toml_edit::Array::from_iter(["mcp"]);
+        let words = arguments(Agent::Codex, text, opts);
+        let args = toml_edit::Array::from_iter(words.iter().copied());
         let is_mcp = |i: &Item| {
-            i.as_array()
-                .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp"))
+            i.as_array().is_some_and(|a| {
+                a.iter()
+                    .map(|v| v.as_str())
+                    .eq(words.iter().map(|w| Some(*w)))
+            })
         };
         let same = entry.get("command").and_then(Item::as_str) == Some(&opts.command)
             && entry.get("args").is_some_and(is_mcp)
@@ -581,6 +666,7 @@ mod tests {
             },
             agents: agents.to_vec(),
             command: "/opt/ra".into(),
+            trusted: false,
             remove: false,
             dry_run: false,
         }
@@ -674,6 +760,48 @@ mod tests {
         let (new, action) = edit_toml(old, &o).unwrap();
         assert_eq!(action, Action::Updated);
         assert!(!new.contains("enabled"));
+    }
+
+    #[test]
+    fn only_the_user_gives_every_tool_and_it_stays() {
+        let t = tempfile::tempdir().unwrap();
+        let h = t.path();
+        let p = Places {
+            home: h.into(),
+            ..Places::default()
+        };
+        let trusted = || {
+            Agent::ALL
+                .into_iter()
+                .filter(|a| is_trusted(*a, &read(a.settings(&p))))
+                .count()
+        };
+        let first = setup(&opts(h, &Agent::ALL)).unwrap();
+        assert!(first.text.contains("only the docs"), "{}", first.text);
+        assert!(first.text.contains("setup --trusted"));
+        assert_eq!(trusted(), 0);
+        let all = Options {
+            trusted: true,
+            ..opts(h, &Agent::ALL)
+        };
+        let given = setup(&all).unwrap();
+        assert_eq!(given.text.matches(" updated ").count(), 5);
+        assert!(!given.text.contains("only the docs"), "{}", given.text);
+        assert_eq!(trusted(), 5);
+        // Running it again, or with another path, isn't a change of mind.
+        let again = setup(&opts(h, &Agent::ALL)).unwrap();
+        assert_eq!(again.text.matches(" unchanged ").count(), 10);
+        assert_eq!(again.text.matches("keeps your --trusted").count(), 5);
+        let moved = Options {
+            command: "/new/ra".into(),
+            ..opts(h, &Agent::ALL)
+        };
+        assert!(setup(&moved).unwrap().ok);
+        assert_eq!(trusted(), 5);
+        // Taking it out is.
+        assert!(setup(&removing(h, &Agent::ALL)).unwrap().ok);
+        assert!(setup(&opts(h, &Agent::ALL)).unwrap().ok);
+        assert_eq!(trusted(), 0);
     }
 
     #[test]

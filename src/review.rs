@@ -64,6 +64,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
     );
 
     let dependencies = crate::dependencies::review(project, &mut text)?;
+    let untracked = crate::dependencies::untracked(project)?;
     let mut missing = Vec::new();
     let mut units = Vec::new();
     for v in &views {
@@ -160,6 +161,21 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
 
     missing.dedup();
     text.push_str("\n## Before you lock it\n\n");
+    if !untracked.is_empty() {
+        let it = if untracked.len() == 1 { "it" } else { "them" };
+        let _ = writeln!(
+            text,
+            "**The lock doesn't cover {} that the original uses or is built with:** {}. A change there could change the original's \
+             answers, and the lock would still match. To cover {it}, run `rattle-anything contract track DIR --auto`, \
+             or name {it} with `--include FILE`, and then review and lock.\n",
+            if untracked.len() == 1 {
+                "a file".to_string()
+            } else {
+                format!("{} files", untracked.len())
+            },
+            crate::dependencies::named(&untracked),
+        );
+    }
     if !missing.is_empty() {
         let _ = writeln!(
             text,
@@ -187,7 +203,7 @@ pub fn review(project: &Project, unit: Option<&str>) -> Result<Report> {
     Ok(Report {
         text,
         ok: missing.is_empty(),
-        json: json!({"units": units, "without_words": missing,"dependencies":dependencies}),
+        json: json!({"units": units, "without_words": missing, "dependencies": dependencies, "untracked": untracked}),
     })
 }
 

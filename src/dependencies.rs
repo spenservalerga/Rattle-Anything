@@ -271,6 +271,52 @@ pub fn review(p: &Project, text: &mut String) -> Result<Value> {
     describe(p, &snapshot, text)
 }
 
+/// The local files that the originals name in their source and the lock says nothing of, relative to the port.
+pub fn untracked(p: &Project) -> Result<Vec<String>> {
+    let mut snapshot = String::new();
+    append(p, &mut snapshot, false)?;
+    let real = |path: PathBuf| fs::canonicalize(&path).unwrap_or(path);
+    let mut covered: BTreeSet<PathBuf> = files(&snapshot)?
+        .into_keys()
+        .map(|name| real(p.dir.join(name)))
+        .collect();
+    let mut originals = BTreeSet::new();
+    for view in p.views(None)? {
+        originals.extend(view.original_path().map(real));
+        let o = &view.manifest.original;
+        for word in o.cmd.iter().chain(&o.program).flatten() {
+            let path = p.dir.join(word);
+            if Path::new(word).is_relative() && path.is_file() {
+                originals.insert(real(path));
+            }
+        }
+    }
+    covered.extend(originals.iter().cloned());
+    let needed: BTreeSet<PathBuf> = originals
+        .iter()
+        .flat_map(|path| crate::imports::local_files(path))
+        .collect();
+    Ok(needed
+        .difference(&covered)
+        .map(|path| relative_to(path, &p.dir))
+        .collect())
+}
+
+/// Those files as a list for a sentence.
+pub fn named(files: &[String]) -> String {
+    const MOST: usize = 10;
+    let mut text = files
+        .iter()
+        .take(MOST)
+        .map(|f| format!("`{f}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if files.len() > MOST {
+        let _ = write!(text, " and {} more", files.len() - MOST);
+    }
+    text
+}
+
 fn describe(p: &Project, snapshot: &str, text: &mut String) -> Result<Value> {
     let lock = p.manifest.lock.as_ref();
     let before = files(lock.map_or("", |l| &l.reference))?;

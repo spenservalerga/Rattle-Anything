@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `roundtrip` and `equivalent` could say "proved on u8" of a port with a type of its own called `u8`, such as `type u8 = bool`, after a
+  proof about that type. The theorem is now in a module of its own, `ra_relation`, where such names mean Rust's, and the port is refused. The
+  gate wasn't affected. A proof written by hand for the theorem now starts with `ra_relation-`, as the build prints it.
+- `curl -fsSL https://raw.githubusercontent.com/spenservalerga/Rattle-Anything/main/install.sh | sh` works again without the GitHub CLI. It
+  checks the SHA-256, and the build provenance too if the GitHub CLI is there and signed in, and says which it did.
+  `RATTLE_ANYTHING_REQUIRE_PROVENANCE=1` refuses to install without the second.
+- `setup` says that the MCP server has only the docs, `setup --trusted` turns on every tool, and running `setup` again no longer takes that back.
+- `bridge`, `contract review`, `contract lock` and `trust` name the local files that the original uses and the lock doesn't cover, such as an
+  imported helper or an included header. `contract track` covers them, as before.
+
 ## 0.19.0 (2026-12-28)
 
 - Add model equivalence proofs and optional comparisons of two source-language originals and their ports. Ship reusable total primitives with `proof-library`.
