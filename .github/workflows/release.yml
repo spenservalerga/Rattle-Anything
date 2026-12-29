@@ -1,8 +1,11 @@
 name: Release
 
+# Runs on a tag: one that is pushed, or one that "Publish a version" (tag.yml) made, which starts this.
+
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,11 +24,13 @@ jobs:
           fetch-depth: 0
       - name: Require a release commit on main with matching metadata
         run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::This runs on a tag. To make one, run the workflow \"Publish a version\"."
+            exit 1
+          fi
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          version=$(bash security/version.sh)
           test "v$version" = "$GITHUB_REF_NAME"
-          test "$(jq -r .version .claude-plugin/plugin.json)" = "$version"
-          test "$(awk '/^## /{print $2; exit}' CHANGELOG.md)" = "$version"
 
   build:
     needs: validate

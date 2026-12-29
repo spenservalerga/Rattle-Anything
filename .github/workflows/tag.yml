@@ -1,0 +1,35 @@
+name: Publish a version
+
+# The button for a release: Run workflow, on main, with the version typed in. It tags main and starts
+# the Release workflow on the tag, so the downloads are built and attested as for a tag that is pushed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version on main, such as 0.19.1. Publishing it can't be undone.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # The tag
+      actions: write # The checks of the commit, and starting Release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag the tested commit and start its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash security/tag.sh

@@ -39,8 +39,12 @@ runtime dependencies. It excludes OS packages and the separately installed compi
   if adding collaborators. Confirm settings in GitHub after application, including
   private reporting, vulnerability alerts and immutable releases. The files alone
   do not activate server settings.
-- Create a vX.Y.Z tag on the tested main commit matching Cargo, plugin and changelog.
-  Wait for Release. The workflow verifies the attested assets, assembles a draft,
+- To release, open Actions > Publish a version > Run workflow, on main, and type the
+  version. It refuses if Cargo, plugin and changelog don't all have that version, or if a
+  check of that commit hasn't passed. Then it creates the vX.Y.Z tag and starts Release on it.
+  Pushing the tag by hand works too. Don't create the release on GitHub's releases page:
+  releases are immutable, so the workflow couldn't add its files.
+- Wait for Release. The workflow verifies the attested assets, assembles a draft,
   publishes it and then publishes the crate. Retry failed jobs with the original
   artifacts. Investigate mismatches and use a new version for corrections.
 - Configure a crates.io trusted publisher for rattle-anything-cli with repository
