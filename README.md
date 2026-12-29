@@ -84,7 +84,7 @@ If the [GitHub CLI](https://cli.github.com) is installed and signed in, the scri
 this repository's release workflow built the download, and installs nothing if that fails. It
 says which checks it made. `RATTLE_ANYTHING_REQUIRE_PROVENANCE=1` makes the second one a must.
 
-`RATTLE_ANYTHING_VERSION=v0.19.0` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
+`RATTLE_ANYTHING_VERSION=v0.19.1` picks a release and `RATTLE_ANYTHING_INSTALL_DIR` the folder.
 Rust is still needed for previews.
 See [security and provenance](SECURITY.md) for what each check is worth.
 
@@ -796,7 +796,7 @@ response   <id> TAB ok TAB <value>      options n / s<v>, f64 d<16 hex digits of
 
 ## Status
 
-Version 0.19.0. What has been run:
+Version 0.19.1. What has been run:
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
   on stable Rust. The preview tests cover eleven example ports and require every step

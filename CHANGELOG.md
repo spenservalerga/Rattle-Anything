@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.1 (2026-12-29)
 
 - `roundtrip` and `equivalent` could say "proved on u8" of a port with a type of its own called `u8`, such as `type u8 = bool`, after a
   proof about that type. The theorem is now in a module of its own, `ra_relation`, where such names mean Rust's, and the port is refused. The
