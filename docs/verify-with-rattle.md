@@ -1,5 +1,7 @@
 # Verifying ports with Rattle's toolchain
 
+[All docs](README.md)
+
 Without Rattle, Rattle Anything checks behavior: the port matches the original on recorded and
 held-out inputs (the `preview` runner). The gate passes only when Rattle itself has built the
 port and checked every proof (the `rattle` runner). This guide sets that up and runs the
