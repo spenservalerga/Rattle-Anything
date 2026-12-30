@@ -19,6 +19,9 @@ not in this repository: see https://github.com/anthropics/rattle, whose `skills/
   so keep them accurate. `tests/writing.sh` has Rattle check what `writing.md` says, in seconds.
 - `tests/stress.sh` checks `stress` with Rattle, in under a minute once its library is proved. `src/lacks.rs` has the table
   of what Rattle lacks: check a new row with its compiler, and Rust's in `tests/writing.sh`.
+- `README.md` is for newcomers and stays short. Details go in `docs/`, whose `README.md` lists every page. `tests/docs.rs`
+  checks the links, that `docs/commands.md` has every command, and that the README's first port gives the output it shows.
+  A new version is also named in `docs/status.md`, `docs/install.md` and `install.sh`.
 - `examples/media/make.py` makes the pictures in the READMEs from real runs. Run it again when the
   gate's output or an example changes.
 - `notices/collect.sh` puts the licenses of the libraries in a release's archives. CI runs it too.

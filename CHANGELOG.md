@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The README is short, and starts with a first port to try. Everything else is in pages of its own, listed in `docs/README.md`,
+  which a release's archives now have too.
+
 ## 0.19.1 (2026-12-29)
 
 - `roundtrip` and `equivalent` could say "proved on u8" of a port with a type of its own called `u8`, such as `type u8 = bool`, after a

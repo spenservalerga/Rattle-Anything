@@ -315,7 +315,7 @@ How many primes are there up to a number? [`primes.py`](originals/primes.py) tri
 easy to trust and very slow, so above 10,000 it gives up. The port may not: its contract is about all 4,294,967,296
 numbers that fit in 32 bits, and says in [four short definitions](ports/primes-rt/specs/Lib.antt) what a prime is.
 
-From there an AI made it faster, and [`improve`](../README.md#code-that-rewrites-itself) judged every try. The code
+From there an AI made it faster, and [`improve`](../docs/proofs.md#code-that-rewrites-itself) judged every try. The code
 changed beyond recognition. The contract never did, so all you need to read is that.
 
 - **[Version 1](ports/primes-rt/versions/1/src/lib.rt)** does what the Python does. Up to a million it takes 74 seconds.
@@ -618,9 +618,39 @@ The [spec](ports/utf8-rt/specs/Lib.antt) says what UTF-8 is, and not how Go comp
 after markers, in as few bytes as hold them. Go's 256-entry table, its mask that tests eight bytes at once and its walk
 back from the end all have to come to that, for every input.
 
-A spec can be wrong too, so Rattle also proved [what this one comes to](ports/utf8-rt/proofs/Meaning.antt): decoding
-gives back what was encoded and the other way round, and `Valid` is true for UTF-8 as Rattle's own library defines it, and
-for nothing else. The [main README](../README.md#a-proved-library-from-gos-standard-library) goes through it.
+Here is all that it says of a rune of two bytes:
+
+```text
+later b = leb 128 b && ltb b 192
+two p = (byte p 0 - 192) * 64 + (byte p 1 - 128)
+is_two p = leb 192 (byte p 0) && ltb (byte p 0) 224 && later (byte p 1) && leb 128 (two p)
+```
+
+A spec can be wrong too, and then the proofs would be of the wrong thing. So
+[`proofs/Meaning.antt`](ports/utf8-rt/proofs/Meaning.antt) has Rattle check what this one comes to:
+
+- Decoding gives back every rune that was encoded, whatever bytes follow it, and `DecodeLastRune` does whatever comes before.
+- Encoding gives back the bytes that were decoded.
+- `Valid` is true for the texts that Rattle's own library calls UTF-8, and for no others.
+- `FullRune` is false just where some more bytes would make a longer rune.
+
+To check it yourself, with [Rattle and Bazel](../docs/verify-with-rattle.md) installed:
+
+```sh
+rattle-anything bridge --refresh examples/ports/utf8-rt      # writes this machine's paths
+rattle-anything gate examples/ports/utf8-rt --runner rattle
+```
+
+Three things differ from Go. A Go string can hold any bytes, so the functions on strings take `&[u8]` here and call their
+twins. `EncodeRune` panics in Go if the buffer is too short, and here a caller has to prove that it isn't.
+And where Go saves a branch with a mask of all ones or none, the port has an `if`.
+
+The original, [`utf8.go`](originals/utf8.go), is under [Go's BSD license](originals/LICENSE-go), and so is the port derived
+from it.
+
+The [Go path benchmark](../bench/path) exercises a second standard library package.
+It compares all eight exported functions with Go 1.22.12, measures upstream statement
+coverage and checks an L2 port with Rattle. Its generated contract awaits human review.
 
 ## A rattlesnake, path traced
 

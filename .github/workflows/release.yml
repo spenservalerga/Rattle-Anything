@@ -64,7 +64,7 @@ jobs:
         run: |
           name=rattle-anything-${GITHUB_REF_NAME}-${{ matrix.target }}
           mkdir "$name"
-          cp target/${{ matrix.target }}/release/rattle-anything README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name"/
+          cp -R target/${{ matrix.target }}/release/rattle-anything README.md docs CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name"/
           notices/collect.sh ${{ matrix.target }} "$name/notices"
           python3 security/sbom.py ${{ matrix.target }} > "$name.cdx.json"
           tar czf "$name.tar.gz" "$name"

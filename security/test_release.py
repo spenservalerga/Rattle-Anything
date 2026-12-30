@@ -2,12 +2,25 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
 import os
 
 from sbom import inventory
+
+
+def project(root, cargo, plugin, changelog):
+    """What the scripts read of a repository, with these versions in it."""
+    for folder in ("src", "security", ".claude-plugin"):
+        (root / folder).mkdir()
+    for script in ("version.sh", "tag.sh"):
+        shutil.copy(Path("security") / script, root / "security")
+    (root / "src/lib.rs").touch()
+    (root / "Cargo.toml").write_text(f'[package]\nname = "x"\nversion = "{cargo}"\n')
+    (root / ".claude-plugin/plugin.json").write_text(json.dumps({"version": plugin}))
+    (root / "CHANGELOG.md").write_text(f"# Changes\n\n## {changelog} (today)\n\n## 1.0.0\n")
 
 
 class Release(unittest.TestCase):
@@ -64,12 +77,11 @@ esac
             self.assertNotRegex((root / "calls").read_text(), r"upload|edit|delete")
 
     def test_the_button_tags_only_a_tested_version_and_starts_its_release(self):
-        version = subprocess.run(["bash", "security/version.sh"], capture_output=True, text=True,
-                                 check=True).stdout.strip()
-        tag, head = "v" + version, "a" * 40
+        version, tag, head = "1.2.3", "v1.2.3", "a" * 40
         passed = {f".github/workflows/{name}.yml": "success" for name in ("ci", "security", "proofs")}
 
-        def press(typed=version, ref="refs/heads/main", checks=passed, tagged=None, release=None, starts=True):
+        def press(typed=version, ref="refs/heads/main", checks=passed, tagged=None, release=None, starts=True,
+                  changelog=version):
             """The exit status, and what it asked GitHub to change."""
             answers = {
                 f"actions/runs?head_sha={head}&branch=main&event=push&per_page=100": {"workflow_runs": [
@@ -84,6 +96,7 @@ esac
             }
             with tempfile.TemporaryDirectory() as work:
                 root = Path(work)
+                project(root, version, version, changelog)
                 (root / "answers").write_text(json.dumps(answers))
                 (root / "changes").touch()
                 gh = root / "gh"
@@ -101,8 +114,8 @@ fi
                            PATH=work + ":" + os.environ["PATH"], GITHUB_REPOSITORY="o/r", GITHUB_REF=ref,
                            GITHUB_SHA=head, GITHUB_SERVER_URL="https://github.com",
                            GITHUB_STEP_SUMMARY=str(root / "summary"))
-                done = subprocess.run(["bash", "security/tag.sh"], env=env, capture_output=True, text=True)
-                self.assertEqual(done.returncode != 0, "::error::" in done.stdout, done)
+                done = subprocess.run(["bash", "security/tag.sh"], cwd=root, env=env, capture_output=True, text=True)
+                self.assertEqual(done.returncode != 0, "::error::" in done.stdout + done.stderr, done)
                 return done.returncode == 0, (root / "changes").read_text().splitlines()
 
         make = f"repos/o/r/git/refs -f ref=refs/tags/{tag} -f sha={head} --silent"
@@ -117,6 +130,8 @@ fi
         nothing = (False, [])
         self.assertEqual(press(typed="0.0.1"), nothing)
         self.assertEqual(press(typed=""), nothing)
+        # As main is between two releases.
+        self.assertEqual(press(changelog="Unreleased"), nothing)
         self.assertEqual(press(ref="refs/heads/other"), nothing)
         self.assertEqual(press(checks={}), nothing)
         for name in passed:
@@ -130,18 +145,11 @@ fi
         self.assertEqual(press(tagged="b" * 40), nothing)
 
     def test_the_files_agree_on_the_version(self):
-        script = Path("security/version.sh").resolve()
         for cargo, plugin, changelog in (("1.2.3",) * 3, ("1.2.4", "1.2.3", "1.2.3"),
                                          ("1.2.3", "1.2.4", "1.2.3"), ("1.2.3", "1.2.3", "Unreleased")):
             with tempfile.TemporaryDirectory() as work:
-                root = Path(work)
-                for folder in ("src", ".claude-plugin"):
-                    (root / folder).mkdir()
-                (root / "src/lib.rs").touch()
-                (root / "Cargo.toml").write_text(f'[package]\nname = "x"\nversion = "{cargo}"\n')
-                (root / ".claude-plugin/plugin.json").write_text(json.dumps({"version": plugin}))
-                (root / "CHANGELOG.md").write_text(f"# Changes\n\n## {changelog} (today)\n\n## 1.0.0\n")
-                done = subprocess.run(["bash", script], cwd=root, capture_output=True, text=True)
+                project(Path(work), cargo, plugin, changelog)
+                done = subprocess.run(["bash", "security/version.sh"], cwd=work, capture_output=True, text=True)
                 agree = cargo == plugin == changelog
                 self.assertEqual((done.returncode == 0, done.stdout), (agree, cargo + "\n" if agree else ""))
 

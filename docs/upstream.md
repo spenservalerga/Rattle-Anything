@@ -1,5 +1,7 @@
 # Following Rattle upstream
 
+[All docs](README.md)
+
 **Stable** is the source revision and compiler SHA-256 in [rattle.lock](../toolchain/rattle.lock).
 Each CLI embeds that pair and checks it on installation. An installed CLI stays on
 that version. The weekly [Proofs](../.github/workflows/proofs.yml) run checks the
