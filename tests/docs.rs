@@ -201,6 +201,7 @@ fn the_first_port_in_the_readme_does_what_it_says() {
         String::from_utf8(done.stdout).unwrap()
     };
     fs::write(dir.path().join("clamp.py"), block("python")).unwrap();
+    assert!(run("analyze").contains("| `clamp` | clamp.py:1 |"));
     run("bridge");
     assert!(run("record").contains("Recorded 200 cases"));
 
