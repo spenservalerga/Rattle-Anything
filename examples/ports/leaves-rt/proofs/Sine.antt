@@ -1,0 +1,67 @@
+-- The sine curve stays within half a square of its tangent.
+from reals.Analysis.Deriv use
+    Deriv, antitone, constant, identity, minus, monotone, plus, same, scaled, times
+from reals.Analysis.Trig use cos, cos_deriv, cos_lipschitz, sin, sin_deriv
+from reals.Field.CompleteField use
+    Archimedean, Complete, In, OrderedField, neg, rat, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use ≤_refl
+from reals.Field.Size use ≤_cases, ≤±_stable
+from reals.Field.Solve use
+    algebra, alike, fold-rat, follows, lin, of_≡, over, reify, ring, to_≡, with, ◌&◌, ◌✕◌, ◌▸◌
+from std.List use [], ◌∷◌
+from std.Path use ◌≡◌
+
+mod _ {ℓ} {R : Type ℓ} ⦃𝓕 : OrderedField R⦄ ⦃𝓐 : Archimedean R⦄ ⦃𝓒 : Complete R⦄ where
+  near : (x t : R) → x ≤ t → cos t - cos x ≤± t - x
+  near x t h = cos_lipschitz t x _ (go _ _ h)
+    where
+      go : (x t : R) → x ≤ t → t - x ≤± t - x
+      go = over (algebra R) 2 _ λ ρ. simp reify λ h. (lin h unfold follows in tt, lin h unfold follows in tt)
+
+  far : (x t : R) → t ≤ x → cos t - cos x ≤± x - t
+  far x t h = cos_lipschitz t x _ (go _ _ h)
+    where
+      go : (x t : R) → t ≤ x → t - x ≤± x - t
+      go = over (algebra R) 2 _ λ ρ. simp reify λ h. (lin h unfold follows in tt, lin h unfold follows in tt)
+
+  -- two curves, each with a slope of one sign on each side of x
+  high : (a b c x : R)
+      → Deriv a b (λ t. sin t + neg (c * t) + (neg (½ * (t * t)) + x * t))
+        λ t. cos t + neg (c * 𝟙) + (neg (½ * (𝟙 * t + t * 𝟙)) + x * 𝟙)
+  high a b c x =
+      plus (plus (sin_deriv a b) (minus (scaled c identity)))
+        (plus (minus (scaled ½ (times identity identity))) (scaled x identity))
+
+  low : (a b c x : R)
+      → Deriv a b (λ t. sin t + neg (c * t) + (½ * (t * t) + neg (x * t)))
+        λ t. cos t + neg (c * 𝟙) + (½ * (𝟙 * t + t * 𝟙) + neg (x * 𝟙))
+  low a b c x =
+      plus (plus (sin_deriv a b) (minus (scaled c identity)))
+        (plus (scaled ½ (times identity identity)) (minus (scaled x identity)))
+
+  pub tangent : (x y : R) → sin y - sin x - cos x * (y - x) ≤± ½ * ((y - x) * (y - x))
+  tangent x y = ≤_cases x y (≤±_stable _ _)
+      (λ h.
+        with {R = R} [ sin x, sin y, cos x, x, y ] λ ρ e₀ e₁ e₂ e₃ e₄.
+          antitone (high x y (cos x) x) x y (≤_refl _, h) (h, ≤_refl _) h
+            (λ t i. with {R = R} [ cos t, cos x, x, t ] λ ρ e₀ e₁ e₂ e₃.
+              near x t i.0
+              ▸ rw (e₀, e₁, e₂, e₃) (simp (reify, fold-rat ρ) λ h₀. lin h₀.1 unfold follows in tt))
+          ▸ monotone (low x y (cos x) x) x y (≤_refl _, h) (h, ≤_refl _) h
+            (λ t i. with {R = R} [ cos t, cos x, x, t ] λ ρ e₀ e₁ e₂ e₃.
+              near x t i.0
+              ▸ rw (e₀, e₁, e₂, e₃) (simp (reify, fold-rat ρ) λ h₀. lin h₀.0 unfold follows in tt))
+          ▸ rw (e₀, e₁, e₂, e₃, e₄) (simp (reify, fold-rat ρ)
+              λ h₀ h₁. (lin h₀ unfold follows in tt, lin h₁ unfold follows in tt)))
+      λ h.
+        with {R = R} [ sin x, sin y, cos x, x, y ] λ ρ e₀ e₁ e₂ e₃ e₄.
+          monotone (high y x (cos x) x) y x (≤_refl _, h) (h, ≤_refl _) h
+            (λ t i. with {R = R} [ cos t, cos x, x, t ] λ ρ e₀ e₁ e₂ e₃.
+              far x t i.1
+              ▸ rw (e₀, e₁, e₂, e₃) (simp (reify, fold-rat ρ) λ h₀. lin h₀.0 unfold follows in tt))
+          ▸ antitone (low y x (cos x) x) y x (≤_refl _, h) (h, ≤_refl _) h
+            (λ t i. with {R = R} [ cos t, cos x, x, t ] λ ρ e₀ e₁ e₂ e₃.
+              far x t i.1
+              ▸ rw (e₀, e₁, e₂, e₃) (simp (reify, fold-rat ρ) λ h₀. lin h₀.1 unfold follows in tt))
+          ▸ rw (e₀, e₁, e₂, e₃, e₄) (simp (reify, fold-rat ρ)
+              λ h₀ h₁. (lin h₀ unfold follows in tt, lin h₁ unfold follows in tt))

@@ -1,0 +1,64 @@
+-- The wind of a program that draws trees: where it takes a point that is at rest in p.
+from Rattle.port.specs.Shapes use Point, breadth, downwind
+from reals.Analysis.Trig use sin
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use min, neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+
+-- What the wind is doing. `time` is any real number, so the rest is said of every instant.
+pub record Wind : Type 1 where
+  pub time : ℝ
+  pub rate : ℝ
+  -- `strength` times how much of the crown is in leaf
+  pub load : ℝ
+  pub strength : ℝ
+  pub load_nonneg : 𝟘 ≤ load
+  pub load-le-one : load ≤ 𝟙
+  pub strength_nonneg : 𝟘 ≤ strength
+  pub strength-le-one : strength ≤ 𝟙
+
+mod _ (w : Wind) where
+  abbrev t : ℝ
+  t = w.time
+
+  abbrev pub gust : Point → ℝ
+  gust p =
+      w.load
+      * (rat (55 // 100)
+          + rat (30 // 100) * sin (t * rat (61 // 100) - downwind p * rat (10 // 100))
+          + rat (22 // 100) * sin (t * rat (107 // 100) + rat (13 // 10) - downwind p * rat (17 // 100))
+          + rat (10 // 100) * sin (t * rat (19 // 10) + whole 4))
+
+  -- `reach` is min(y, hypot(x, z))
+  abbrev pub drift : (Point → ℝ) → Point → ℝ
+  drift reach p = rat (22 // 1000) * reach p * gust p
+
+  abbrev pub up : Point → ℝ
+  up p = p.y * p.y * rat (55 // 100000)
+
+  abbrev pub down : (Point → ℝ) → Point → ℝ
+  down reach p =
+      drift reach p * (rat (80 // 100) + rat (48 // 100) * sin (t * rat (21 // 10) - downwind p * rat (16 // 100)))
+      + up p * (gust p + rat (22 // 100) * w.strength * sin (t * w.rate))
+
+  abbrev pub side : (Point → ℝ) → Point → ℝ
+  side reach p =
+      drift reach p * rat (36 // 100) * sin (t * rat (187 // 100) - downwind p * rat (21 // 100))
+      + up p * rat (35 // 100) * w.strength * sin (t * w.rate * rat (78 // 100) + rat (8 // 10))
+
+  abbrev pub lift : (Point → ℝ) → Point → ℝ
+  lift reach p =
+      drift reach p * rat (30 // 100) * sin (t * rat (235 // 100) - downwind p * rat (18 // 100))
+      + rat (18 // 10000) * gust p * sin (t * rat (74 // 10) - downwind p * rat (61 // 10))
+
+  abbrev pub moved : (Point → ℝ) → Point → Point
+  moved reach p = record {
+    x = p.x + rat (83 // 100) * down reach p - rat (56 // 100) * side reach p;
+    y = p.y + lift reach p;
+    z = p.z + rat (56 // 100) * down reach p + rat (83 // 100) * side reach p
+  }
+
+  -- where the point p, above the ground, is at this moment
+  abbrev pub transport : Point → Point
+  transport = moved λ p. min p.y (breadth p)

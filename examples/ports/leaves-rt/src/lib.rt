@@ -1,0 +1,157 @@
+//! Can two leaves of a tree ever touch in the wind? At L3 correct.
+//!
+//! `clear` looks at two triangles at rest, in whole micrometres from the foot of the trunk. A direction that somebody
+//! guessed says where to look for a gap. The numbers are bounded first, so nothing after that can overflow.
+//!
+//! It comes from a program that grows trees and uses it to check that their leaves keep clear of each other.
+
+/// A point, in micrometres from the foot of the trunk. `y` is up.
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
+}
+
+/// A flat triangle of a leaf.
+#[derive(Clone, Copy)]
+pub struct Blade {
+    pub one: Spot,
+    pub two: Spot,
+    pub three: Spot,
+}
+
+/// Whether a corner is above the ground, up to 32 m high, and up to 20 m out along x and z.
+#[total]
+fn near(p: &Spot) -> bool
+    ensures { result ≡ specs.steps.near p.now }
+{
+    p.y >= 1 && p.y <= 32_000_000 && p.x >= -20_000_000 && p.x <= 20_000_000 && p.z >= -20_000_000 && p.z <= 20_000_000
+}
+
+/// Whether a direction has numbers that are small enough.
+#[total]
+fn turned(way: &Spot) -> bool
+    ensures { result ≡ specs.steps.turned way.now }
+{
+    way.x >= -1_000_000
+        && way.x <= 1_000_000
+        && way.y >= -1_000_000
+        && way.y <= 1_000_000
+        && way.z >= -1_000_000
+        && way.z <= 1_000_000
+}
+
+/// The squared distance from the trunk's line.
+#[total]
+fn out(p: &Spot) -> i64
+    requires { specs.steps.near p.now ≡ true }
+    ensures { result ≡ specs.steps.out p.now }
+{
+    p.x * p.x + p.z * p.z
+}
+
+/// The squared distance between two corners.
+#[total]
+fn apart(p: &Spot, q: &Spot) -> i64
+    requires { (specs.steps.near p.now ≡ true) × (specs.steps.near q.now ≡ true) }
+    ensures { result ≡ specs.steps.apart p.now q.now }
+{
+    let x = p.x - q.x;
+    let y = p.y - q.y;
+    let z = p.z - q.z;
+    x * x + y * y + z * z
+}
+
+/// How far along `way` a corner is.
+#[total]
+fn along(way: &Spot, p: &Spot) -> i64
+    requires { (specs.steps.turned way.now ≡ true) × (specs.steps.near p.now ≡ true) }
+    ensures { result ≡ specs.steps.along way.now p.now }
+{
+    way.x * p.x + way.y * p.y + way.z * p.z
+}
+
+/// Whether a corner is in the crown, and higher than it is far from the trunk's line, or not, as `high` says.
+#[total]
+fn inside(p: &Spot, high: bool) -> bool
+    requires { specs.steps.near p.now ≡ true }
+    ensures { result ≡ specs.steps.inside p.now high }
+{
+    let out = out(p);
+    let up = p.y * p.y;
+    out <= 400_000_000_000_000 && if high { out >= 250_000_000_000 && out <= up } else { up <= out }
+}
+
+/// Three times the longest side and the shortest, squared: how much the wind can bend a triangle out of place.
+#[total]
+fn size(t: &Blade) -> i64
+    requires { specs.steps.near_all t.now ≡ true }
+    ensures { result ≡ specs.steps.size t.now }
+{
+    let a = apart(&t.one, &t.two);
+    let b = apart(&t.two, &t.three);
+    let c = apart(&t.three, &t.one);
+    3 * larger(larger(a, b), c) + smaller(smaller(a, b), c)
+}
+
+#[total]
+fn larger(a: i64, b: i64) -> i64
+    ensures { result ≡ specs.steps.larger a b }
+{
+    if a < b { b } else { a }
+}
+
+#[total]
+fn smaller(a: i64, b: i64) -> i64
+    ensures { result ≡ specs.steps.smaller a b }
+{
+    if a < b { a } else { b }
+}
+
+/// Whether the numbers show that the triangles never touch.
+#[total]
+fn shown(a: &Blade, b: &Blade, way: &Spot) -> bool
+    ensures { result ≡ specs.steps.shown a.now b.now way.now }
+{
+    if !(turned(way) && near(&a.one) && near(&a.two) && near(&a.three) && near(&b.one) && near(&b.two) && near(&b.three)) {
+        return false;
+    }
+    // The wind's formula has a kink where height and distance are equal, so both have to be on one side of it.
+    let high = out(&a.one) < a.one.y * a.one.y;
+    if !(inside(&a.one, high) && inside(&a.two, high) && inside(&a.three, high)) {
+        return false;
+    }
+    if !(inside(&b.one, high) && inside(&b.two, high) && inside(&b.three, high)) {
+        return false;
+    }
+    let first = size(a);
+    let second = size(b);
+    if first > 24_000_000_000 || second > 24_000_000_000 {
+        return false;
+    }
+    // The gap that is enough for triangles of this size, rounded up.
+    let width = (820 * (first + second) + 2_315_399_999_999) / 100_000_000_000;
+    let upper = smaller(smaller(along(way, &a.one), along(way, &a.two)), along(way, &a.three));
+    let lower = larger(larger(along(way, &b.one), along(way, &b.two)), along(way, &b.three));
+    if upper <= lower {
+        return false;
+    }
+    // A longer one is enough in any case, and its square might not fit.
+    let gap = smaller(upper - lower, 2_000_000_000);
+    let length = way.x * way.x + way.y * way.y + way.z * way.z;
+    length * (width * width) < gap * gap
+}
+
+/// Whether two leaf triangles never touch. `way` is a guess at a direction in which they lie apart.
+#[total]
+pub fn clear<level l>(a: &Blade, b: &Blade, way: &Spot) -> bool
+    where l >= 1, logic l
+    // A yes is a promise: the two never touch, at any moment, in any wind of the formula up to its full strength.
+    ensures never_touch { result ≡ true → specs.NeverMeet (specs.at_rest a.now) (specs.at_rest b.now) }
+    // And it has to say yes to two triangles that are well apart: both in the crown, on the same side of the cone where
+    // the wind's formula has a kink, with sides of 77 mm at most, and more than half a millimetre between them along `way`.
+    ensures says_yes { specs.WellApart a.now b.now way.now → result ≡ true }
+{
+    shown(a, b, way)
+}

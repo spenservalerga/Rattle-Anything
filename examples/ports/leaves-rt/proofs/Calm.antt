@@ -1,0 +1,484 @@
+-- How far a quantity can vary over the crown: its size, its slope, and how far its mean over the corners
+-- of a triangle lies from its value at the same mean of the corners.
+pub from Rattle.port.specs.Shapes use Point, Shares, Triangle, apart, breadth, downwind, mean, middle, over_corners
+from Rattle.port.crate.proofs.Sine use tangent
+from reals.Analysis.Sqrt use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg
+from reals.Analysis.Trig use cos, sin, sin_lipschitz, sin_size
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use
+    neg, rat, ½, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use mul_nonneg, ≤_refl, ≤_trans
+from reals.Field.Size use add_nonneg, zero-≤-one, ≤±-add, ≤±-mul, ≤±-neg, ≤±_more
+from reals.Field.Solve use
+    algebra, alike, fold-rat, follows, lin, multiple, of_≡, over, reify, ring, square, to_≡, var, with, decide,
+    ◌&◌, ◌✕◌, ◌⊕◌, ◌⊗◌, ⊖, con, ◌▸◌
+from reals.Rational.Rat use ◌//◌, ℚ
+use reals.Solver.Order as Order
+from std.List use [], ◌∷◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub spread : Shares → Triangle → ℝ
+spread w T =
+    let m = middle w T in mean w (apart T.one m) (apart T.two m) (apart T.three m)
+
+pub apart_nonneg : (p q : Point) → 𝟘 ≤ apart p q
+apart_nonneg p q = go _ _ _
+  where
+    go : (a b c : ℝ) → 𝟘 ≤ a * a + b * b + c * c
+    go = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ)
+        (lin (square (var 0) & square (var 1) & square (var 2)) unfold follows in tt)
+
+weigh_go : (a b c u v t x y z : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+    → u ≤± x → v ≤± y → t ≤± z → a * u + b * v + c * t ≤± a * x + b * y + c * z
+weigh_go = over (algebra ℝ) 9 _ λ ρ. simp (reify, fold-rat ρ) λ p q r h k l.
+    let all = p ✕ (h.0 & h.1) & q ✕ (k.0 & k.1) & r ✕ (l.0 & l.1) in
+    (lin all unfold follows in tt, lin all unfold follows in tt)
+
+pub weigh : (w : Shares) (u v t x y z : ℝ)
+    → u ≤± x → v ≤± y → t ≤± z → mean w u v t ≤± mean w x y z
+weigh w u v t x y z = weigh_go w.a w.b w.c u v t x y z w.a_nonneg w.b_nonneg w.c_nonneg
+
+-- `Inside` holds of every point in question, `Corner` of the corners.
+pub record Calm (Inside Corner : Point → Type 0) (f : Point → ℝ) (M L K : ℝ) : Type 1 where
+  pub M_nonneg : 𝟘 ≤ M
+  pub L_nonneg : 𝟘 ≤ L
+  pub size : (p : Point) → Inside p → f p ≤± M
+  pub slope : (p q : Point) (d : ℝ) → Inside p → Inside q → 𝟘 ≤ d → apart p q ≤ d * d → f p - f q ≤± L * d
+  pub bend : (w : Shares) (T : Triangle) (v : ℝ)
+      → Inside T.one → Inside T.two → Inside T.three
+      → Corner T.one → Corner T.two → Corner T.three
+      → Inside (middle w T)
+      → 𝟘 ≤ v → v ≤ rat (1 // 500) → spread w T ≤ v
+      → over_corners w T f - f (middle w T) ≤± K * v
+
+gather : (a b c x y z l s : ℝ)
+    → 𝟘 ≤ l → a * x + b * y + c * z ≤ s → a * (l * x) + b * (l * y) + c * (l * z) ≤ l * s
+gather = over (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ) λ h k. lin (h ✕ k) unfold follows in tt
+
+mod _ {I C : Point → Type 0} where
+  pub constant : (c M : ℝ) → 𝟘 ≤ M → c ≤± M → Calm I C (λ p. c) M 𝟘 𝟘
+  constant c M l h = record {
+    M_nonneg = l;
+    L_nonneg = ≤_refl _;
+    size = λ p i. h;
+    slope = λ p q d i j n e. go₁ c d;
+    bend = λ w T v i₁ i₂ i₃ c₁ c₂ c₃ m n s e. go₂ w.a w.b w.c c v w.whole
+  }
+    where
+      go₁ : (c d : ℝ) → c - c ≤± 𝟘 * d
+      go₁ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ)
+          (decide unfold follows in tt, decide unfold follows in tt)
+      go₂ : (a b c x v : ℝ) → a + b + c ≡ 𝟙 → a * x + b * x + c * x - x ≤± 𝟘 * v
+      go₂ = over (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h. (lin (multiple (var 3) (of_≡ h)) unfold follows in tt, lin (multiple (var 3) (of_≡ h)) unfold follows in tt)
+
+  pub sum : {f g : Point → ℝ} {M L K M' L' K' : ℝ}
+      → Calm I C f M L K → Calm I C g M' L' K' → Calm I C (λ p. f p + g p) (M + M') (L + L') (K + K')
+  sum {f} {g} {M} {L} {K} {M'} {L'} {K'} u v = record {
+    M_nonneg = add_nonneg _ _ u.M_nonneg v.M_nonneg;
+    L_nonneg = add_nonneg _ _ u.L_nonneg v.L_nonneg;
+    size = λ p i. ≤±-add _ _ _ _ (u.size p i) (v.size p i);
+    slope = λ p q d i j n e.
+      go₁ (f p) (g p) (f q) (g q) L L' d (u.slope p q d i j n e) (v.slope p q d i j n e);
+    bend = λ w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e.
+      go₂ w.a w.b w.c (f T.one) (f T.two) (f T.three) (f (middle w T))
+        (g T.one) (g T.two) (g T.three) (g (middle w T)) K K' s
+        (u.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e) (v.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e)
+  }
+    where
+      go₁ : (a b c e l k d : ℝ) → a - c ≤± l * d → b - e ≤± k * d → a + b - (c + e) ≤± (l + k) * d
+      go₁ = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h k. (lin (h.0 & k.0) unfold follows in tt, lin (h.1 & k.1) unfold follows in tt)
+      go₂ : (a b c x y z m x' y' z' m' l k v : ℝ)
+          → a * x + b * y + c * z - m ≤± l * v
+          → a * x' + b * y' + c * z' - m' ≤± k * v
+          → a * (x + x') + b * (y + y') + c * (z + z') - (m + m') ≤± (l + k) * v
+      go₂ = over (algebra ℝ) 14 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h k. (lin (h.0 & k.0) unfold follows in tt, lin (h.1 & k.1) unfold follows in tt)
+
+  pub negated : {f : Point → ℝ} {M L K : ℝ} → Calm I C f M L K → Calm I C (λ p. neg (f p)) M L K
+  negated {f} {M} {L} {K} u = record {
+    M_nonneg = u.M_nonneg;
+    L_nonneg = u.L_nonneg;
+    size = λ p i. ≤±-neg _ _ (u.size p i);
+    slope = λ p q d i j n e. go₁ (f p) (f q) (L * d) (u.slope p q d i j n e);
+    bend = λ w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e.
+      go₂ w.a w.b w.c (f T.one) (f T.two) (f T.three) (f (middle w T)) (K * s)
+        (u.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e)
+  }
+    where
+      go₁ : (a c d : ℝ) → a - c ≤± d → neg a - neg c ≤± d
+      go₁ = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h. (lin h.1 unfold follows in tt, lin h.0 unfold follows in tt)
+      go₂ : (a b c x y z m v : ℝ)
+          → a * x + b * y + c * z - m ≤± v → a * neg x + b * neg y + c * neg z - neg m ≤± v
+      go₂ = over (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h. (lin h.1 unfold follows in tt, lin h.0 unfold follows in tt)
+
+  pub weaken : {f : Point → ℝ} {M L K : ℝ} (M' L' K' : ℝ)
+      → Calm I C f M L K → M ≤ M' → L ≤ L' → K ≤ K' → Calm I C f M' L' K'
+  weaken {f} {M} {L} {K} M' L' K' u m l k = record {
+    M_nonneg = ≤_trans _ _ _ u.M_nonneg m;
+    L_nonneg = ≤_trans _ _ _ u.L_nonneg l;
+    size = λ p i. ≤±_more _ _ _ (u.size p i) m;
+    slope = λ p q d i j n e. ≤±_more _ _ _ (u.slope p q d i j n e) (go _ _ _ n l);
+    bend = λ w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e.
+      ≤±_more _ _ _ (u.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e) (go _ _ _ n k)
+  }
+    where
+      go : (l k d : ℝ) → 𝟘 ≤ d → l ≤ k → l * d ≤ k * d
+      go = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ h k. lin (h ✕ k) unfold follows in tt
+
+  -- both factors move by at most their slope times the distance, so their product by the square of it
+  pair : {f g : Point → ℝ} {M L K M' L' K' : ℝ}
+      → Calm I C f M L K → Calm I C g M' L' K'
+      → (p q : Point) → I p → I q → (f p - f q) * (g p - g q) ≤± L * L' * apart p q
+  pair {f} {g} {L} {L'} u v p q i j =
+      let n = apart_nonneg p q in
+      let d = sqrt (apart p q) in
+      let e = sqrt-mul-sqrt_of_nonneg _ n in
+      let h = go _ _ (sym e) in
+      last _ _ _ _ _ e
+        (≤±-mul _ _ _ _ (u.slope p q d i j (sqrt_nonneg _) h) (v.slope p q d i j (sqrt_nonneg _) h))
+    where
+      go : (x y : ℝ) → x ≡ y → x ≤ y
+      go = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin (of_≡ h) unfold follows in tt
+      last : (t l k d q : ℝ) → d * d ≡ q → t ≤± l * d * (k * d) → t ≤± l * k * q
+      last = over (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ e h.
+          let all = multiple (var 1 ⊗ var 2) (of_≡ e) & h.0 & h.1 in
+          (lin all unfold follows in tt, lin all unfold follows in tt)
+
+  pub product : {f g : Point → ℝ} {M L K M' L' K' : ℝ}
+      → Calm I C f M L K
+      → Calm I C g M' L' K'
+      → Calm I C (λ p. f p * g p) (M * M') (L * M' + M * L') (L * L' + M * K' + M' * K)
+  product {f} {g} {M} {L} {K} {M'} {L'} {K'} u v = record {
+    M_nonneg = mul_nonneg _ _ u.M_nonneg v.M_nonneg;
+    L_nonneg =
+      add_nonneg _ _ (mul_nonneg _ _ u.L_nonneg v.M_nonneg) (mul_nonneg _ _ u.M_nonneg v.L_nonneg);
+    size = λ p i. ≤±-mul _ _ _ _ (u.size p i) (v.size p i);
+    slope = λ p q d i j n e.
+      go₁ (f p) (g p) (f q) (g q) L M' M L' d
+        (≤±-mul _ _ _ _ (u.slope p q d i j n e) (v.size p i))
+        (≤±-mul _ _ _ _ (u.size q j) (v.slope p q d i j n e));
+    bend = λ w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e.
+      let P = middle w T in
+      let F = f P in
+      let G = g P in
+      let one = pair u v T.one P i₁ m in
+      let two = pair u v T.two P i₂ m in
+      let three = pair u v T.three P i₃ m in
+      let near = weigh w _ _ _ _ _ _ one two three in
+      go₂ w.a w.b w.c (f T.one) (f T.two) (f T.three) F (g T.one) (g T.two) (g T.three) G
+        (L * L') (M * K') (M' * K) s w.whole
+        (≤±_more _ _ _ near
+          (gather w.a w.b w.c _ _ _ (L * L') s (mul_nonneg _ _ u.L_nonneg v.L_nonneg) e))
+        (go₃ M K' s _ (≤±-mul _ _ _ _ (u.size P m) (v.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e)))
+        (go₃ M' K s _ (≤±-mul _ _ _ _ (v.size P m) (u.bend w T s i₁ i₂ i₃ c₁ c₂ c₃ m n b e)))
+  }
+    where
+      go₁ : (a b c e l m k h d : ℝ)
+          → (a - c) * b ≤± l * d * m → c * (b - e) ≤± k * (h * d) → a * b - c * e ≤± (l * m + k * h) * d
+      go₁ = over (algebra ℝ) 9 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h k. (lin (h.0 & k.0) unfold follows in tt, lin (h.1 & k.1) unfold follows in tt)
+
+      go₃ : (m k s x : ℝ) → x ≤± m * (k * s) → x ≤± m * k * s
+      go₃ = over (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h. (lin h.0 unfold follows in tt, lin h.1 unfold follows in tt)
+      go₂ : (a b c x y z F x' y' z' G l m k s : ℝ)
+          → a + b + c ≡ 𝟙
+          → a * ((x - F) * (x' - G)) + b * ((y - F) * (y' - G)) + c * ((z - F) * (z' - G)) ≤± l * s
+          → F * (a * x' + b * y' + c * z' - G) ≤± m * s
+          → G * (a * x + b * y + c * z - F) ≤± k * s
+          → a * (x * x') + b * (y * y') + c * (z * z') - F * G ≤± (l + m + k) * s
+      go₂ = over (algebra ℝ) 15 _ λ ρ. simp (reify, fold-rat ρ)
+          λ e h k r.
+            let sum = multiple (var 6 ⊗ var 10) (of_≡ e) in
+            (lin (sum & h.0 & k.0 & r.0) unfold follows in tt,
+              lin (sum & h.1 & k.1 & r.1) unfold follows in tt)
+
+pub within_squares : (a b : ℝ) → 𝟘 ≤ b → a * a ≤ b * b → a ≤± b
+within_squares a b h k =
+    let up = Order.≤_of_squares (algebra ℝ) a b h k in
+    let down = Order.≤_of_squares (algebra ℝ) (neg a) b h (turned _ _ k) in
+    (flip _ _ down, up)
+  where
+    turned : (a b : ℝ) → a * a ≤ b → neg a * neg a ≤ b
+    turned = over (algebra ℝ) 2 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+    flip : (a b : ℝ) → neg a ≤ b → neg b ≤ a
+    flip = over (algebra ℝ) 2 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+
+-- 1.0025 is the square of the length of (.83, .56), and 1.00125 a little over that length
+along : (p q : Point) (d : ℝ) → 𝟘 ≤ d → apart p q ≤ d * d → downwind p - downwind q ≤± rat (801 // 800) * d
+along p q d n h =
+    within_squares _ _ (up d n) (go p.x p.y p.z q.x q.y q.z d h)
+  where
+    up : (d : ℝ) → 𝟘 ≤ d → 𝟘 ≤ rat (801 // 800) * d
+    up = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+    go : (x y z x' y' z' d : ℝ)
+        → (x - x') * (x - x') + (y - y') * (y - y') + (z - z') * (z - z') ≤ d * d
+        → (rat (83 // 100) * x + rat (56 // 100) * z - (rat (83 // 100) * x' + rat (56 // 100) * z'))
+          * (rat (83 // 100) * x + rat (56 // 100) * z - (rat (83 // 100) * x' + rat (56 // 100) * z'))
+          ≤ rat (801 // 800) * d * (rat (801 // 800) * d)
+    go = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ)
+        λ h.
+          let across = square
+            (con (83 // 100) ⊗ (var 2 ⊕ ⊖ (var 5)) ⊕ ⊖ (con (56 // 100) ⊗ (var 0 ⊕ ⊖ (var 3)))) in
+          lin (h & across & square (var 1 ⊕ ⊖ (var 4)) & square (var 6)) unfold follows in tt
+
+curve : (c w : ℝ) (p q : Point)
+    → sin (c - downwind p * w) - sin (c - downwind q * w)
+      - cos (c - downwind q * w) * (c - downwind p * w - (c - downwind q * w))
+      ≤± w * w * rat (401 // 800) * apart p q
+curve c w p q = ≤±_more _ _ _ (tangent _ _) (go c w p.x p.y p.z q.x q.y q.z)
+  where
+    go : (c w x y z x' y' z' : ℝ)
+        → ½ * ((c - (rat (83 // 100) * x + rat (56 // 100) * z) * w - (c - (rat (83 // 100) * x' + rat (56 // 100) * z') * w))
+          * (c - (rat (83 // 100) * x + rat (56 // 100) * z) * w - (c - (rat (83 // 100) * x' + rat (56 // 100) * z') * w)))
+          ≤ w * w * rat (401 // 800) * ((x - x') * (x - x') + (y - y') * (y - y') + (z - z') * (z - z'))
+    go = over (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ)
+        (lin (square (var 1 ⊗ (con (83 // 100) ⊗ (var 4 ⊕ ⊖ (var 7)) ⊕ ⊖ (con (56 // 100) ⊗ (var 2 ⊕ ⊖ (var 5)))))
+            & square (var 1 ⊗ (var 3 ⊕ ⊖ (var 6)))) unfold follows in tt)
+
+mod _ {I C : Point → Type 0} where
+  pub wave : (c w : ℝ)
+      → 𝟘 ≤ w
+      → Calm I C (λ p. sin (c - downwind p * w)) 𝟙 (w * rat (801 // 800)) (w * w * rat (401 // 800))
+  wave c w n = record {
+    M_nonneg = zero-≤-one ℝ;
+    L_nonneg = go₁ w n;
+    size = λ p i. sin_size _;
+    slope = λ p q d i j m e. sin_lipschitz _ _ _ (go₂ c w (downwind p) (downwind q) d m n (along p q d m e));
+    bend = λ x T v i₁ i₂ i₃ c₁ c₂ c₃ m n' b e.
+      let P = middle x T in
+      let near = weigh x _ _ _ _ _ _ (curve c w T.one P) (curve c w T.two P) (curve c w T.three P) in
+      go₃ x.a x.b x.c c w T.one.x T.one.z T.two.x T.two.z T.three.x T.three.z
+        (sin (c - downwind T.one * w)) (sin (c - downwind T.two * w)) (sin (c - downwind T.three * w))
+        (sin (c - downwind P * w)) (cos (c - downwind P * w)) (w * w * rat (401 // 800) * v) x.whole
+        (≤±_more _ _ _ near (gather x.a x.b x.c _ _ _ (w * w * rat (401 // 800)) v (go₄ w) e))
+  }
+    where
+      go₁ : (w : ℝ) → 𝟘 ≤ w → 𝟘 ≤ w * rat (801 // 800)
+      go₁ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+      go₂ : (c w k l d : ℝ) → 𝟘 ≤ d → 𝟘 ≤ w → k - l ≤± rat (801 // 800) * d
+          → c - k * w - (c - l * w) ≤± w * rat (801 // 800) * d
+      go₂ = over (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ)
+          λ m n h. (lin (n ✕ h.1) unfold follows in tt, lin (n ✕ h.0) unfold follows in tt)
+      go₃ : (a b c o w x₁ z₁ x₂ z₂ x₃ z₃ s₁ s₂ s₃ S C E : ℝ)
+          → a + b + c ≡ 𝟙
+          → a * (s₁ - S - C * (o - (rat (83 // 100) * x₁ + rat (56 // 100) * z₁) * w
+              - (o - (rat (83 // 100) * (a * x₁ + b * x₂ + c * x₃) + rat (56 // 100) * (a * z₁ + b * z₂ + c * z₃)) * w)))
+            + b * (s₂ - S - C * (o - (rat (83 // 100) * x₂ + rat (56 // 100) * z₂) * w
+              - (o - (rat (83 // 100) * (a * x₁ + b * x₂ + c * x₃) + rat (56 // 100) * (a * z₁ + b * z₂ + c * z₃)) * w)))
+            + c * (s₃ - S - C * (o - (rat (83 // 100) * x₃ + rat (56 // 100) * z₃) * w
+              - (o - (rat (83 // 100) * (a * x₁ + b * x₂ + c * x₃) + rat (56 // 100) * (a * z₁ + b * z₂ + c * z₃)) * w)))
+            ≤± E
+          → a * s₁ + b * s₂ + c * s₃ - S ≤± E
+      go₃ = over (algebra ℝ) 17 _ λ ρ. simp (reify, fold-rat ρ)
+          λ e h.
+            let C = var 15 in
+            let k = con (83 // 100) ⊗ (var 0 ⊗ var 5 ⊕ var 1 ⊗ var 7 ⊕ var 2 ⊗ var 9)
+              ⊕ con (56 // 100) ⊗ (var 0 ⊗ var 6 ⊕ var 1 ⊗ var 8 ⊕ var 2 ⊗ var 10) in
+            let sum = multiple (var 14) (of_≡ e) & multiple (C ⊗ var 4 ⊗ k) (of_≡ e) in
+            (lin (sum & h.0) unfold follows in tt, lin (sum & h.1) unfold follows in tt)
+      go₄ : (w : ℝ) → 𝟘 ≤ w * w * rat (401 // 800)
+      go₄ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (lin (square (var 0)) unfold follows in tt)
+
+pub breadth_square : (p : Point) → breadth p * breadth p ≡ p.x * p.x + p.z * p.z
+breadth_square p = sqrt-mul-sqrt_of_nonneg _ (go _ _)
+  where
+    go : (x z : ℝ) → 𝟘 ≤ x * x + z * z
+    go = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ)
+        (lin (square (var 0) & square (var 1)) unfold follows in tt)
+
+-- Cauchy's inequality in the plane, against any r and s whose squares are large enough
+pub cauchy : (x z x' z' r s : ℝ) → 𝟘 ≤ r → 𝟘 ≤ s
+    → x * x + z * z ≤ r * r → x' * x' + z' * z' ≤ s * s → x * x' + z * z' ≤ r * s
+cauchy x z x' z' r s m n h k =
+    Order.≤_of_squares (algebra ℝ) _ _ (mul_nonneg _ _ m n) (go x z x' z' r s h k)
+  where
+    go : (x z x' z' r s : ℝ)
+        → x * x + z * z ≤ r * r → x' * x' + z' * z' ≤ s * s
+        → (x * x' + z * z') * (x * x' + z * z') ≤ r * s * (r * s)
+    go = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ h k.
+        let turn = square (var 0 ⊗ var 3 ⊕ ⊖ (var 1 ⊗ var 2)) in
+        lin (turn & h ✕ (square (var 2) & square (var 3)) & k ✕ (square (var 4))) unfold follows in tt
+
+equal_le : (x y : ℝ) → x ≡ y → y ≤ x
+equal_le = over (algebra ℝ) 2 _ λ ρ. simp reify λ h. lin (of_≡ h) unfold follows in tt
+
+breadths_meet : (p q : Point) → p.x * q.x + p.z * q.z ≤ breadth p * breadth q
+breadths_meet p q =
+    cauchy p.x p.z q.x q.z _ _ (sqrt_nonneg _) (sqrt_nonneg _)
+      (equal_le _ _ (breadth_square p)) (equal_le _ _ (breadth_square q))
+
+further : (p q : Point) (d : ℝ) → 𝟘 ≤ d → apart p q ≤ d * d → breadth p ≤ breadth q + d
+further p q d n h =
+    let c = cauchy q.x q.z (p.x - q.x) (p.z - q.z) (breadth q) d (sqrt_nonneg _) n
+      (equal_le _ _ (breadth_square q)) (go₁ _ _ _ _ h) in
+    Order.≤_of_squares (algebra ℝ) _ _ (add_nonneg _ _ (sqrt_nonneg _) n)
+      (go₂ p.x p.y p.z q.x q.y q.z (breadth p) (breadth q) d (breadth_square p) (breadth_square q) h c)
+  where
+    go₁ : (a b c e : ℝ) → a * a + b * b + c * c ≤ e → a * a + c * c ≤ e
+    go₁ = over (algebra ℝ) 4 _ λ ρ. simp reify λ h. lin (h & square (var 1)) unfold follows in tt
+    go₂ : (x y z x' y' z' r s d : ℝ)
+        → r * r ≡ x * x + z * z
+        → s * s ≡ x' * x' + z' * z'
+        → (x - x') * (x - x') + (y - y') * (y - y') + (z - z') * (z - z') ≤ d * d
+        → x' * (x - x') + z' * (z - z') ≤ s * d
+        → r * r ≤ (s + d) * (s + d)
+    go₂ = over (algebra ℝ) 9 _ λ ρ. simp reify λ a b h c.
+        lin (of_≡ a & of_≡ b & h & c & square (var 1 ⊕ ⊖ (var 4))) unfold follows in tt
+
+-- the square of a mean is at most the mean of the squares
+jensen : (a b c x y z : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+    → (a * x + b * y + c * z) * (a * x + b * y + c * z) ≤ a * (x * x) + b * (y * y) + c * (z * z)
+jensen = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ)
+    λ e a b c.
+      lin (multiple (var 0 ⊗ (var 3 ⊗ var 3) ⊕ var 1 ⊗ (var 4 ⊗ var 4) ⊕ var 2 ⊗ (var 5 ⊗ var 5)) (of_≡ e)
+        & (a ✕ b) ✕ square (var 3 ⊕ ⊖ (var 4)) & (a ✕ c) ✕ square (var 3 ⊕ ⊖ (var 5))
+        & (b ✕ c) ✕ square (var 4 ⊕ ⊖ (var 5))) unfold follows in tt
+-- the mean of the squares about the mean
+steiner : (a b c x y z : ℝ) → a + b + c ≡ 𝟙
+    → a * (x * x) + b * (y * y) + c * (z * z)
+      ≡ (a * x + b * y + c * z) * (a * x + b * y + c * z)
+        + (a * ((x - (a * x + b * y + c * z)) * (x - (a * x + b * y + c * z)))
+        + b * ((y - (a * x + b * y + c * z)) * (y - (a * x + b * y + c * z)))
+        + c * ((z - (a * x + b * y + c * z)) * (z - (a * x + b * y + c * z))))
+steiner = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ e.
+    let m = var 0 ⊗ var 3 ⊕ var 1 ⊗ var 4 ⊕ var 2 ⊗ var 5 in
+    to_≡ (lin (multiple (m ⊗ m) (of_≡ e)) unfold follows in tt)
+
+-- a mean of distances from an axis is hardly longer than the distance of the mean
+steady : (a b c x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ r₁ r₂ r₃ r v : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+    → r₁ * r₁ ≡ x₁ * x₁ + z₁ * z₁ → r₂ * r₂ ≡ x₂ * x₂ + z₂ * z₂ → r₃ * r₃ ≡ x₃ * x₃ + z₃ * z₃
+    → r * r ≡ (a * x₁ + b * x₂ + c * x₃) * (a * x₁ + b * x₂ + c * x₃)
+      + (a * z₁ + b * z₂ + c * z₃) * (a * z₁ + b * z₂ + c * z₃)
+    → a * ((x₁ - (a * x₁ + b * x₂ + c * x₃)) * (x₁ - (a * x₁ + b * x₂ + c * x₃))
+          + (y₁ - (a * y₁ + b * y₂ + c * y₃)) * (y₁ - (a * y₁ + b * y₂ + c * y₃))
+          + (z₁ - (a * z₁ + b * z₂ + c * z₃)) * (z₁ - (a * z₁ + b * z₂ + c * z₃)))
+      + b * ((x₂ - (a * x₁ + b * x₂ + c * x₃)) * (x₂ - (a * x₁ + b * x₂ + c * x₃))
+          + (y₂ - (a * y₁ + b * y₂ + c * y₃)) * (y₂ - (a * y₁ + b * y₂ + c * y₃))
+          + (z₂ - (a * z₁ + b * z₂ + c * z₃)) * (z₂ - (a * z₁ + b * z₂ + c * z₃)))
+      + c * ((x₃ - (a * x₁ + b * x₂ + c * x₃)) * (x₃ - (a * x₁ + b * x₂ + c * x₃))
+          + (y₃ - (a * y₁ + b * y₂ + c * y₃)) * (y₃ - (a * y₁ + b * y₂ + c * y₃))
+          + (z₃ - (a * z₁ + b * z₂ + c * z₃)) * (z₃ - (a * z₁ + b * z₂ + c * z₃)))
+      ≤ v
+    → (a * r₁ + b * r₂ + c * r₃) * (a * r₁ + b * r₂ + c * r₃) ≤ r * r + v
+steady a b c x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ r₁ r₂ r₃ r v e p q s e₁ e₂ e₃ e₀ h =
+    go a b c x₁ z₁ x₂ z₂ x₃ z₃ (y₁ - (a * y₁ + b * y₂ + c * y₃)) (y₂ - (a * y₁ + b * y₂ + c * y₃))
+      (y₃ - (a * y₁ + b * y₂ + c * y₃)) (a * x₁ + b * x₂ + c * x₃) (a * z₁ + b * z₂ + c * z₃) r₁ r₂ r₃ r v _
+      p q s e₁ e₂ e₃ e₀ (steiner a b c x₁ x₂ x₃ e) (steiner a b c z₁ z₂ z₃ e) h (jensen a b c r₁ r₂ r₃ e p q s)
+  where
+    go : (a b c x₁ z₁ x₂ z₂ x₃ z₃ u₁ u₂ u₃ X Z r₁ r₂ r₃ r v S : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+        → r₁ * r₁ ≡ x₁ * x₁ + z₁ * z₁ → r₂ * r₂ ≡ x₂ * x₂ + z₂ * z₂ → r₃ * r₃ ≡ x₃ * x₃ + z₃ * z₃
+        → r * r ≡ X * X + Z * Z
+        → a * (x₁ * x₁) + b * (x₂ * x₂) + c * (x₃ * x₃)
+          ≡ X * X + (a * ((x₁ - X) * (x₁ - X)) + b * ((x₂ - X) * (x₂ - X)) + c * ((x₃ - X) * (x₃ - X)))
+        → a * (z₁ * z₁) + b * (z₂ * z₂) + c * (z₃ * z₃)
+          ≡ Z * Z + (a * ((z₁ - Z) * (z₁ - Z)) + b * ((z₂ - Z) * (z₂ - Z)) + c * ((z₃ - Z) * (z₃ - Z)))
+        → a * ((x₁ - X) * (x₁ - X) + u₁ * u₁ + (z₁ - Z) * (z₁ - Z))
+          + b * ((x₂ - X) * (x₂ - X) + u₂ * u₂ + (z₂ - Z) * (z₂ - Z))
+          + c * ((x₃ - X) * (x₃ - X) + u₃ * u₃ + (z₃ - Z) * (z₃ - Z))
+          ≤ v
+        → S ≤ a * (r₁ * r₁) + b * (r₂ * r₂) + c * (r₃ * r₃)
+        → S ≤ r * r + v
+    go = over (algebra ℝ) 20 _ λ ρ. simp (reify, fold-rat ρ)
+        λ p q s e₁ e₂ e₃ e₀ k l h j.
+          lin (multiple (var 0) (of_≡ e₁) & multiple (var 1) (of_≡ e₂) & multiple (var 2) (of_≡ e₃)
+            & of_≡ e₀ & of_≡ k & of_≡ l & h & j
+            & p ✕ square (var 9) & q ✕ square (var 10) & s ✕ square (var 11)) unfold follows in tt
+
+mod _ {I C : Point → Type 0} (H : ℝ) (n : 𝟘 ≤ H) where
+  pub height : ((p : Point) → I p → p.y ≤± H) → Calm I C (λ p. p.y) H 𝟙 𝟘
+  height i = record {
+    M_nonneg = n;
+    L_nonneg = zero-≤-one ℝ;
+    size = i;
+    slope = λ p q d i j m e. within_squares _ _ (go₁ d m) (go₂ p.x p.y p.z q.x q.y q.z d e);
+    bend = λ x T v i₁ i₂ i₃ c₁ c₂ c₃ m n' b e. go₃ _ v
+  }
+    where
+      go₁ : (d : ℝ) → 𝟘 ≤ d → 𝟘 ≤ 𝟙 * d
+      go₁ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+      go₂ : (x y z x' y' z' d : ℝ)
+          → (x - x') * (x - x') + (y - y') * (y - y') + (z - z') * (z - z') ≤ d * d
+          → (y - y') * (y - y') ≤ 𝟙 * d * (𝟙 * d)
+      go₂ = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h. lin (h & square (var 0 ⊕ ⊖ (var 3)) & square (var 2 ⊕ ⊖ (var 5))) unfold follows in tt
+      go₃ : (m v : ℝ) → m - m ≤± 𝟘 * v
+      go₃ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ)
+          (decide unfold follows in tt, decide unfold follows in tt)
+
+  pub outward : ((p : Point) → I p → breadth p ≤ H) → ((p : Point) → C p → rat (1 // 2) ≤ breadth p)
+      → Calm I C breadth H 𝟙 (rat (1005 // 1000))
+  outward i c = record {
+    M_nonneg = n;
+    L_nonneg = zero-≤-one ℝ;
+    size = λ p k. go₁ _ _ (sqrt_nonneg _) (i p k);
+    slope = λ p q d k l m e.
+      go₂ _ _ _ (further p q d m e) (further q p d m (go₃ p.x p.y p.z q.x q.y q.z _ e));
+    bend = λ x T v i₁ i₂ i₃ c₁ c₂ c₃ m n' b b'.
+      let P = middle x T in
+      let r₁ = breadth T.one in
+      let r₂ = breadth T.two in
+      let r₃ = breadth T.three in
+      let r = breadth P in
+      let s = mean x r₁ r₂ r₃ in
+      let e₁ = breadth_square T.one in
+      let e₂ = breadth_square T.two in
+      let e₃ = breadth_square T.three in
+      let longer : r ≤ s =
+        Order.≤_of_squares (algebra ℝ) _ _
+          (add_nonneg _ _
+            (add_nonneg _ _ (mul_nonneg _ _ x.a_nonneg (sqrt_nonneg _))
+              (mul_nonneg _ _ x.b_nonneg (sqrt_nonneg _)))
+            (mul_nonneg _ _ x.c_nonneg (sqrt_nonneg _)))
+          (go₄ x.a x.b x.c T.one.x T.one.z T.two.x T.two.z T.three.x T.three.z r₁ r₂ r₃ r
+            x.a_nonneg x.b_nonneg x.c_nonneg e₁ e₂ e₃ (breadth_square P)
+            (breadths_meet T.one T.two) (breadths_meet T.one T.three) (breadths_meet T.two T.three)) in
+      let least = go₅ x.a x.b x.c r₁ r₂ r₃ x.whole x.a_nonneg x.b_nonneg x.c_nonneg
+        (c _ c₁) (c _ c₂) (c _ c₃) in
+      let most = steady x.a x.b x.c T.one.x T.one.y T.one.z T.two.x T.two.y T.two.z T.three.x T.three.y T.three.z
+        r₁ r₂ r₃ r v x.whole x.a_nonneg x.b_nonneg x.c_nonneg e₁ e₂ e₃ (breadth_square P) b' in
+      go₇ s r v (sqrt_nonneg _) b least longer most
+  }
+    where
+      go₁ : (r h : ℝ) → 𝟘 ≤ r → r ≤ h → r ≤± h
+      go₁ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h k. (lin (h & h & k) unfold follows in tt, lin k unfold follows in tt)
+      go₂ : (r s d : ℝ) → r ≤ s + d → s ≤ r + d → r - s ≤± 𝟙 * d
+      go₂ = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ)
+          λ h k. (lin k unfold follows in tt, lin h unfold follows in tt)
+      go₃ : (x y z x' y' z' d : ℝ)
+          → (x - x') * (x - x') + (y - y') * (y - y') + (z - z') * (z - z') ≤ d
+          → (x' - x) * (x' - x) + (y' - y) * (y' - y) + (z' - z) * (z' - z) ≤ d
+      go₃ = over (algebra ℝ) 7 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+      go₄ : (a b c x₁ z₁ x₂ z₂ x₃ z₃ r₁ r₂ r₃ r : ℝ) → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+          → r₁ * r₁ ≡ x₁ * x₁ + z₁ * z₁ → r₂ * r₂ ≡ x₂ * x₂ + z₂ * z₂ → r₃ * r₃ ≡ x₃ * x₃ + z₃ * z₃
+          → r * r ≡ (a * x₁ + b * x₂ + c * x₃) * (a * x₁ + b * x₂ + c * x₃)
+            + (a * z₁ + b * z₂ + c * z₃) * (a * z₁ + b * z₂ + c * z₃)
+          → x₁ * x₂ + z₁ * z₂ ≤ r₁ * r₂ → x₁ * x₃ + z₁ * z₃ ≤ r₁ * r₃ → x₂ * x₃ + z₂ * z₃ ≤ r₂ * r₃
+          → r * r ≤ (a * r₁ + b * r₂ + c * r₃) * (a * r₁ + b * r₂ + c * r₃)
+      go₄ = over (algebra ℝ) 13 _ λ ρ. simp (reify, fold-rat ρ)
+          λ a b c e₁ e₂ e₃ e p q s.
+            lin (of_≡ e & multiple (var 0 ⊗ var 0) (of_≡ e₁) & multiple (var 1 ⊗ var 1) (of_≡ e₂)
+              & multiple (var 2 ⊗ var 2) (of_≡ e₃)
+              & (a ✕ b) ✕ p & (a ✕ c) ✕ q & (b ✕ c) ✕ s) unfold follows in tt
+      go₅ : (a b c r₁ r₂ r₃ : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+          → rat (1 // 2) ≤ r₁ → rat (1 // 2) ≤ r₂ → rat (1 // 2) ≤ r₃ → rat (1 // 2) ≤ a * r₁ + b * r₂ + c * r₃
+      go₅ = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ)
+          λ e a b c p q r. lin (of_≡ e & a ✕ p & b ✕ q & c ✕ r) unfold follows in tt
+      go₆ : (s r v : ℝ) → 𝟘 ≤ r → rat (1 // 2) ≤ s → r ≤ s → s * s ≤ r * r + v → s - r ≤ rat (2 // 1) * v
+      go₆ = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ)
+          λ p l u m. lin (l ✕ u & p ✕ u & m) unfold follows in tt
+      go₇ : (s r v : ℝ) → 𝟘 ≤ r → v ≤ rat (1 // 500) → rat (1 // 2) ≤ s → r ≤ s → s * s ≤ r * r + v
+          → s - r ≤± rat (1005 // 1000) * v
+      go₇ s r v p b l u m = go₈ s r v b l u m (go₆ s r v p l u m)
+        where
+          go₈ : (s r v : ℝ) → v ≤ rat (1 // 500) → rat (1 // 2) ≤ s → r ≤ s → s * s ≤ r * r + v → s - r ≤ rat (2 // 1) * v
+              → s - r ≤± rat (1005 // 1000) * v
+          go₈ = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ b l u m h.
+              let all = u & h & m & l ✕ u & h ✕ u & b ✕ u in
+              (lin all unfold follows in tt, lin all unfold follows in tt)

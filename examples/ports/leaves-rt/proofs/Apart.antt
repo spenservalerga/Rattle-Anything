@@ -1,0 +1,441 @@
+-- Two leaf triangles with a wide enough gap at rest never share a point, whatever the wind and the moment.
+-- Lengths here are in micrometres until `metres` turns them into the metres of the wind's formula.
+from Rattle.port.crate.proofs.Calm use
+    Calm, Point, Shares, Triangle, apart, apart_nonneg, breadth, breadth_square, height, middle, outward,
+    over_corners, spread, weaken, within_squares
+from Rattle.port.crate.proofs.Clear use Follows, Held, met
+from Rattle.port.specs.Meeting use Close, Drawn, NeverMeet
+from Rattle.port.specs.Shapes use along, in_metres, metres, out
+from Rattle.port.specs.Wind use Wind, moved, transport
+from reals.Analysis.Sqrt use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use min, neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use min-eq_left, min-eq_right, not-lt_of_≤, rat_mono, ≤_refl, ≤_trans
+from reals.Field.Size use add_nonneg, zero-≤-one
+from reals.Field.Solve use
+    algebra, con, decide, fold-rat, follows, lin, multiple, of_≡, over, reify, square, to_≡, var, ⊖, ◌&◌, ◌✕◌,
+    ◌⊕◌, ◌⊗◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ◌//◌
+use reals.Solver.Order as Order
+from std.List use []
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- a crown up to 32 m high and 20 m out
+abbrev pub Room : Point → Type 0
+Room p = (𝟘 ≤ p.y) × (p.y ≤ whole 32000000) × (out p ≤ whole 400000000000000)
+
+abbrev pub Low : Point → Type 0
+Low p = p.y * p.y ≤ out p
+
+abbrev pub High : Point → Type 0
+High p = (out p ≤ p.y * p.y) × (whole 250000000000 ≤ out p)
+
+abbrev pub Every : (Point → Type 0) → Triangle → Type 0
+Every P T = P T.one × P T.two × P T.three
+
+-- one side at most `short`, the others at most `long`, both squared
+abbrev pub Sides : Triangle → (long short : ℝ) → Type 0
+Sides T long short =
+    ((apart T.one T.two ≤ short × apart T.two T.three ≤ long × apart T.three T.one ≤ long)
+      ⊎ (apart T.two T.three ≤ short × apart T.three T.one ≤ long × apart T.one T.two ≤ long)
+      ⊎ (apart T.three T.one ≤ short × apart T.one T.two ≤ long × apart T.two T.three ≤ long))
+
+-- how far the corners' mean lies from them, by the sides
+crossed : (a b c x y z : ℝ) → a + b + c ≡ 𝟙
+    → a * ((x - (a * x + b * y + c * z)) * (x - (a * x + b * y + c * z)))
+        + b * ((y - (a * x + b * y + c * z)) * (y - (a * x + b * y + c * z)))
+        + c * ((z - (a * x + b * y + c * z)) * (z - (a * x + b * y + c * z)))
+      ≤ a * b * ((x - y) * (x - y)) + b * c * ((y - z) * (y - z)) + c * a * ((z - x) * (z - x))
+crossed = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ e.
+    let m = var 0 ⊗ var 3 ⊕ var 1 ⊗ var 4 ⊕ var 2 ⊗ var 5 in
+    let q = var 0 ⊗ (var 3 ⊗ var 3) ⊕ var 1 ⊗ (var 4 ⊗ var 4) ⊕ var 2 ⊗ (var 5 ⊗ var 5) in
+    lin (multiple (m ⊗ m ⊕ ⊖ q) (of_≡ e)) unfold follows in tt
+
+-- the widest that a triangle with these sides can lie around a point of its own
+widest : (a b c E F G m M : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c → 𝟘 ≤ m → m ≤ M
+    → E ≤ m → F ≤ M → G ≤ M
+    → a * b * E + b * c * F + c * a * G ≤ rat (1 // 12) * (whole 3 * M + m)
+widest = over (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k u v w.
+    let s = var 0 ⊕ var 1 in
+    lin (multiple (s ⊗ var 7) (of_≡ e) & p ✕ q ✕ u & q ✕ r ✕ v & r ✕ p ✕ w
+      & k ✕ square (s ⊕ ⊖ (con (1 // 2)))
+      & h ✕ (square (s ⊕ ⊖ (con (2 // 3))) & square (var 0 ⊕ ⊖ (var 1)))) unfold follows in tt
+
+-- the corners' mean square distance from their own mean, spelled out
+abbrev lies : (a b c x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ : ℝ) → ℝ
+lies a b c x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ =
+    let x = a * x₁ + b * x₂ + c * x₃ in
+    let y = a * y₁ + b * y₂ + c * y₃ in
+    let z = a * z₁ + b * z₂ + c * z₃ in
+    a * ((x₁ - x) * (x₁ - x) + (y₁ - y) * (y₁ - y) + (z₁ - z) * (z₁ - z))
+      + b * ((x₂ - x) * (x₂ - x) + (y₂ - y) * (y₂ - y) + (z₂ - z) * (z₂ - z))
+      + c * ((x₃ - x) * (x₃ - x) + (y₃ - y) * (y₃ - y) + (z₃ - z) * (z₃ - z))
+
+abbrev pub cover : (long short : ℝ) → ℝ
+cover long short = rat (1 // 12000000000000) * (whole 3 * long + short)
+
+spread_small : (w : Shares) (T : Triangle) (long short : ℝ) → 𝟘 ≤ short → short ≤ long → Sides T long short
+    → spread w (in_metres T) ≤ cover long short
+spread_small w T long short n h k =
+    go w.a w.b w.c T.one.x T.one.y T.one.z T.two.x T.two.y T.two.z T.three.x T.three.y T.three.z _
+      (crossed w.a w.b w.c T.one.x T.two.x T.three.x w.whole)
+      (crossed w.a w.b w.c T.one.y T.two.y T.three.y w.whole)
+      (crossed w.a w.b w.c T.one.z T.two.z T.three.z w.whole)
+      (elim k [
+        | inl (p, q, r) ↦
+            widest w.a w.b w.c _ _ _ short long w.whole w.a_nonneg w.b_nonneg w.c_nonneg n h p q r
+        | inr (inl (p, q, r)) ↦
+            turn w.a w.b w.c _ _ _ _ (widest w.b w.c w.a _ _ _ short long (round _ _ _ w.whole)
+              w.b_nonneg w.c_nonneg w.a_nonneg n h p q r)
+        | inr (inr (p, q, r)) ↦
+            back w.a w.b w.c _ _ _ _ (widest w.c w.a w.b _ _ _ short long (round _ _ _ (round _ _ _ w.whole))
+              w.c_nonneg w.a_nonneg w.b_nonneg n h p q r)
+      ])
+  where
+    round : (a b c : ℝ) → a + b + c ≡ 𝟙 → b + c + a ≡ 𝟙
+    round = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e. to_≡ (lin (of_≡ e) unfold follows in tt)
+    turn : (a b c E F G t : ℝ) → b * c * F + c * a * G + a * b * E ≤ t → a * b * E + b * c * F + c * a * G ≤ t
+    turn = over (algebra ℝ) 7 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+    back : (a b c E F G t : ℝ) → c * a * G + a * b * E + b * c * F ≤ t → a * b * E + b * c * F + c * a * G ≤ t
+    back = over (algebra ℝ) 7 _ λ ρ. simp reify λ h. lin h unfold follows in tt
+    go : (a b c x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ t : ℝ)
+        → a * ((x₁ - (a * x₁ + b * x₂ + c * x₃)) * (x₁ - (a * x₁ + b * x₂ + c * x₃)))
+            + b * ((x₂ - (a * x₁ + b * x₂ + c * x₃)) * (x₂ - (a * x₁ + b * x₂ + c * x₃)))
+            + c * ((x₃ - (a * x₁ + b * x₂ + c * x₃)) * (x₃ - (a * x₁ + b * x₂ + c * x₃)))
+          ≤ a * b * ((x₁ - x₂) * (x₁ - x₂)) + b * c * ((x₂ - x₃) * (x₂ - x₃)) + c * a * ((x₃ - x₁) * (x₃ - x₁))
+        → a * ((y₁ - (a * y₁ + b * y₂ + c * y₃)) * (y₁ - (a * y₁ + b * y₂ + c * y₃)))
+            + b * ((y₂ - (a * y₁ + b * y₂ + c * y₃)) * (y₂ - (a * y₁ + b * y₂ + c * y₃)))
+            + c * ((y₃ - (a * y₁ + b * y₂ + c * y₃)) * (y₃ - (a * y₁ + b * y₂ + c * y₃)))
+          ≤ a * b * ((y₁ - y₂) * (y₁ - y₂)) + b * c * ((y₂ - y₃) * (y₂ - y₃)) + c * a * ((y₃ - y₁) * (y₃ - y₁))
+        → a * ((z₁ - (a * z₁ + b * z₂ + c * z₃)) * (z₁ - (a * z₁ + b * z₂ + c * z₃)))
+            + b * ((z₂ - (a * z₁ + b * z₂ + c * z₃)) * (z₂ - (a * z₁ + b * z₂ + c * z₃)))
+            + c * ((z₃ - (a * z₁ + b * z₂ + c * z₃)) * (z₃ - (a * z₁ + b * z₂ + c * z₃)))
+          ≤ a * b * ((z₁ - z₂) * (z₁ - z₂)) + b * c * ((z₂ - z₃) * (z₂ - z₃)) + c * a * ((z₃ - z₁) * (z₃ - z₁))
+        → a * b * ((x₁ - x₂) * (x₁ - x₂) + (y₁ - y₂) * (y₁ - y₂) + (z₁ - z₂) * (z₁ - z₂))
+            + b * c * ((x₂ - x₃) * (x₂ - x₃) + (y₂ - y₃) * (y₂ - y₃) + (z₂ - z₃) * (z₂ - z₃))
+            + c * a * ((x₃ - x₁) * (x₃ - x₁) + (y₃ - y₁) * (y₃ - y₁) + (z₃ - z₁) * (z₃ - z₁))
+          ≤ rat (1 // 12) * t
+        → lies a b c (rat (1 // 1000000) * x₁) (rat (1 // 1000000) * y₁) (rat (1 // 1000000) * z₁) (rat (1 // 1000000) * x₂) (rat (1 // 1000000) * y₂) (rat (1 // 1000000) * z₂) (rat (1 // 1000000) * x₃) (rat (1 // 1000000) * y₃) (rat (1 // 1000000) * z₃) ≤ rat (1 // 12000000000000) * t
+    go = over (algebra ℝ) 13 _ λ ρ. simp (reify, fold-rat ρ) λ h k l m. lin (h & k & l & m) unfold follows in tt
+
+pub record Fits (T : Triangle) (long short : ℝ) : Type 0 where
+  pub room : Every Room T
+  pub short_nonneg : 𝟘 ≤ short
+  pub ordered : short ≤ long
+  pub sides : Sides T long short
+  pub small : whole 3 * long + short ≤ whole 24000000000
+
+cover_nonneg : (long short : ℝ) → 𝟘 ≤ short → short ≤ long → 𝟘 ≤ cover long short
+cover_nonneg = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h k. lin (h & k) unfold follows in tt
+
+cover_small : (long short : ℝ) → whole 3 * long + short ≤ whole 24000000000 → cover long short ≤ rat (1 // 500)
+cover_small = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+
+pub number_nonneg : (q : Q.ℚ) → Q.◌≤◌ Q.𝟘 q → 𝟘 {R = ℝ} ≤ rat q
+number_nonneg q h = rat_mono ℝ _ _ h
+
+-- a mean of numbers that are at most t
+mean_le : (a b c x y z t : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c → x ≤ t → y ≤ t → z ≤ t
+    → a * x + b * y + c * z ≤ t
+mean_le = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+    lin (multiple (var 6) (of_≡ e) & p ✕ h & q ✕ k & r ✕ l) unfold follows in tt
+
+le_mean : (a b c x y z t : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c → t ≤ x → t ≤ y → t ≤ z
+    → t ≤ a * x + b * y + c * z
+le_mean = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+    lin (multiple (var 6) (of_≡ e) & p ✕ h & q ✕ k & r ✕ l) unfold follows in tt
+
+-- ── No corner is higher than it is far out: the wind's `reach` is the height.
+abbrev InLow : Point → Type 0
+InLow p = (𝟘 ≤ p.y) × (p.y ≤ rat (20 // 1))
+
+low_in : (p : Point) → Room p → Low p → InLow (metres p)
+low_in p (h, _, k) l =
+    (go₁ _ h, Order.≤_of_squares (algebra ℝ) _ _ (number_nonneg _ (unfold Q.computes in tt)) (go₂ _ _ l k))
+  where
+    go₁ : (y : ℝ) → 𝟘 ≤ y → 𝟘 ≤ rat (1 // 1000000) * y
+    go₁ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+    go₂ : (y o : ℝ) → y * y ≤ o → o ≤ whole 400000000000000
+        → rat (1 // 1000000) * y * (rat (1 // 1000000) * y) ≤ rat (20 // 1) * rat (20 // 1)
+    go₂ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h k. lin (h & k) unfold follows in tt
+
+low_above : (p : Point) → InLow p → p.y ≤± rat (32 // 1)
+low_above p (h, k) = go _ h k
+  where
+    go : (y : ℝ) → 𝟘 ≤ y → y ≤ rat (20 // 1) → y ≤± rat (32 // 1)
+    go = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ)
+        λ h k. (lin h unfold follows in tt, lin k unfold follows in tt)
+
+low_calm : Calm InLow InLow (λ p. p.y) (rat (20 // 1)) 𝟙 (rat (1005 // 1000))
+low_calm =
+    weaken _ _ _
+      (height (rat (20 // 1)) (number_nonneg _ (unfold Q.computes in tt)) λ p i. go _ i.0 i.1)
+      (≤_refl _) (≤_refl _) (number_nonneg _ (unfold Q.computes in tt))
+  where
+    go : (y : ℝ) → 𝟘 ≤ y → y ≤ rat (20 // 1) → y ≤± rat (20 // 1)
+    go = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ)
+        λ h k. (lin h unfold follows in tt, lin k unfold follows in tt)
+
+low_held : (w : Wind) (a : Shares) (T : Triangle) (long short : ℝ) → Fits T long short → Every Low T
+    → Held w (λ p. p.y) low_above low_calm a (in_metres T) (cover long short)
+low_held w a T long short f l =
+    let i = low_in T.one f.room.0 l.0 in
+    let j = low_in T.two f.room.1 l.1 in
+    let k = low_in T.three f.room.2 l.2 in
+    record {
+      one = i;
+      two = j;
+      three = k;
+      corner_one = i;
+      corner_two = j;
+      corner_three = k;
+      mid = (le_mean _ _ _ _ _ _ _ a.whole a.a_nonneg a.b_nonneg a.c_nonneg i.0 j.0 k.0,
+        mean_le _ _ _ _ _ _ _ a.whole a.a_nonneg a.b_nonneg a.c_nonneg i.1 j.1 k.1);
+      v_nonneg = cover_nonneg _ _ f.short_nonneg f.ordered;
+      v_small = cover_small _ _ f.small;
+      v_spread = spread_small a T long short f.short_nonneg f.ordered f.sides
+    }
+
+-- ── Every corner is at least as high as it is far out, and half a metre out: `reach` is the distance out.
+abbrev InHigh : Point → Type 0
+InHigh p = (p.y ≤± rat (32 // 1)) × (breadth p ≤ rat (20 // 1))
+
+abbrev FarOut : Point → Type 0
+FarOut p = rat (1 // 2) ≤ breadth p
+
+near_out : (p : Point) → p.x * p.x + p.z * p.z ≤ rat (400 // 1) → breadth p ≤ rat (20 // 1)
+near_out p h =
+    Order.≤_of_squares (algebra ℝ) _ _ (number_nonneg _ (unfold Q.computes in tt)) (go _ _ (breadth_square p) h)
+  where
+    go : (s o : ℝ) → s ≡ o → o ≤ rat (400 // 1) → s ≤ rat (20 // 1) * rat (20 // 1)
+    go = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (of_≡ e & h) unfold follows in tt
+
+high_in : (p : Point) → Room p → InHigh (metres p)
+high_in p (h, k, l) = (go₁ _ h k, near_out (metres p) (go₂ _ _ l))
+  where
+    go₁ : (y : ℝ) → 𝟘 ≤ y → y ≤ whole 32000000 → rat (1 // 1000000) * y ≤± rat (32 // 1)
+    go₁ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ)
+        λ h k. (lin h unfold follows in tt, lin k unfold follows in tt)
+    go₂ : (x z : ℝ) → x * x + z * z ≤ whole 400000000000000
+        → rat (1 // 1000000) * x * (rat (1 // 1000000) * x) + rat (1 // 1000000) * z * (rat (1 // 1000000) * z)
+          ≤ rat (400 // 1)
+    go₂ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+
+high_out : (p : Point) → High p → FarOut (metres p)
+high_out p (_, k) =
+    Order.≤_of_squares (algebra ℝ) _ _ (sqrt_nonneg _) (go _ _ _ (breadth_square (metres p)) k)
+  where
+    go : (s x z : ℝ)
+        → s ≡ rat (1 // 1000000) * x * (rat (1 // 1000000) * x) + rat (1 // 1000000) * z * (rat (1 // 1000000) * z)
+        → whole 250000000000 ≤ x * x + z * z → rat (1 // 2) * rat (1 // 2) ≤ s
+    go = over (algebra ℝ) 3 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (of_≡ e & h) unfold follows in tt
+
+mean_out : (a b c x₁ z₁ x₂ z₂ x₃ z₃ : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+    → x₁ * x₁ + z₁ * z₁ ≤ whole 400000000000000 → x₂ * x₂ + z₂ * z₂ ≤ whole 400000000000000
+    → x₃ * x₃ + z₃ * z₃ ≤ whole 400000000000000
+    → (a * (rat (1 // 1000000) * x₁) + b * (rat (1 // 1000000) * x₂) + c * (rat (1 // 1000000) * x₃))
+        * (a * (rat (1 // 1000000) * x₁) + b * (rat (1 // 1000000) * x₂) + c * (rat (1 // 1000000) * x₃))
+      + (a * (rat (1 // 1000000) * z₁) + b * (rat (1 // 1000000) * z₂) + c * (rat (1 // 1000000) * z₃))
+        * (a * (rat (1 // 1000000) * z₁) + b * (rat (1 // 1000000) * z₂) + c * (rat (1 // 1000000) * z₃))
+      ≤ rat (400 // 1)
+mean_out = over (algebra ℝ) 9 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+    let x = var 0 ⊗ var 3 ⊕ var 1 ⊗ var 5 ⊕ var 2 ⊗ var 7 in
+    let z = var 0 ⊗ var 4 ⊕ var 1 ⊗ var 6 ⊕ var 2 ⊗ var 8 in
+    lin (multiple (con (400000000000000 // 1)) (of_≡ e) & multiple (x ⊗ x ⊕ z ⊗ z) (of_≡ e)
+      & p ✕ (h & square (var 3 ⊕ ⊖ x) & square (var 4 ⊕ ⊖ z))
+      & q ✕ (k & square (var 5 ⊕ ⊖ x) & square (var 6 ⊕ ⊖ z))
+      & r ✕ (l & square (var 7 ⊕ ⊖ x) & square (var 8 ⊕ ⊖ z))) unfold follows in tt
+
+high_calm : Calm InHigh FarOut breadth (rat (20 // 1)) 𝟙 (rat (1005 // 1000))
+high_calm = outward (rat (20 // 1)) (number_nonneg _ (unfold Q.computes in tt)) (λ p i. i.1) λ p c. c
+
+high_held : (w : Wind) (a : Shares) (T : Triangle) (long short : ℝ) → Fits T long short → Every High T
+    → Held w breadth (λ p i. i.0) high_calm a (in_metres T) (cover long short)
+high_held w a T long short f l =
+    let i = high_in T.one f.room.0 in
+    let j = high_in T.two f.room.1 in
+    let k = high_in T.three f.room.2 in
+    record {
+      one = i;
+      two = j;
+      three = k;
+      corner_one = high_out T.one l.0;
+      corner_two = high_out T.two l.1;
+      corner_three = high_out T.three l.2;
+      mid = (go _ _ _ _ _ _ a.whole a.a_nonneg a.b_nonneg a.c_nonneg i.0 j.0 k.0,
+        near_out (middle a (in_metres T)) (mean_out a.a a.b a.c T.one.x T.one.z T.two.x T.two.z T.three.x T.three.z a.whole
+          a.a_nonneg a.b_nonneg a.c_nonneg f.room.0.2 f.room.1.2 f.room.2.2));
+      v_nonneg = cover_nonneg _ _ f.short_nonneg f.ordered;
+      v_small = cover_small _ _ f.small;
+      v_spread = spread_small a T long short f.short_nonneg f.ordered f.sides
+    }
+  where
+    go : (a b c x y z : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+        → x ≤± rat (32 // 1) → y ≤± rat (32 // 1) → z ≤± rat (32 // 1)
+        → a * x + b * y + c * z ≤± rat (32 // 1)
+    go = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+        let all = multiple (con (32 // 1)) (of_≡ e) in
+        (lin (all & p ✕ h.0 & q ✕ k.0 & r ✕ l.0) unfold follows in tt,
+          lin (all & p ✕ h.1 & q ✕ k.1 & r ✕ l.1) unfold follows in tt)
+
+-- ── The formula's `min(y, hypot(x, z))` in either case
+low_reach : (w : Wind) (p D : Point) (s : ℝ) → 𝟘 ≤ p.y → Low p
+    → Close s (transport w (metres p)) D → Close s (moved w (λ p. p.y) (metres p)) D
+low_reach w p D s h l =
+    subst (λ r. Close s (moved w (λ _. r) (metres p)) D)
+      (min-eq_left ℝ _ _ (Order.≤_of_squares (algebra ℝ) _ _ (sqrt_nonneg _)
+        (go _ _ _ _ (breadth_square (metres p)) l)))
+  where
+    go : (s x y z : ℝ)
+        → s ≡ rat (1 // 1000000) * x * (rat (1 // 1000000) * x) + rat (1 // 1000000) * z * (rat (1 // 1000000) * z)
+        → y * y ≤ x * x + z * z → rat (1 // 1000000) * y * (rat (1 // 1000000) * y) ≤ s
+    go = over (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (of_≡ e & h) unfold follows in tt
+
+high_reach : (w : Wind) (p D : Point) (s : ℝ) → 𝟘 ≤ p.y → High p
+    → Close s (transport w (metres p)) D → Close s (moved w breadth (metres p)) D
+high_reach w p D s h (l, _) =
+    subst (λ r. Close s (moved w (λ _. r) (metres p)) D)
+      (min-eq_right ℝ _ _ (Order.≤_of_squares (algebra ℝ) _ _ (go₁ _ h)
+        (go₂ _ _ _ _ (breadth_square (metres p)) l)))
+  where
+    go₁ : (y : ℝ) → 𝟘 ≤ y → 𝟘 ≤ rat (1 // 1000000) * y
+    go₁ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+    go₂ : (s x y z : ℝ)
+        → s ≡ rat (1 // 1000000) * x * (rat (1 // 1000000) * x) + rat (1 // 1000000) * z * (rat (1 // 1000000) * z)
+        → x * x + z * z ≤ y * y → s ≤ rat (1 // 1000000) * y * (rat (1 // 1000000) * y)
+    go₂ = over (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ e h. lin (of_≡ e & h) unfold follows in tt
+
+-- ── A gap along a direction n, wide enough, outlasts any wind.
+pub record Gap (n : Point) (A B : Triangle) (α β b long short long' short' : ℝ) : Type 0 where
+  pub above_one : α ≤ along n A.one
+  pub above_two : α ≤ along n A.two
+  pub above_three : α ≤ along n A.three
+  pub below_one : along n B.one ≤ β
+  pub below_two : along n B.two ≤ β
+  pub below_three : along n B.three ≤ β
+  pub apart_nonneg : β ≤ α
+  pub width_nonneg : 𝟘 ≤ b
+  pub wide : (n.x * n.x + n.y * n.y + n.z * n.z) * (b * b) < (α - β) * (α - β)
+  pub enough :
+    whole 820 * ((whole 3 * long + short) + (whole 3 * long' + short')) + whole 2215400000000
+      ≤ whole 100000000000 * b
+
+-- the direction sees the gap between any point of one triangle and any point of the other
+seen : (a b c a' b' c' p₁ p₂ p₃ q₁ q₂ q₃ α β : ℝ) → a + b + c ≡ 𝟙 → a' + b' + c' ≡ 𝟙
+    → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c → 𝟘 ≤ a' → 𝟘 ≤ b' → 𝟘 ≤ c'
+    → α ≤ p₁ → α ≤ p₂ → α ≤ p₃ → q₁ ≤ β → q₂ ≤ β → q₃ ≤ β
+    → α - β ≤ a * p₁ + b * p₂ + c * p₃ - (a' * q₁ + b' * q₂ + c' * q₃)
+seen = over (algebra ℝ) 14 _ λ ρ. simp (reify, fold-rat ρ) λ e e' p q r p' q' r' h k l h' k' l'.
+    lin (multiple (var 12) (of_≡ e) & multiple (var 13) (of_≡ e')
+      & p ✕ h & q ✕ k & r ✕ l & p' ✕ h' & q' ✕ k' & r' ✕ l') unfold follows in tt
+
+-- Cauchy's inequality
+shadow : (x y z u v w g d : ℝ) → 𝟘 ≤ g → g ≤ x * u + y * v + z * w → u * u + v * v + w * w ≤ d * d
+    → g * g ≤ (x * x + y * y + z * z) * (d * d)
+shadow = over (algebra ℝ) 8 _ λ ρ. simp (reify, fold-rat ρ) λ h k l.
+    let s = var 0 ⊗ var 3 ⊕ var 1 ⊗ var 4 ⊕ var 2 ⊗ var 5 in
+    lin (h ✕ k & square (s ⊕ ⊖ (var 6)) & square (var 0 ⊗ var 4 ⊕ ⊖ (var 1 ⊗ var 3))
+      & square (var 0 ⊗ var 5 ⊕ ⊖ (var 2 ⊗ var 3)) & square (var 1 ⊗ var 5 ⊕ ⊖ (var 2 ⊗ var 4))
+      & (square (var 0) & square (var 1) & square (var 2)) ✕ l) unfold follows in tt
+
+-- the bound of `met`, in micrometres
+settled : (d l s l' s' b : ℝ) → 𝟘 ≤ s → s ≤ l → 𝟘 ≤ s' → s' ≤ l'
+    → d ≤ rat (21794 // 100000) * d + rat (7694 // 100000) * (cover l s + cover l' s')
+        + rat (3465 // 1000) * rat (5 // 1000000)
+    → whole 820 * ((whole 3 * l + s) + (whole 3 * l' + s')) + whole 2215400000000 ≤ whole 100000000000 * b
+    → d ≤ rat (1 // 1000000) * b
+settled = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ h k h' k' l e.
+    lin (h & k & h' & k' & l & e) unfold follows in tt
+
+no_room : (A B : Triangle) (a b : Shares) (n : Point) (α β t d : ℝ)
+    → α - β ≤ over_corners a A (along n) - over_corners b B (along n)
+    → β ≤ α → 𝟘 ≤ t → 𝟘 ≤ d → d ≤ rat (1 // 1000000) * t
+    → apart (middle a (in_metres A)) (middle b (in_metres B)) ≤ d * d
+    → (α - β) * (α - β) ≤ (n.x * n.x + n.y * n.y + n.z * n.z) * (t * t)
+no_room A B a b n α β t d h o m m' k l =
+    let P = middle a (in_metres A) in
+    let Q = middle b (in_metres B) in
+    last _ _ _ d t (α - β) m m' k
+      (shadow n.x n.y n.z (P.x - Q.x) (P.y - Q.y) (P.z - Q.z) (rat (1 // 1000000) * (α - β)) d (go₁ _ _ o)
+        (go₂ a.a a.b a.c b.a b.b b.c n.x n.y n.z A.one.x A.one.y A.one.z A.two.x A.two.y A.two.z
+          A.three.x A.three.y A.three.z B.one.x B.one.y B.one.z B.two.x B.two.y B.two.z
+          B.three.x B.three.y B.three.z _ h)
+        l)
+  where
+    go₁ : (α β : ℝ) → β ≤ α → 𝟘 ≤ rat (1 // 1000000) * (α - β)
+    go₁ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+    go₂ : (a b c a' b' c' x y z x₁ y₁ z₁ x₂ y₂ z₂ x₃ y₃ z₃ u₁ v₁ w₁ u₂ v₂ w₂ u₃ v₃ w₃ g : ℝ)
+        → g ≤ a * (x * x₁ + y * y₁ + z * z₁) + b * (x * x₂ + y * y₂ + z * z₂) + c * (x * x₃ + y * y₃ + z * z₃)
+            - (a' * (x * u₁ + y * v₁ + z * w₁) + b' * (x * u₂ + y * v₂ + z * w₂) + c' * (x * u₃ + y * v₃ + z * w₃))
+        → let m = rat (1 // 1000000) in
+          m * g
+          ≤ x * (a * (m * x₁) + b * (m * x₂) + c * (m * x₃) - (a' * (m * u₁) + b' * (m * u₂) + c' * (m * u₃)))
+            + y * (a * (m * y₁) + b * (m * y₂) + c * (m * y₃) - (a' * (m * v₁) + b' * (m * v₂) + c' * (m * v₃)))
+            + z * (a * (m * z₁) + b * (m * z₂) + c * (m * z₃) - (a' * (m * w₁) + b' * (m * w₂) + c' * (m * w₃)))
+    go₂ = over (algebra ℝ) 28 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+    last : (x y z d t g : ℝ) → 𝟘 ≤ t → 𝟘 ≤ d → d ≤ rat (1 // 1000000) * t
+        → rat (1 // 1000000) * g * (rat (1 // 1000000) * g) ≤ (x * x + y * y + z * z) * (d * d)
+        → g * g ≤ (x * x + y * y + z * z) * (t * t)
+    last = over (algebra ℝ) 6 _ λ ρ. simp (reify, fold-rat ρ) λ h k l e.
+        lin (e & (square (var 0) & square (var 1) & square (var 2)) ✕ (l ✕ (h & k))) unfold follows in tt
+
+drift_nonneg : 𝟘 {R = ℝ} ≤ rat (5 // 1000000)
+drift_nonneg = number_nonneg _ (unfold Q.computes in tt)
+
+mod _ {I C : Point → Type 0} (w : Wind) (reach : Point → ℝ)
+    (above : (p : Point) → I p → p.y ≤± rat (32 // 1))
+    (r : Calm I C reach (rat (20 // 1)) 𝟙 (rat (1005 // 1000))) where
+  parted : (a b : Shares) (A B A' B' : Triangle) (n : Point) (α β t l s l' s' : ℝ)
+      → Fits A l s → Fits B l' s' → Gap n A B α β t l s l' s'
+      → Held w reach above r a (in_metres A) (cover l s)
+      → Held w reach above r b (in_metres B) (cover l' s')
+      → Follows w reach (rat (5 // 1000000)) (in_metres A) A'
+      → Follows w reach (rat (5 // 1000000)) (in_metres B) B'
+      → middle a A' ≢ middle b B'
+  parted a b A B A' B' n α β t l s l' s' f g gap h k u v e =
+      let P = middle a (in_metres A) in
+      let Q = middle b (in_metres B) in
+      let q = sym (sqrt-mul-sqrt_of_nonneg (apart P Q) (apart_nonneg P Q)) in
+      let d = sqrt (apart P Q) in
+      let close = met w reach above r a b (in_metres A) (in_metres B) A' B' _ _ d (rat (5 // 1000000)) h k
+        drift_nonneg u v e (sqrt_nonneg _) q in
+      not-lt_of_≤ _ _
+        (no_room A B a b n α β t d
+          (seen _ _ _ _ _ _ _ _ _ _ _ _ α β a.whole b.whole a.a_nonneg a.b_nonneg a.c_nonneg
+            b.a_nonneg b.b_nonneg b.c_nonneg gap.above_one gap.above_two gap.above_three
+            gap.below_one gap.below_two gap.below_three)
+          gap.apart_nonneg gap.width_nonneg (sqrt_nonneg _)
+          (settled d l s l' s' t f.short_nonneg f.ordered g.short_nonneg g.ordered close gap.enough)
+          (le_of _ _ q))
+        gap.wide
+    where
+      le_of : (x y : ℝ) → x ≡ y → x ≤ y
+      le_of = over (algebra ℝ) 2 _ λ ρ. simp reify λ h. lin (of_≡ h) unfold follows in tt
+
+low_follows : (w : Wind) (T D : Triangle) (l s : ℝ) → Fits T l s → Every Low T
+    → Drawn w (in_metres T) D → Follows w (λ p. p.y) (rat (5 // 1000000)) (in_metres T) D
+low_follows w T D l s f p u =
+    (low_reach w T.one D.one _ f.room.0.0 p.0 u.0, low_reach w T.two D.two _ f.room.1.0 p.1 u.1,
+      low_reach w T.three D.three _ f.room.2.0 p.2 u.2)
+
+high_follows : (w : Wind) (T D : Triangle) (l s : ℝ) → Fits T l s → Every High T
+    → Drawn w (in_metres T) D → Follows w breadth (rat (5 // 1000000)) (in_metres T) D
+high_follows w T D l s f p u =
+    (high_reach w T.one D.one _ f.room.0.0 p.0 u.0, high_reach w T.two D.two _ f.room.1.0 p.1 u.1,
+      high_reach w T.three D.three _ f.room.2.0 p.2 u.2)
+
+pub never_meet : (A B : Triangle) (n : Point) (α β t l s l' s' : ℝ)
+    → Fits A l s → Fits B l' s' → Gap n A B α β t l s l' s'
+    → (Every Low A × Every Low B) ⊎ (Every High A × Every High B)
+    → NeverMeet (in_metres A) (in_metres B)
+never_meet A B n α β t l s l' s' f g gap (inl (p, q)) w A' B' u v a b =
+    parted w (λ p. p.y) low_above low_calm a b A B A' B' n α β t l s l' s' f g gap
+      (low_held w a A l s f p) (low_held w b B l' s' g q)
+      (low_follows w A A' l s f p u) (low_follows w B B' l' s' g q v)
+never_meet A B n α β t l s l' s' f g gap (inr (p, q)) w A' B' u v a b =
+    parted w breadth (λ p i. i.0) high_calm a b A B A' B' n α β t l s l' s' f g gap
+      (high_held w a A l s f p) (high_held w b B l' s' g q)
+      (high_follows w A A' l s f p u) (high_follows w B B' l' s' g q v)

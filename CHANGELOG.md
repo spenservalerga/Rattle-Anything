@@ -4,6 +4,10 @@
 
 - The README is short, and starts with a first port to try. Everything else is in pages of its own, listed in `docs/README.md`,
   which a release's archives now have too.
+- A new example, `leaves-rt`: a check that two leaves of a tree never touch, at any moment and in any wind of a formula.
+- Contracts that need a universe level, such as those about real numbers, work in the preview and in the `strength` step. Before,
+  `fn f<level l>(..) where l >= 1, logic l` stopped both.
+- `lint` no longer warns (RA009) about the fields of a `record` in `specs/`.
 
 ## 0.19.1 (2026-12-29)
 

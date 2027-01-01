@@ -592,6 +592,36 @@ def ship_3d(tool, work):
     save_gif(HERE / "ship-3d.gif", frames, times, wide_palette([frames[k] for k in (0, 5, 12, 20, 40, -1)]))
 
 
+def leaves(tool, work):
+    """The same spray twice: as the leaves fall, and with only those that the proved check lets stay."""
+    before, after = 30, 44
+    program = work / "leaves"
+    run(tool, "build", "--release", EXAMPLES / "leaves/main.rs", "-o", program)
+    done = subprocess.run([program, "--ppm", str(before), str(after)], capture_output=True, check=True)
+    counts = [int(n) for n in done.stderr.split()]
+    w, h, bar, head = 1280, 720, 150, b"P6\n1280 720\n255\n"
+    size = len(head) + w * h * 3
+    assert len(counts) == before + after and len(done.stdout) == size * len(counts)
+    title, label, count = font(40, bold=True), font(27), font(56, bold=True)
+    frames = []
+    for n, touching in enumerate(counts):
+        pixels = done.stdout[n * size + len(head) : (n + 1) * size]
+        f = Image.new("RGB", (w, h + bar), BACK)
+        f.paste(Image.frombytes("RGB", (w, h), pixels), (0, bar))
+        d = ImageDraw.Draw(f)
+        checked = n >= before
+        name = "The same, with a proved check" if checked else "260 leaves, put there at random"
+        note = "A leaf stays only if the check rules out any touch." if checked else "Red ones pass through each other."
+        d.text((32, 30), name, INK, title)
+        d.text((32, 90), note, DIM, label)
+        text = str(touching)
+        d.text((w - 32 - count.getlength(text), 24), text, GREEN if checked else RED, count)
+        d.text((w - 32 - label.getlength("touching"), 94), "touching", DIM, label)
+        frames.append(f.resize((480, 326), Image.Resampling.LANCZOS))
+    times = [90] * (before - 1) + [700] + [90] * (after - 1) + [1300]
+    save_gif(HERE / "leaves.gif", frames, times, wide_palette([frames[k] for k in (0, 12, 25, 35, 50, -1)]))
+
+
 def human(seconds):
     for unit, size in (("s", 1), ("ms", 1e-3), ("µs", 1e-6)):
         if seconds >= size:
@@ -624,6 +654,7 @@ PICTURES = {
     "snake": snake,
     "ship": ship,
     "ship-3d": ship_3d,
+    "leaves": leaves,
 }
 
 

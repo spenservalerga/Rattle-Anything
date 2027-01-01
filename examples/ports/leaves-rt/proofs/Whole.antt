@@ -1,0 +1,93 @@
+-- Rattle's integers among the real numbers
+from Rattle.port.specs.Real use real
+from RattleIntegers.Integer use negative_part, negsuc, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, neg_ℤ
+from RattleIntegers.Proofs.Integer use
+    negative_part-add, negative_part-mul, negative_part-neg, one_part_zero, positive_part-add, positive_part-mul,
+    positive_part-neg
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌ as ◌*ₙ◌, ◌+◌ as ◌+ₙ◌, ◌-◌ as ◌-ₙ◌, ◌≤◌ as ◌≤ₙ◌
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.FieldLaws use rat-lt, <_of_gap
+use reals.Rational.Rat as Q
+from reals.Field.CompleteField use neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.Size use whole-add, whole-mul, whole_mono
+from reals.Field.Solve use
+    algebra, fold-rat, follows, lin, multiple, of_≡, over, reify, alike, ring, square, to_≡, var, ⊖, ◌&◌, ◌⊕◌, ◌✕◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub real-parts : (a : ℤ) → real a ≡ whole (positive_part a) - whole (negative_part a)
+real-parts (pos n) = go _
+  where
+    go : (x : ℝ) → x ≡ x - whole 0
+    go = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+real-parts (negsuc n) = go _
+  where
+    go : (x : ℝ) → neg x ≡ whole 0 - x
+    go = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) (ring _ _ _ _ unfold alike in tt)
+
+real_of : (a : ℤ) (m n : ℕ) → positive_part a +ₙ n ≡ negative_part a +ₙ m → real a ≡ whole m - whole n
+real_of a m n e =
+    go _ _ _ _ _ (real-parts a) (sym (whole-add _ _) ∙ ap whole e ∙ whole-add _ _)
+  where
+    go : (r p q m n : ℝ) → r ≡ p - q → p + n ≡ q + m → r ≡ m - n
+    go = over (algebra ℝ) 5 _ λ ρ. simp reify λ e h. to_≡ (lin (of_≡ e & of_≡ h) unfold follows in tt)
+
+pub real-add : (a b : ℤ) → real (a +ℤ b) ≡ real a + real b
+real-add a b =
+    go _ _ _ _ _ _ _ _ _
+      (real_of (a +ℤ b) (positive_part a +ₙ positive_part b) (negative_part a +ₙ negative_part b)
+        (omega (positive_part-add a b, negative_part-add a b)))
+      (whole-add _ _) (whole-add _ _) (real-parts a) (real-parts b)
+  where
+    go : (r m n p q p' q' x y : ℝ) → r ≡ m - n → m ≡ p + p' → n ≡ q + q' → x ≡ p - q → y ≡ p' - q' → r ≡ x + y
+    go = over (algebra ℝ) 9 _ λ ρ. simp reify λ e h k l m.
+        to_≡ (lin (of_≡ e & of_≡ h & of_≡ k & of_≡ l & of_≡ m) unfold follows in tt)
+
+pub real-neg : (a : ℤ) → real (neg_ℤ a) ≡ neg (real a)
+real-neg a =
+    go _ _ _ _ (real_of (neg_ℤ a) (negative_part a) (positive_part a) (omega (positive_part-neg a, negative_part-neg a)))
+      (real-parts a)
+  where
+    go : (r m n x : ℝ) → r ≡ m - n → x ≡ n - m → r ≡ neg x
+    go = over (algebra ℝ) 4 _ λ ρ. simp reify λ e h. to_≡ (lin (of_≡ e & of_≡ h) unfold follows in tt)
+
+pub real-sub : (a b : ℤ) → real (a -ℤ b) ≡ real a - real b
+real-sub a b = real-add a (neg_ℤ b) ∙ ap (λ t. real a + t) (real-neg b)
+
+pub real-mul : (a b : ℤ) → real (a *ℤ b) ≡ real a * real b
+real-mul a b =
+    let p = positive_part a in
+    let q = negative_part a in
+    let p' = positive_part b in
+    let q' = negative_part b in
+    go _ _ _ _ _ _ _ _ _
+      (real_of (a *ℤ b) (p *ₙ p' +ₙ q *ₙ q') (p *ₙ q' +ₙ q *ₙ p') (omega (positive_part-mul a b, negative_part-mul a b)))
+      (whole-add _ _ ∙ ap₂ ◌+◌ (whole-mul p p') (whole-mul q q'))
+      (whole-add _ _ ∙ ap₂ ◌+◌ (whole-mul p q') (whole-mul q p'))
+      (real-parts a) (real-parts b)
+  where
+    go : (r m n p q p' q' x y : ℝ) → r ≡ m - n → m ≡ p * p' + q * q' → n ≡ p * q' + q * p'
+        → x ≡ p - q → y ≡ p' - q' → r ≡ x * y
+    go = over (algebra ℝ) 9 _ λ ρ. simp reify λ e h k l m.
+        to_≡ (lin (of_≡ e & of_≡ h & of_≡ k & multiple (var 8) (of_≡ l)
+          & multiple (var 3 ⊕ ⊖ (var 4)) (of_≡ m)) unfold follows in tt)
+
+gap : (a b : ℤ) (k : ℕ) → positive_part a +ₙ negative_part b +ₙ k ≤ₙ positive_part b +ₙ negative_part a
+    → real a + whole k ≤ real b
+gap a b k h =
+    go _ _ _ _ _ _ _ _ _ (real-parts a) (real-parts b) (whole-add _ _ ∙ ap (λ t. t + whole k) (whole-add _ _)) (whole-add _ _)
+      (whole_mono ℝ _ _ h)
+  where
+    go : (x y p q p' q' k s t : ℝ) → x ≡ p - q → y ≡ p' - q' → s ≡ p + q' + k → t ≡ p' + q
+        → s ≤ t → x + k ≤ y
+    go = over (algebra ℝ) 9 _ λ ρ. simp reify λ e h k l m.
+        lin (of_≡ e & of_≡ h & of_≡ k & of_≡ l & m) unfold follows in tt
+
+pub real_mono : (a b : ℤ) → a ≤ℤ b → real a ≤ real b
+real_mono a b h = go _ _ (gap a b 0 (omega h.by_parts))
+  where
+    go : (x y : ℝ) → x + whole 0 ≤ y → x ≤ y
+    go = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+
+pub real_strict : (a b : ℤ) → a <ℤ b → real a < real b
+real_strict a b h = <_of_gap _ _ (whole 1) ((rat-lt ℝ _ _).0 (unfold Q.computes in λ h. h)) (gap a b 1 (omega h.by_parts))

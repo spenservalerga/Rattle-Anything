@@ -1,0 +1,111 @@
+-- From the whole numbers that the program checks to the real numbers of the theorem
+from RattleGenerated.Prelude use Bool, cond, false, pos, true, ℕ, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from Rattle.port.crate.proofs.Apart use Every, Fits, Gap, High, Low, Room, Sides, never_meet
+from Rattle.port.crate.proofs.Whole use real-add, real-mul, real-sub, real_mono, real_strict
+use Rattle.port.crate.proofs.Holds as S
+from Rattle.port.specs use NeverMeet, at_rest, point, triangle
+from Rattle.port.specs.Real use real
+from Rattle.port.specs.Shapes use Point, along, apart, out
+from Rattle.port.crate.proofs.Holds use Guess, Sides as Bounds
+from Rattle.port.types use Blade, Spot
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use whole, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Field.FieldLaws use ≤_trans
+from reals.Field.Size use whole_nonneg
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, ap₂, subst₂, ◌∙◌, ◌≡◌, refl
+
+le : {a b : ℤ} {x y : ℝ} → real a ≡ x → real b ≡ y → a ≤ℤ b → x ≤ y
+le {a} {b} e f h = subst₂ ◌≤◌ e f (real_mono a b h)
+
+lt : {a b : ℤ} {x y : ℝ} → real a ≡ x → real b ≡ y → a <ℤ b → x < y
+lt {a} {b} e f h = subst₂ ◌<◌ e f (real_strict a b h)
+
+plus : {a b : ℤ} {x y : ℝ} → real a ≡ x → real b ≡ y → real (a +ℤ b) ≡ x + y
+plus {a} {b} e f = real-add a b ∙ ap₂ ◌+◌ e f
+
+less : {a b : ℤ} {x y : ℝ} → real a ≡ x → real b ≡ y → real (a -ℤ b) ≡ x - y
+less {a} {b} e f = real-sub a b ∙ ap₂ ◌-◌ e f
+
+times : {a b : ℤ} {x y : ℝ} → real a ≡ x → real b ≡ y → real (a *ℤ b) ≡ x * y
+times {a} {b} e f = real-mul a b ∙ ap₂ ◌*◌ e f
+
+-- a number that the program writes out, times a number that it holds
+scaled : (n : ℕ) {a : ℤ} {x : ℝ} → real a ≡ x → real (pos n *ℤ a) ≡ whole n * x
+scaled n {a} e = times {a = pos n} {b = a} refl e
+
+-- three times the longest side and the shortest one
+sum : (s : Bounds) → real (pos 3 *ℤ s.long +ℤ s.short) ≡ whole 3 * real s.long + real s.short
+sum s = plus {b = s.short} (scaled 3 {a = s.long} refl) refl
+
+out-real : (p : Spot) → real (S.out p) ≡ out (point p)
+out-real p = plus (times refl refl) (times refl refl)
+
+apart-real : (p q : Spot) → real (S.apart p q) ≡ apart (point p) (point q)
+apart-real p q =
+    let sq = λ (a b : ℤ). times (less {a = a} {b = b} refl refl) (less {a = a} {b = b} refl refl) in
+    plus (plus (sq p.x q.x) (sq p.y q.y)) (sq p.z q.z)
+
+along-real : (n p : Spot) → real (S.along n p) ≡ along (point n) (point p)
+along-real n p = plus (plus (times refl refl) (times refl refl)) (times refl refl)
+
+room : (p : Spot) (high : Bool) → S.Inside p high → Room (point p)
+room p high (h, k, l, _) =
+    (≤_trans _ _ _ (whole_nonneg ℝ 1) (le refl refl h), le refl refl k, le (out-real p) refl l)
+
+is_low : (p : Spot) → S.Inside p false → Low (point p)
+is_low p (_, _, _, h) = le (times refl refl) (out-real p) h
+
+is_high : (p : Spot) → S.Inside p true → High (point p)
+is_high p (_, _, _, h) = (le (out-real p) (times refl refl) h.0, le refl (out-real p) h.1)
+
+fits : (t : Blade) (s : Bounds) (high : Bool) → S.Fits t s high → Fits (triangle t) (real s.long) (real s.short)
+fits t s high (i, j, k, m, n, o, a, b, c, e) =
+    let A = apart-real t.one t.two in
+    let B = apart-real t.two t.three in
+    let C = apart-real t.three t.one in
+    record {
+      room = (room t.one high i, room t.two high j, room t.three high k);
+      short_nonneg = le refl refl m;
+      ordered = le refl refl n;
+      sides = elim e [
+        | inl x ↦ inl (le A refl x, le B refl b, le C refl c)
+        | inr (inl x) ↦ inr (inl (le B refl x, le C refl c, le A refl a))
+        | inr (inr x) ↦ inr (inr (le C refl x, le A refl a, le B refl b))
+      ];
+      small = le (sum s) refl o
+    }
+
+gap : (a b : Blade) (g : Guess) → S.Above g.way a g.upper → S.Below g.way b g.lower → S.Wide g
+    → Gap (point g.way) (triangle a) (triangle b) (real g.upper) (real g.lower) (real g.width)
+        (real g.first.long) (real g.first.short) (real g.second.long) (real g.second.short)
+gap a b g (h, k, l) (h', k', l') (m, n, o, p) = record {
+  above_one = le refl (along-real g.way a.one) h;
+  above_two = le refl (along-real g.way a.two) k;
+  above_three = le refl (along-real g.way a.three) l;
+  below_one = le (along-real g.way b.one) refl h';
+  below_two = le (along-real g.way b.two) refl k';
+  below_three = le (along-real g.way b.three) refl l';
+  apart_nonneg = le refl refl n;
+  width_nonneg = le refl refl m;
+  wide = lt (times (along-real g.way g.way) (times refl refl)) (times (less refl refl) (less refl refl)) p;
+  enough =
+    le (plus {b = pos 2215400000000} (scaled 820 (plus (sum g.first) (sum g.second))) refl)
+      (scaled 100000000000 {a = g.width} refl) o
+}
+
+pub settles : (a b : Blade) (g : Guess) → S.Holds a b g → NeverMeet (at_rest a) (at_rest b)
+settles a b g (f, f', h, k, w) =
+    never_meet (triangle a) (triangle b) (point g.way) _ _ _ _ _ _ _
+      (fits a g.first g.high f) (fits b g.second g.high f') (gap a b g h k w)
+      (side g.high f f')
+  where
+    side : (high : Bool) → S.Fits a g.first high → S.Fits b g.second high
+        → (Every Low (triangle a) × Every Low (triangle b)) ⊎ (Every High (triangle a) × Every High (triangle b))
+    side false h k =
+        inl ((is_low a.one h.0, is_low a.two h.1, is_low a.three h.2),
+          (is_low b.one k.0, is_low b.two k.1, is_low b.three k.2))
+    side true h k =
+        inr ((is_high a.one h.0, is_high a.two h.1, is_high a.three h.2),
+          (is_high b.one k.0, is_high b.two k.1, is_high b.three k.2))

@@ -1,0 +1,225 @@
+-- How large the numbers can get that the port computes: every one fits in 64 bits.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, false, pos, true, ℤ, ◌&&◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from Rattle.port.crate.proofs.Answer use add_nonneg, larger_has, length_nonneg, size_nonneg, smaller_has
+from Rattle.port.crate.proofs.Fit use Fits, Up, both, fits, join, le_of, leb_of, ltb_of, up_add, up_mul, up_sub
+from Rattle.port.specs.Steps use
+    along, apart, gap, inside, larger, least, most, near, near_all, out, placed, shown, side, size, smaller, turned, wide,
+    width, within
+from Rattle.port.types use Blade, Spot
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, neg_ℤ, negative_part, negsuc, positive_part, ◌/ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use mul-le-mul
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+up_more : (m n : ℕ) (a : ℤ) → m ≤ n → Up m a → Up n a
+up_more m n a h k = (omega (h, k.0), omega (h, k.1))
+
+up_within : (n : ℕ) (a : ℤ) → within n a ≡ true → Up n a
+up_within n a h =
+    let (k, l) = both _ _ h in
+    go a (le_of _ _ k) (le_of _ _ l)
+  where
+    go : (a : ℤ) → neg_ℤ (pos n) ≤ℤ a → a ≤ℤ pos n → Up n a
+    go (pos i) h k = (omega k.by_parts, omega)
+    go (negsuc i) h k = (omega, grind (integers, h.by_parts))
+
+-- x, y and z of a corner
+near_up : (p : Spot) → near p ≡ true → Up 20000000 p.x × Up 32000000 p.y × Up 20000000 p.z
+near_up p h =
+    let (front, z) = both _ _ h in
+    let (upright, x) = both _ _ front in
+    let (low, high) = both _ _ upright in
+    (up_within _ _ x, positive p.y (le_of _ _ low) (le_of _ _ high), up_within _ _ z)
+  where
+    positive : (a : ℤ) → pos 1 ≤ℤ a → a ≤ℤ pos 32000000 → Up 32000000 a
+    positive (pos i) _ k = (omega k.by_parts, omega)
+    positive (negsuc i) h _ = absurd (omega h.by_parts)
+
+turned_up : (way : Spot) → turned way ≡ true → Up 1000000 way.x × Up 1000000 way.y × Up 1000000 way.z
+turned_up way h =
+    let (front, z) = both _ _ h in
+    let (x, y) = both _ _ front in
+    (up_within _ _ x, up_within _ _ y, up_within _ _ z)
+
+-- The first two squares of `apart`, and all of it
+pub apart_up : (p q : Spot) → near p ≡ true → near q ≡ true
+    → Up 5696000000000000
+        ((p.x -ℤ q.x) *ℤ (p.x -ℤ q.x) +ℤ (p.y -ℤ q.y) *ℤ (p.y -ℤ q.y))
+      × Up 7296000000000000 (apart p q)
+apart_up p q h k =
+    let (x, y, z) = near_up p h in
+    let (x', y', z') = near_up q k in
+    let dx = up_sub 20000000 20000000 _ _ x x' in
+    let dy = up_sub 32000000 32000000 _ _ y y' in
+    let dz = up_sub 20000000 20000000 _ _ z z' in
+    let two = up_add 1600000000000000 4096000000000000 _ _ (up_mul 40000000 40000000 _ _ dx dx)
+            (up_mul 64000000 64000000 _ _ dy dy) in
+    (two, up_add 5696000000000000 1600000000000000 _ _ two (up_mul 40000000 40000000 _ _ dz dz))
+
+-- the same of what the port has computed
+pub apart_fits : (p q : Spot) (x y z : ℤ) → near p ≡ true → near q ≡ true → x ≡ p.x -ℤ q.x → y ≡ p.y -ℤ q.y
+    → z ≡ p.z -ℤ q.z → Fits (x *ℤ x +ℤ y *ℤ y) × Fits (x *ℤ x +ℤ y *ℤ y +ℤ z *ℤ z)
+apart_fits p q x y z h k ex ey ez =
+    let up = apart_up p q h k in
+    let two = ap₂ (λ x y. x *ℤ x +ℤ y *ℤ y) ex ey in
+    (subst Fits (sym two) (fits 5696000000000000 _ omega up.0),
+      subst Fits (sym (ap₂ (λ s z. s +ℤ z *ℤ z) two ez)) (fits 7296000000000000 _ omega up.1))
+
+pub along_up : (way p : Spot) → turned way ≡ true → near p ≡ true → Up 72000000000000 (along way p)
+along_up way p h k =
+    let (x, y, z) = turned_up way h in
+    let (x', y', z') = near_up p k in
+    up_add 52000000000000 20000000000000 _ _
+      (up_add 20000000000000 32000000000000 _ _ (up_mul 1000000 20000000 _ _ x x') (up_mul 1000000 32000000 _ _ y y'))
+      (up_mul 1000000 20000000 _ _ z z')
+
+-- of a direction: its length squared, and the first two squares of that
+pub length_up : (way : Spot) → turned way ≡ true
+    → Up 2000000000000 (way.x *ℤ way.x +ℤ way.y *ℤ way.y) × Up 3000000000000 (along way way)
+length_up way h =
+    let (x, y, z) = turned_up way h in
+    let two = up_add 1000000000000 1000000000000 _ _ (up_mul 1000000 1000000 _ _ x x) (up_mul 1000000 1000000 _ _ y y) in
+    (two, up_add 2000000000000 1000000000000 _ _ two (up_mul 1000000 1000000 _ _ z z))
+
+pub least_up : (way : Spot) (t : Blade) → turned way ≡ true → near t.one ≡ true → near t.two ≡ true
+    → near t.three ≡ true → Up 72000000000000 (least way t)
+least_up way t h i j k =
+    smaller_has (Up 72000000000000) _ _ _ (along_up way t.one h i) (along_up way t.two h j) (along_up way t.three h k)
+
+pub most_up : (way : Spot) (t : Blade) → turned way ≡ true → near t.one ≡ true → near t.two ≡ true
+    → near t.three ≡ true → Up 72000000000000 (most way t)
+most_up way t h i j k =
+    larger_has (Up 72000000000000) _ _ _ (along_up way t.one h i) (along_up way t.two h j) (along_up way t.three h k)
+
+-- the longest side and the shortest one, squared
+pub sides_up : (t : Blade) → near_all t ≡ true
+    → Up 7296000000000000 (larger (larger (apart t.one t.two) (apart t.two t.three)) (apart t.three t.one))
+      × Up 7296000000000000 (smaller (smaller (apart t.one t.two) (apart t.two t.three)) (apart t.three t.one))
+sides_up t h =
+    let (front, three) = both _ _ h in
+    let (one, two) = both _ _ front in
+    let a = (apart_up t.one t.two one two).1 in
+    let b = (apart_up t.two t.three two three).1 in
+    let c = (apart_up t.three t.one three one).1 in
+    (larger_has (Up 7296000000000000) _ _ _ a b c, smaller_has (Up 7296000000000000) _ _ _ a b c)
+
+pub three_up : (a : ℤ) → Up 7296000000000000 a → Up 21888000000000000 (pos 3 *ℤ a)
+three_up a h = up_mul 3 7296000000000000 (pos 3) a (omega, omega) h
+
+pub size_up : (a b : ℤ) → Up 7296000000000000 a → Up 7296000000000000 b → Up 29184000000000000 (pos 3 *ℤ a +ℤ b)
+size_up a b h k = up_add 21888000000000000 7296000000000000 _ _ (three_up a h) k
+
+-- The sum of two sizes, and what the width makes of it
+pub sum_up : (a b : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → a ≤ℤ pos 24000000000 → b ≤ℤ pos 24000000000
+    → (pos 0 ≤ℤ a +ℤ b) × (a +ℤ b ≤ℤ pos 48000000000)
+sum_up a b h k m n =
+    (add_nonneg a b h k, record { by_parts = grind (integers, h.by_parts, k.by_parts, m.by_parts, n.by_parts) })
+
+pub width_up : (s : ℤ) → pos 0 ≤ℤ s → s ≤ℤ pos 48000000000
+    → Up 48000000000 s × Up 39360000000000 (pos 820 *ℤ s)
+      × Up 41675399999999 (pos 820 *ℤ s +ℤ pos 2315399999999)
+      × Up 416 ((pos 820 *ℤ s +ℤ pos 2315399999999) /ℤ pos 100000000000)
+width_up (pos s) _ h =
+    let small : s ≤ 48000000000 = omega h.by_parts in
+    ((small, omega), (omega small, omega), (omega small, omega), (omega small, omega))
+width_up (negsuc s) h _ = absurd (omega h.by_parts)
+
+-- A longer gap than 2,000,000,000 is enough in any case.
+pub capped : (w g l : ℤ) → Up 416 w → pos 0 <ℤ g → pos 0 ≤ℤ l → Up 3000000000000 l
+    → wide w (smaller g (pos 2000000000)) l ≡ wide w g l
+capped w (negsuc g) l _ h _ _ = absurd (omega h.by_parts)
+capped w (pos g) (negsuc l) _ _ h _ = absurd (omega h.by_parts)
+capped w (pos g) (pos l) h _ _ k = go (ltb_ℤ (pos g) (pos 2000000000)) refl
+  where
+    enough : (x : ℤ) → Up 519168000000000000 x → (m : ℕ) → 2000000000 ≤ m → ltb_ℤ x (pos m *ℤ pos m) ≡ true
+    enough x up m far =
+        let more : 2000000000 * 2000000000 ≤ m * m = mul-le-mul far far in
+        grind only (integers, up, more)
+    far_enough : ltb_ℤ (pos g) (pos 2000000000) ≡ false → 2000000000 ≤ g
+    far_enough h = grind only h
+    left : Up 519168000000000000 (pos l *ℤ (w *ℤ w))
+    left = up_mul 3000000000000 173056 (pos l) (w *ℤ w) k (up_mul 416 416 w w h h)
+    go : (t : Bool) → ltb_ℤ (pos g) (pos 2000000000) ≡ t
+        → wide w (cond t (pos g) (pos 2000000000)) (pos l) ≡ wide w (pos g) (pos l)
+    go true _ = refl
+    go false far =
+        enough _ left 2000000000 omega ∙ sym (enough _ left g (far_enough far))
+
+-- What the port has computed by its last line, put together
+pub upper_is : (way : Spot) (t : Blade) (one two three first all : ℤ) → one ≡ along way t.one → two ≡ along way t.two
+    → three ≡ along way t.three → first ≡ smaller one two → all ≡ smaller first three → all ≡ least way t
+upper_is way t one two three first all h k l m n =
+    n ∙ ap₂ smaller (m ∙ ap₂ smaller h k) l
+
+pub lower_is : (way : Spot) (t : Blade) (one two three first all : ℤ) → one ≡ along way t.one → two ≡ along way t.two
+    → three ≡ along way t.three → first ≡ larger one two → all ≡ larger first three → all ≡ most way t
+lower_is way t one two three first all h k l m n =
+    n ∙ ap₂ larger (m ∙ ap₂ larger h k) l
+
+-- A corner is inside, as the port found out, so it is as the spec says.
+pub inside_is : (p : Spot) (first : Spot) (o : ℤ) (high answer : Bool) → o ≡ out first
+    → high ≡ ltb_ℤ o (first.y *ℤ first.y) → answer ≡ inside p high → answer ≡ true
+    → inside p (ltb_ℤ (out first) (first.y *ℤ first.y)) ≡ true
+inside_is p first o high answer h k l m =
+    subst (λ side. inside p side ≡ true) (k ∙ ap (λ n. ltb_ℤ n (first.y *ℤ first.y)) h) (sym l ∙ m)
+
+pub size_ok : (t : Blade) (n : ℤ) → n ≡ size t → n ≤ℤ pos 24000000000 → leb_ℤ (size t) (pos 24000000000) ≡ true
+size_ok t n h k = leb_of _ _ (subst (λ n. n ≤ℤ pos 24000000000) h k)
+
+pub nonneg_is : (t : Blade) (n : ℤ) → n ≡ size t → pos 0 ≤ℤ n
+nonneg_is t n h = subst (λ n. pos 0 ≤ℤ n) (sym h) (size_nonneg t)
+
+-- all but the last two conditions of `shown`
+abbrev pub Front : Blade → Blade → Spot → Type 0
+Front a b way =
+    turned way && placed a (side a) && placed b (side a)
+      && leb_ℤ (size a) (pos 24000000000) && leb_ℤ (size b) (pos 24000000000) ≡ true
+
+pub front_is : (a b : Blade) (way : Spot) → turned way ≡ true → inside a.one (side a) ≡ true
+    → inside a.two (side a) ≡ true → inside a.three (side a) ≡ true → inside b.one (side a) ≡ true
+    → inside b.two (side a) ≡ true → inside b.three (side a) ≡ true → leb_ℤ (size a) (pos 24000000000) ≡ true
+    → leb_ℤ (size b) (pos 24000000000) ≡ true → Front a b way
+front_is a b way aim i j k i' j' k' m n =
+    join _ _ (join _ _ (join _ _ (join _ _ aim (join _ _ (join _ _ i j) k)) (join _ _ (join _ _ i' j') k')) m) n
+
+and_false : (x y z : Bool) → y ≡ false → x && y && z ≡ false
+and_false true false _ _ = refl
+and_false false _ _ _ = refl
+and_false true true _ h = absurd (grind only h)
+
+and_true : (x y z : Bool) → x ≡ true → y ≡ true → x && y && z ≡ z
+and_true true true _ _ _ = refl
+and_true false _ _ h _ = absurd (grind only h)
+and_true true false _ _ h = absurd (grind only h)
+
+no_gap : (u l : ℤ) → u ≤ℤ l → ltb_ℤ (pos 0) (u -ℤ l) ≡ false
+no_gap u l h = grind only (integers, h.by_parts)
+
+pub some_gap : (u l : ℤ) → l <ℤ u → pos 0 <ℤ u -ℤ l
+some_gap u l h = record { by_parts = grind only (integers, h.by_parts) }
+
+pub says_no : (a b : Blade) (way : Spot) (upper lower : ℤ) → upper ≡ least way a → lower ≡ most way b
+    → upper ≤ℤ lower → false ≡ shown a b way
+says_no a b way upper lower h k l =
+    sym (and_false _ _ _ (no_gap _ _ (subst (λ n. n ≤ℤ most way b) h (subst (λ n. upper ≤ℤ n) k l))))
+
+pub says : (a b : Blade) (way : Spot) (first second wide_ upper lower gap_ length : ℤ) → Front a b way
+    → first ≡ size a → second ≡ size b → first ≤ℤ pos 24000000000 → second ≤ℤ pos 24000000000
+    → wide_ ≡ (pos 820 *ℤ (first +ℤ second) +ℤ pos 2315399999999) /ℤ pos 100000000000
+    → upper ≡ least way a → lower ≡ most way b → lower <ℤ upper → gap_ ≡ smaller (upper -ℤ lower) (pos 2000000000)
+    → length ≡ along way way → Up 3000000000000 (along way way)
+    → ltb_ℤ (length *ℤ (wide_ *ℤ wide_)) (gap_ *ℤ gap_) ≡ shown a b way
+says a b way first second wide_ upper lower gap_ length front s s' m m' w u l far g e up =
+    let sum = sum_up first second (nonneg_is a first s) (nonneg_is b second s') m m' in
+    let width_is : wide_ ≡ width (size a) (size b) = w ∙ ap₂ width s s' in
+    let narrow : Up 416 (width (size a) (size b)) =
+        subst (Up 416) (ap₂ width s s') ((width_up _ sum.0 sum.1).3) in
+    let gap_is : gap_ ≡ smaller (gap a b way) (pos 2000000000) =
+        g ∙ ap₂ (λ x y. smaller (x -ℤ y) (pos 2000000000)) u l in
+    let there : pos 0 <ℤ gap a b way =
+        subst (λ n. pos 0 <ℤ n -ℤ most way b) u (subst (λ n. pos 0 <ℤ upper -ℤ n) l (some_gap upper lower far)) in
+    ap₂ (λ n w. ltb_ℤ (n *ℤ (w *ℤ w)) (gap_ *ℤ gap_)) e width_is
+      ∙ ap (λ g. wide (width (size a) (size b)) g (along way way)) gap_is
+      ∙ capped _ _ _ narrow there (length_nonneg way) up
+      ∙ sym (and_true _ _ _ front (ltb_of _ _ there))

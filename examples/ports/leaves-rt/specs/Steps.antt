@@ -1,0 +1,93 @@
+-- What the port computes, in whole numbers. Lengths are in micrometres.
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, cond, pos, ℤ, ◌&&◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, neg_ℤ, ◌/ℤ◌
+from Rattle.port.types use Blade, Spot
+
+-- from -n to n
+abbrev pub within : ℕ → ℤ → Bool
+within n a = leb_ℤ (neg_ℤ (pos n)) a && leb_ℤ a (pos n)
+
+-- up to 32 m high, and 20 m along x and z
+abbrev pub near : Spot → Bool
+near p = leb_ℤ (pos 1) p.y && leb_ℤ p.y (pos 32000000) && within 20000000 p.x && within 20000000 p.z
+
+-- all three corners of a triangle
+abbrev pub near_all : Blade → Bool
+near_all t = near t.one && near t.two && near t.three
+
+-- a direction, whose numbers go from -1,000,000 to 1,000,000. It needs no unit.
+abbrev pub turned : Spot → Bool
+turned way = within 1000000 way.x && within 1000000 way.y && within 1000000 way.z
+
+-- the square of the distance from the trunk's line
+abbrev pub out : Spot → ℤ
+out p = p.x *ℤ p.x +ℤ p.z *ℤ p.z
+
+-- the square of the distance between two points
+abbrev pub apart : Spot → Spot → ℤ
+apart p q =
+    (p.x -ℤ q.x) *ℤ (p.x -ℤ q.x) +ℤ (p.y -ℤ q.y) *ℤ (p.y -ℤ q.y) +ℤ (p.z -ℤ q.z) *ℤ (p.z -ℤ q.z)
+
+-- how far along a direction a point is
+abbrev pub along : Spot → Spot → ℤ
+along way p = way.x *ℤ p.x +ℤ way.y *ℤ p.y +ℤ way.z *ℤ p.z
+
+-- the larger of two numbers
+abbrev pub larger : ℤ → ℤ → ℤ
+larger a b = cond (ltb_ℤ a b) b a
+
+-- the smaller of two numbers
+abbrev pub smaller : ℤ → ℤ → ℤ
+smaller a b = cond (ltb_ℤ a b) a b
+
+-- In the crown: at most 20 m from the trunk's line. And either higher than it is far from that line, and half a metre
+-- from it, or not higher.
+abbrev pub inside : Spot → (high : Bool) → Bool
+inside p high =
+    near p && leb_ℤ (out p) (pos 400000000000000)
+      && cond high (leb_ℤ (pos 250000000000) (out p) && leb_ℤ (out p) (p.y *ℤ p.y)) (leb_ℤ (p.y *ℤ p.y) (out p))
+
+-- all three corners of a triangle are in the crown, on the same side of that cone
+abbrev pub placed : Blade → (high : Bool) → Bool
+placed t high = inside t.one high && inside t.two high && inside t.three high
+
+-- on which side of that cone a triangle starts
+abbrev pub side : Blade → Bool
+side t = ltb_ℤ (out t.one) (t.one.y *ℤ t.one.y)
+
+-- three times the longest side and the shortest one, all squared
+abbrev pub size : Blade → ℤ
+size t =
+    let a = apart t.one t.two in
+    let b = apart t.two t.three in
+    let c = apart t.three t.one in
+    pos 3 *ℤ larger (larger a b) c +ℤ smaller (smaller a b) c
+
+-- the gap that is enough for two triangles of these sizes, rounded up
+abbrev pub width : ℤ → ℤ → ℤ
+width first second = (pos 820 *ℤ (first +ℤ second) +ℤ pos 2315399999999) /ℤ pos 100000000000
+
+-- how far along a direction the nearest corner of a triangle is
+abbrev pub least : Spot → Blade → ℤ
+least way t = smaller (smaller (along way t.one) (along way t.two)) (along way t.three)
+
+-- how far along a direction the furthest corner of a triangle is
+abbrev pub most : Spot → Blade → ℤ
+most way t = larger (larger (along way t.one) (along way t.two)) (along way t.three)
+
+-- the gap along a direction from all of b to all of a, times the direction's length
+abbrev pub gap : Blade → Blade → Spot → ℤ
+gap a b way = least way a -ℤ most way b
+
+-- the gap that there is, over the direction's length, is more than what is needed
+abbrev pub wide : (width gap length : ℤ) → Bool
+wide width gap length = ltb_ℤ (length *ℤ (width *ℤ width)) (gap *ℤ gap)
+
+-- All of it together. The port gives just this, and the proof starts from it.
+abbrev pub shown : Blade → Blade → Spot → Bool
+shown a b way =
+    turned way && placed a (side a) && placed b (side a)
+      && leb_ℤ (size a) (pos 24000000000) && leb_ℤ (size b) (pos 24000000000)
+      && ltb_ℤ (pos 0) (gap a b way)
+      && wide (width (size a) (size b)) (gap a b way) (along way way)

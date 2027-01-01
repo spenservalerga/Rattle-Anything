@@ -37,6 +37,8 @@ In `examples/ports`:
 - **`ship-rt`**: `steer` and `fly`: a ship that starts at rest in the open and that `steer` guides never touches rock,
   for every cave, pilot and length of flight. The proof has some 600 lines.
 - **`ship-3d-rt`**: the same in three directions. The proof has some 700 lines.
+- **`leaves-rt`**: `clear`: two leaf triangles that it says yes to never touch, at any moment and in any wind of a formula, and
+  it has to say yes to those that are well apart. The proof has some 2,200 lines, most of them about real numbers.
 - **`museum-rt`**: `find`, `heartbeat`, `date` and `verify`, whose famous bugs are each refused.
 - **`primes-rt`**: `count_primes`, with each of its four versions, which `improve` kept, and the three tries that it refused.
 - **`any-type-rt`**: `position`, `largest` and `count_larger`, each proved once for every type that has an equality, an
@@ -78,6 +80,7 @@ proofs refuse although every recorded case passes.
 | `world-rt` | 112 (all) | 110 | 2 |
 | `ship-rt` | 120 | 119 | 13 |
 | `ship-3d-rt` | 54 | 53 | 4 |
+| `leaves-rt` | 87 (all) | 85 | 29 |
 | `museum-rt` | 53 | 52 | 0 |
 | `primes-rt`, the fastest | 40 of 50 | 40 | 8 |
 | `any-type-rt` | 15 (all) | 15 | 1 |
@@ -92,6 +95,7 @@ Those that the proofs didn't refuse:
 - `world-rt`: 2 don't compile.
 - `ship-rt`: 1 is the same function.
 - `ship-3d-rt`: 1 is the same function.
+- `leaves-rt`: 2 are the same function: the larger or the smaller of two equal numbers.
 - `museum-rt`: 1 is a binary search that splits its list at a third, which finds what it should all the same.
 - `grep-rt`: 5 don't compile.
 
@@ -104,7 +108,7 @@ and what it calls, so some of `utf8-rt`'s are there twice. `ship-rt` had 60 of s
 ## The tool itself
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
-  on stable Rust. The preview tests cover eleven example ports and require every step
+  on stable Rust. The preview tests cover twelve example ports and require every step
   that can run without Rattle to pass.
 - `stress`, on all example ports but the two with `std::simd`: no difference between the compilers, on over 150,000 inputs,
   and no stack that grows. It does find a mistake in Rattle's compiler that its threat model lists, and the size that
@@ -144,9 +148,9 @@ and what it calls, so some of `utf8-rt`'s are there twice. `ship-rt` had 60 of s
 
 ## What hasn't, yet
 
-**Larger proofs.** Forty-one functions have been proved end to end at L3: the 15 of Go's `unicode/utf8`, the three of an
+**Larger proofs.** Forty-two functions have been proved end to end at L3: the 15 of Go's `unicode/utf8`, the three of an
 image format, three that make up the Game of Life, a fast version of it, two that pack and unpack recordings of it, three
-that keep a world as its seed and changes, four famous for their bugs, one over strings, and three that
+that keep a world as its seed and changes, four famous for their bugs, one that keeps leaves apart, one over strings, and three that
 work for any type, among others. So have two whole programs, a small `wc` and a small `grep -F`. One library has been
 proved whole, `unicode/utf8`, and it is a small one. No program longer than about two hundred lines has been.
 

@@ -1,0 +1,195 @@
+-- Two flat triangles, drawn between corners that the wind has moved, can share a point only if the
+-- triangles were close together at rest.
+from Rattle.port.crate.proofs.Bounds use down_calm, lift_calm, side_calm
+from Rattle.port.crate.proofs.Calm use
+    Calm, Point, Shares, Triangle, apart, apart_nonneg, mean, middle, over_corners, spread
+from Rattle.port.specs.Meeting use Close
+from Rattle.port.specs.Wind use Wind, down, lift, moved, side
+from reals.Analysis.Sqrt use sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use neg, rat, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use mul_nonneg, ≤_trans
+from reals.Field.Size use add_nonneg, zero-≤-one
+from reals.Field.Solve use
+    algebra, con, decide, fold-rat, follows, lin, multiple, of_≡, over, reify, square, var, ⊖, ◌&◌, ◌✕◌,
+    ◌⊕◌, ◌⊗◌
+from reals.Rational.Rat use ◌//◌
+use reals.Solver.Order as Order
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Follows : Wind → (Point → ℝ) → ℝ → Triangle → Triangle → Type 0
+Follows w reach s T D =
+    Close s (moved w reach T.one) D.one
+    × Close s (moved w reach T.two) D.two
+    × Close s (moved w reach T.three) D.three
+
+-- the triangle inequality, with bounds in place of lengths
+long : (a b c a' b' c' u v : ℝ) → 𝟘 ≤ u → 𝟘 ≤ v
+    → a * a + b * b + c * c ≤ u * u → a' * a' + b' * b' + c' * c' ≤ v * v
+    → (a + a') * (a + a') + (b + b') * (b + b') + (c + c') * (c + c') ≤ (u + v) * (u + v)
+long a b c a' b' c' u v m n h k = go₂ a b c a' b' c' u v h k
+    (Order.≤_of_squares (algebra ℝ) _ _ (mul_nonneg _ _ m n) (go₁ a b c a' b' c' u v h k))
+  where
+    go₁ : (a b c a' b' c' u v : ℝ)
+        → a * a + b * b + c * c ≤ u * u → a' * a' + b' * b' + c' * c' ≤ v * v
+        → (a * a' + b * b' + c * c') * (a * a' + b * b' + c * c') ≤ u * v * (u * v)
+    go₁ = over (algebra ℝ) 8 _ λ ρ. simp reify λ h k.
+        lin (square (var 0 ⊗ var 4 ⊕ ⊖ (var 1 ⊗ var 3)) & square (var 0 ⊗ var 5 ⊕ ⊖ (var 2 ⊗ var 3))
+          & square (var 1 ⊗ var 5 ⊕ ⊖ (var 2 ⊗ var 4))
+          & h ✕ (square (var 3) & square (var 4) & square (var 5)) & k ✕ square (var 6)) unfold follows in tt
+    go₂ : (a b c a' b' c' u v : ℝ)
+        → a * a + b * b + c * c ≤ u * u → a' * a' + b' * b' + c' * c' ≤ v * v
+        → a * a' + b * b' + c * c' ≤ u * v
+        → (a + a') * (a + a') + (b + b') * (b + b') + (c + c') * (c + c') ≤ (u + v) * (u + v)
+    go₂ = over (algebra ℝ) 8 _ λ ρ. simp reify λ h k l. lin (h & k & l) unfold follows in tt
+
+mod _ {I C : Point → Type 0} (w : Wind) (reach : Point → ℝ)
+    (above : (p : Point) → I p → p.y ≤± rat (32 // 1))
+    (r : Calm I C reach (rat (20 // 1)) 𝟙 (rat (1005 // 1000))) where
+
+  pub record Held (a : Shares) (A : Triangle) (v : ℝ) : Type 0 where
+    pub one : I A.one
+    pub two : I A.two
+    pub three : I A.three
+    pub corner_one : C A.one
+    pub corner_two : C A.two
+    pub corner_three : C A.three
+    pub mid : I (middle a A)
+    pub v_nonneg : 𝟘 ≤ v
+    pub v_small : v ≤ rat (1 // 500)
+    pub v_spread : spread a A ≤ v
+
+  -- the mean of f over one leaf's corners, less its mean over the other's
+  differ : {f : Point → ℝ} {M L K : ℝ} → Calm I C f M L K
+      → (a b : Shares) (A B : Triangle) (u v d : ℝ)
+      → Held a A u → Held b B v → 𝟘 ≤ d → apart (middle a A) (middle b B) ≤ d * d
+      → over_corners a A f - over_corners b B f ≤± L * d + K * (u + v)
+  differ {f} {L} {K} c a b A B u v d h k n e =
+      go _ _ _ _ L d K u v
+        (c.bend a A u h.one h.two h.three h.corner_one h.corner_two h.corner_three h.mid h.v_nonneg h.v_small h.v_spread)
+        (c.slope (middle a A) (middle b B) d h.mid k.mid n e)
+        (c.bend b B v k.one k.two k.three k.corner_one k.corner_two k.corner_three k.mid k.v_nonneg k.v_small k.v_spread)
+    where
+      go : (s p q t L d K u v : ℝ) → s - p ≤± K * u → p - q ≤± L * d → t - q ≤± K * v
+          → s - t ≤± L * d + K * (u + v)
+      go = over (algebra ℝ) 9 _ λ ρ. simp reify λ h k l.
+          (lin (h.0 & k.0 & l.1) unfold follows in tt, lin (h.1 & k.1 & l.0) unfold follows in tt)
+
+  -- the wind's part of the way between two drawn points is short
+  carried : (p q r d e : ℝ) → 𝟘 ≤ d → 𝟘 ≤ e
+      → p ≤± rat (1975 // 10000) * d + rat (509 // 10000) * e
+      → q ≤± rat (7125 // 100000) * d + rat (1909 // 100000) * e
+      → r ≤± rat (5746 // 100000) * d + rat (5437 // 100000) * e
+      → (rat (56 // 100) * q - rat (83 // 100) * p) * (rat (56 // 100) * q - rat (83 // 100) * p) + neg r * neg r
+        + neg (rat (56 // 100) * p + rat (83 // 100) * q) * neg (rat (56 // 100) * p + rat (83 // 100) * q)
+        ≤ (rat (21794 // 100000) * d + rat (7694 // 100000) * e)
+          * (rat (21794 // 100000) * d + rat (7694 // 100000) * e)
+  carried = over (algebra ℝ) 5 _ λ ρ. simp (reify, fold-rat ρ) λ m n h k l.
+      lin (h.0 ✕ h.1 & k.0 ✕ k.1 & l.0 ✕ l.1 & m ✕ m & m ✕ n & n ✕ n) unfold follows in tt
+
+  -- What the drawing adds is at most s: along x, y and z.
+  drawn_x : (a b c x₁ x₂ x₃ d₁ d₂ d₃ e₁ e₂ e₃ y₁ y₂ y₃ s : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+      → y₁ - (x₁ + rat (83 // 100) * d₁ - rat (56 // 100) * e₁) ≤± s
+      → y₂ - (x₂ + rat (83 // 100) * d₂ - rat (56 // 100) * e₂) ≤± s
+      → y₃ - (x₃ + rat (83 // 100) * d₃ - rat (56 // 100) * e₃) ≤± s
+      → a * y₁ + b * y₂ + c * y₃ - (a * x₁ + b * x₂ + c * x₃
+          + rat (83 // 100) * (a * d₁ + b * d₂ + c * d₃) - rat (56 // 100) * (a * e₁ + b * e₂ + c * e₃)) ≤± s
+  drawn_x = over (algebra ℝ) 16 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+      let sum = multiple (var 15) (of_≡ e) in
+      (lin (sum & p ✕ h.0 & q ✕ k.0 & r ✕ l.0) unfold follows in tt,
+        lin (sum & p ✕ h.1 & q ✕ k.1 & r ✕ l.1) unfold follows in tt)
+
+  drawn_y : (a b c x₁ x₂ x₃ d₁ d₂ d₃ y₁ y₂ y₃ s : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+      → y₁ - (x₁ + d₁) ≤± s → y₂ - (x₂ + d₂) ≤± s → y₃ - (x₃ + d₃) ≤± s
+      → a * y₁ + b * y₂ + c * y₃ - (a * x₁ + b * x₂ + c * x₃ + (a * d₁ + b * d₂ + c * d₃)) ≤± s
+  drawn_y = over (algebra ℝ) 13 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+      let sum = multiple (var 12) (of_≡ e) in
+      (lin (sum & p ✕ h.0 & q ✕ k.0 & r ✕ l.0) unfold follows in tt,
+        lin (sum & p ✕ h.1 & q ✕ k.1 & r ✕ l.1) unfold follows in tt)
+
+  drawn_z : (a b c x₁ x₂ x₃ d₁ d₂ d₃ e₁ e₂ e₃ y₁ y₂ y₃ s : ℝ) → a + b + c ≡ 𝟙 → 𝟘 ≤ a → 𝟘 ≤ b → 𝟘 ≤ c
+      → y₁ - (x₁ + rat (56 // 100) * d₁ + rat (83 // 100) * e₁) ≤± s
+      → y₂ - (x₂ + rat (56 // 100) * d₂ + rat (83 // 100) * e₂) ≤± s
+      → y₃ - (x₃ + rat (56 // 100) * d₃ + rat (83 // 100) * e₃) ≤± s
+      → a * y₁ + b * y₂ + c * y₃ - (a * x₁ + b * x₂ + c * x₃
+          + rat (56 // 100) * (a * d₁ + b * d₂ + c * d₃) + rat (83 // 100) * (a * e₁ + b * e₂ + c * e₃)) ≤± s
+  drawn_z = over (algebra ℝ) 16 _ λ ρ. simp (reify, fold-rat ρ) λ e p q r h k l.
+      let sum = multiple (var 15) (of_≡ e) in
+      (lin (sum & p ✕ h.0 & q ✕ k.0 & r ✕ l.0) unfold follows in tt,
+        lin (sum & p ✕ h.1 & q ✕ k.1 & r ✕ l.1) unfold follows in tt)
+
+  -- Two drawn points in one place: the way between them at rest is the wind's part and a remainder.
+  rest_x : (p q d d' e e' m n s : ℝ) → m ≡ n
+      → m - (p + rat (83 // 100) * d - rat (56 // 100) * e) ≤± s
+      → n - (q + rat (83 // 100) * d' - rat (56 // 100) * e') ≤± s
+      → p - q - (rat (56 // 100) * (e - e') - rat (83 // 100) * (d - d')) ≤± rat (2 // 1) * s
+  rest_x = over (algebra ℝ) 9 _ λ ρ. simp (reify, fold-rat ρ) λ e h k.
+      (lin (of_≡ e & h.1 & k.0) unfold follows in tt, lin (of_≡ e & h.0 & k.1) unfold follows in tt)
+
+  rest_y : (p q d d' m n s : ℝ) → m ≡ n → m - (p + d) ≤± s → n - (q + d') ≤± s
+      → p - q - neg (d - d') ≤± rat (2 // 1) * s
+  rest_y = over (algebra ℝ) 7 _ λ ρ. simp (reify, fold-rat ρ) λ e h k.
+      (lin (of_≡ e & h.1 & k.0) unfold follows in tt, lin (of_≡ e & h.0 & k.1) unfold follows in tt)
+
+  rest_z : (p q d d' e e' m n s : ℝ) → m ≡ n
+      → m - (p + rat (56 // 100) * d + rat (83 // 100) * e) ≤± s
+      → n - (q + rat (56 // 100) * d' + rat (83 // 100) * e') ≤± s
+      → p - q - neg (rat (56 // 100) * (d - d') + rat (83 // 100) * (e - e')) ≤± rat (2 // 1) * s
+  rest_z = over (algebra ℝ) 9 _ λ ρ. simp (reify, fold-rat ρ) λ e h k.
+      (lin (of_≡ e & h.1 & k.0) unfold follows in tt, lin (of_≡ e & h.0 & k.1) unfold follows in tt)
+
+  three_small : (a b c s : ℝ) → a ≤± rat (2 // 1) * s → b ≤± rat (2 // 1) * s → c ≤± rat (2 // 1) * s
+      → a * a + b * b + c * c ≤ rat (3465 // 1000) * s * (rat (3465 // 1000) * s)
+  three_small = over (algebra ℝ) 4 _ λ ρ. simp (reify, fold-rat ρ) λ h k l.
+      lin (h.0 ✕ h.1 & k.0 ✕ k.1 & l.0 ✕ l.1 & square (var 3)) unfold follows in tt
+
+  -- If the drawn triangles share a point, the same two points at rest were at most this far apart.
+  pub met : (a b : Shares) (A B A' B' : Triangle) (u v d s : ℝ)
+      → Held a A u → Held b B v
+      → 𝟘 ≤ s → Follows w reach s A A' → Follows w reach s B B'
+      → middle a A' ≡ middle b B'
+      → 𝟘 ≤ d → apart (middle a A) (middle b B) ≡ d * d
+      → d ≤ rat (21794 // 100000) * d + rat (7694 // 100000) * (u + v) + rat (3465 // 1000) * s
+  met a b A B A' B' u v d s h k n f g e m q =
+      let near = le_of _ _ q in
+      let downs = differ (down_calm w above r) a b A B u v d h k m near in
+      let sides = differ (side_calm w above r) a b A B u v d h k m near in
+      let lifts = differ (lift_calm w above r) a b A B u v d h k m near in
+      let D = down w reach in
+      let S = side w reach in
+      let L = lift w reach in
+      let xa = drawn_x a.a a.b a.c A.one.x A.two.x A.three.x (D A.one) (D A.two) (D A.three)
+        (S A.one) (S A.two) (S A.three) A'.one.x A'.two.x A'.three.x s a.whole a.a_nonneg a.b_nonneg a.c_nonneg
+        f.0.0 f.1.0 f.2.0 in
+      let xb = drawn_x b.a b.b b.c B.one.x B.two.x B.three.x (D B.one) (D B.two) (D B.three)
+        (S B.one) (S B.two) (S B.three) B'.one.x B'.two.x B'.three.x s b.whole b.a_nonneg b.b_nonneg b.c_nonneg
+        g.0.0 g.1.0 g.2.0 in
+      let ya = drawn_y a.a a.b a.c A.one.y A.two.y A.three.y (L A.one) (L A.two) (L A.three)
+        A'.one.y A'.two.y A'.three.y s a.whole a.a_nonneg a.b_nonneg a.c_nonneg f.0.1 f.1.1 f.2.1 in
+      let yb = drawn_y b.a b.b b.c B.one.y B.two.y B.three.y (L B.one) (L B.two) (L B.three)
+        B'.one.y B'.two.y B'.three.y s b.whole b.a_nonneg b.b_nonneg b.c_nonneg g.0.1 g.1.1 g.2.1 in
+      let za = drawn_z a.a a.b a.c A.one.z A.two.z A.three.z (D A.one) (D A.two) (D A.three)
+        (S A.one) (S A.two) (S A.three) A'.one.z A'.two.z A'.three.z s a.whole a.a_nonneg a.b_nonneg a.c_nonneg
+        f.0.2 f.1.2 f.2.2 in
+      let zb = drawn_z b.a b.b b.c B.one.z B.two.z B.three.z (D B.one) (D B.two) (D B.three)
+        (S B.one) (S B.two) (S B.three) B'.one.z B'.two.z B'.three.z s b.whole b.a_nonneg b.b_nonneg b.c_nonneg
+        g.0.2 g.1.2 g.2.2 in
+      let x = rest_x _ _ _ _ _ _ _ _ s (ap (λ p. p.x) e) xa xb in
+      let y = rest_y _ _ _ _ _ _ s (ap (λ p. p.y) e) ya yb in
+      let z = rest_z _ _ _ _ _ _ _ _ s (ap (λ p. p.z) e) za zb in
+      let t = add_nonneg _ _ h.v_nonneg k.v_nonneg in
+      let far = long _ _ _ _ _ _ _ _ (go₁ d (u + v) m t) (go₂ s n)
+        (carried _ _ _ d (u + v) m t downs sides lifts) (three_small _ _ _ s x y z) in
+      Order.≤_of_squares (algebra ℝ) _ _ (add_nonneg _ _ (go₁ d (u + v) m t) (go₂ s n)) (last _ _ _ _ _ _ _ _ q far)
+    where
+      le_of : (x y : ℝ) → x ≡ y → x ≤ y
+      le_of = over (algebra ℝ) 2 _ λ ρ. simp reify λ h. lin (of_≡ h) unfold follows in tt
+      go₁ : (d e : ℝ) → 𝟘 ≤ d → 𝟘 ≤ e → 𝟘 ≤ rat (21794 // 100000) * d + rat (7694 // 100000) * e
+      go₁ = over (algebra ℝ) 2 _ λ ρ. simp (reify, fold-rat ρ) λ h k. lin (h & k) unfold follows in tt
+      go₂ : (s : ℝ) → 𝟘 ≤ s → 𝟘 ≤ rat (3465 // 1000) * s
+      go₂ = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ) λ h. lin h unfold follows in tt
+      last : (x y z a b c d t : ℝ) → x * x + y * y + z * z ≡ d * d
+          → (a + (x - a)) * (a + (x - a)) + (b + (y - b)) * (b + (y - b)) + (c + (z - c)) * (c + (z - c)) ≤ t * t
+          → d * d ≤ t * t
+      last = over (algebra ℝ) 8 _ λ ρ. simp reify λ e h. lin (of_≡ e & h) unfold follows in tt
