@@ -150,8 +150,10 @@ Some of [what has been ported and proved](examples/README.md), for every input:
 ## What to know first
 
 > [!WARNING]
-> Rattle is a research preview, not security audited, and its authors say not to use it to
-> verify untrusted code. Rattle Anything inherits every limit of Rattle's
+> Rattle is a "research preview", and its README says that it is
+> ["not maintained and not accepting contributions"](https://github.com/anthropics/rattle#readme). A bug in it may
+> never be fixed. It isn't security audited either, and its authors say not to use it to verify untrusted code.
+> Rattle Anything inherits every limit of Rattle's
 > [threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
 
 - **It is new, and has only proved small code.** No program longer than about two hundred lines has been proved.

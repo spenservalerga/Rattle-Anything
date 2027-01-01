@@ -8,6 +8,7 @@
 - Contracts that need a universe level, such as those about real numbers, work in the preview and in the `strength` step. Before,
   `fn f<level l>(..) where l >= 1, logic l` stopped both.
 - `lint` no longer warns (RA009) about the fields of a `record` in `specs/`.
+- The README says that Rattle itself isn't maintained, as Rattle's own README does.
 
 ## 0.19.1 (2026-12-29)
 
