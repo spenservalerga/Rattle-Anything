@@ -2,7 +2,7 @@
 
 [All docs](README.md)
 
-This is for version 0.19.1.
+This is for version 0.19.2.
 
 ## Ports that Rattle proved
 

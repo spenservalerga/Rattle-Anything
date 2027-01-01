@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.2 (2027-01-01)
 
 - The README is short, and starts with a first port to try. Everything else is in pages of its own, listed in `docs/README.md`,
   which a release's archives now have too.
