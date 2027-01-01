@@ -1,0 +1,77 @@
+-- Points, triangles and their mixtures, over the real numbers
+from reals.Analysis.Sqrt use sqrt
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+from std.Path use ◌≡◌
+
+-- a point in space: x and z along the ground, from the trunk's line, and y up
+pub record Point : Type 1 where
+  pub x : ℝ
+  pub y : ℝ
+  pub z : ℝ
+
+-- a flat triangle, by its corners
+pub record Triangle : Type 1 where
+  pub one : Point
+  pub two : Point
+  pub three : Point
+
+-- the square of the distance
+abbrev pub apart : Point → Point → ℝ
+apart p q = (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z)
+
+-- three shares of a whole
+pub record Shares : Type 1 where
+  pub a : ℝ
+  pub b : ℝ
+  pub c : ℝ
+  pub a_nonneg : 𝟘 ≤ a
+  pub b_nonneg : 𝟘 ≤ b
+  pub c_nonneg : 𝟘 ≤ c
+  pub whole : a + b + c ≡ 𝟙
+
+-- the mean of three numbers, each counted by its share
+abbrev pub mean : Shares → ℝ → ℝ → ℝ → ℝ
+mean w u v t = w.a * u + w.b * v + w.c * t
+
+abbrev pub over_corners : Shares → Triangle → (Point → ℝ) → ℝ
+over_corners w T f = mean w (f T.one) (f T.two) (f T.three)
+
+-- the point of the flat triangle with these shares
+abbrev pub middle : Shares → Triangle → Point
+middle w T = record {
+  x = mean w T.one.x T.two.x T.three.x;
+  y = mean w T.one.y T.two.y T.three.y;
+  z = mean w T.one.z T.two.z T.three.z
+}
+
+-- the way along the wind
+abbrev pub downwind : Point → ℝ
+downwind p = rat (83 // 100) * p.x + rat (56 // 100) * p.z
+
+-- the distance from the trunk's line, as JavaScript's Math.hypot
+abbrev pub breadth : Point → ℝ
+breadth p = sqrt (p.x * p.x + p.z * p.z)
+
+-- from micrometres
+abbrev pub metres : Point → Point
+metres p = record {
+  x = rat (1 // 1000000) * p.x;
+  y = rat (1 // 1000000) * p.y;
+  z = rat (1 // 1000000) * p.z
+}
+
+-- a triangle whose corners are in micrometres, in metres
+abbrev pub in_metres : Triangle → Triangle
+in_metres T = record { one = metres T.one; two = metres T.two; three = metres T.three }
+
+-- the square of the distance from the trunk's line
+abbrev pub out : Point → ℝ
+out p = p.x * p.x + p.z * p.z
+
+-- how far along the direction n the point p is, times the length of n
+abbrev pub along : Point → Point → ℝ
+along n p = n.x * p.x + n.y * p.y + n.z * p.z
+

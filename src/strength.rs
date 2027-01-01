@@ -18,6 +18,7 @@ use crate::runner::{self, Case, Outcome};
 use crate::runners;
 use crate::sig::{Signature, Ty};
 use crate::source::{self, FnItem};
+use crate::strip;
 use crate::wire;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -177,7 +178,8 @@ struct Question {
 }
 
 impl Question {
-    fn new(unit: usize, sig: Signature, f: &FnItem) -> Result<Question> {
+    /// `header` is the function's, up to its clauses.
+    fn new(unit: usize, sig: Signature, f: &FnItem, header: &str) -> Result<Question> {
         if let Some(c) = f
             .clauses
             .iter()
@@ -254,7 +256,26 @@ impl Question {
         let one = [params.clone(), list(&a)].concat().join(", ");
         let two = [params, list(&a), list(&b)].concat().join(", ");
         let given = about(&[], "requires");
+        // A clause about real numbers needs the contract's universe level.
+        let (levels, bounds) = strip::levels(header);
+        let mut vars: Vec<String> = levels.iter().map(|l| format!("level {l}")).collect();
         let angle = droppable(&sig);
+        vars.extend(
+            angle
+                .strip_prefix('<')
+                .and_then(|a| a.strip_suffix('>'))
+                .map(str::to_string),
+        );
+        let angle = if vars.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", vars.join(", "))
+        };
+        let given = if bounds.is_empty() {
+            given
+        } else {
+            format!("    where {}\n{given}", bounds.join(", "))
+        };
         let code = format!(
             "#[total]\npub fn accepts_{unit}{angle}({one})\n{given}{}{{\n}}\n\n\
              #[total]\npub fn one_{unit}{angle}({two})\n{given}{}{}{}{{\n}}\n",
@@ -454,7 +475,7 @@ pub fn check(project: &Project, units: &[usize]) -> Result<BTreeMap<usize, Stren
             out.insert(unit, Strength::Unknown { why });
             continue;
         }
-        let q = match Question::new(unit, sig, &f) {
+        let q = match Question::new(unit, sig, &f, &src[f.fn_start..f.header_end]) {
             Ok(q) => q,
             Err(e) => {
                 out.insert(
@@ -795,7 +816,8 @@ mod tests {
     fn asks_about_an_answer() {
         let src = "#[total]\npub fn f(v: &mut Vec<u8>, answer0: u8) -> bool\n    requires { answer0 < length v.old }\n    // Words.\n    ensures { length v.new ≤ length v.old }\n    ensures { result ≡ true }\n{\n    true\n}\n";
         let sig = Signature::parse("fn f(v: &mut Vec<u8>, answer0: u8) -> bool").unwrap();
-        let q = Question::new(3, sig, &source::find_unit(src, "f").unwrap()).unwrap();
+        let f = source::find_unit(src, "f").unwrap();
+        let q = Question::new(3, sig.clone(), &f, &src[f.fn_start..f.header_end]).unwrap();
         assert!(q.code.starts_with("#[total]\npub fn accepts_3(v_old: Vec<u8>, answer0: u8, answer0_: bool, answer1: Vec<u8>)\n    requires { answer0 < length v_old }\n    requires { length answer1 ≤ length v_old }\n    requires { answer0_ ≡ true }\n{\n}\n"), "{}", q.code);
         assert!(
             q.code

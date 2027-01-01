@@ -768,16 +768,26 @@ pub fn lint_antt(file: &str, text: &str, is_spec: bool) -> Vec<Finding> {
         text,
     };
     let mut offset = 0;
+    // How far the `record` is indented that a line may be in. Its fields aren't definitions.
+    let mut record: Option<usize> = None;
     for line in text.split_inclusive('\n') {
         let t = line.trim_start();
-        if !t.starts_with("--") {
+        if !t.is_empty() && !t.starts_with("--") {
+            let indent = line.len() - t.len();
+            if record.is_some_and(|outer| indent <= outer) {
+                record = None;
+            }
             let words: Vec<&str> = t.split_whitespace().collect();
+            if record.is_none() && words.iter().take(2).any(|w| *w == "record") {
+                record = Some(indent);
+            }
             if words.first() == Some(&"axiom")
                 || (words.first() == Some(&"pub") && words.get(1) == Some(&"axiom"))
             {
                 cx.add("RA014", offset, format!("`{}`", t.trim()));
             }
             if is_spec
+                && record.is_none()
                 && words.first() == Some(&"pub")
                 && words.len() >= 3
                 && words[2] == ":"
@@ -1251,5 +1261,13 @@ pub fn pick(xs: &[u32], k: u32) -> Option<u32>
             true,
         );
         assert_eq!(ids(&f), vec!["RA009", "RA014"]);
+        // The fields of a record aren't definitions, and what comes after them is again.
+        let f = lint_antt(
+            "specs/Lib.antt",
+            "pub record Spot : Type 0 where\n  pub x : ℕ\n\n  -- up\n  pub y : ℕ\n\npub larger : ℕ\n",
+            true,
+        );
+        assert_eq!(f.len(), 1);
+        assert!(f[0].message.contains("larger"), "{}", f[0].message);
     }
 }

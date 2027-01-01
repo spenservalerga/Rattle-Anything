@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "unit": "clear",
+  "signature": "fn clear(a: &Blade, b: &Blade, way: &Spot) -> bool",
+  "types": [
+    "struct Spot { x: i64, y: i64, z: i64 }",
+    "struct Blade { one: Spot, two: Spot, three: Spot }"
+  ],
+  "level": "correct",
+  "original": {
+    "lang": "python",
+    "path": "../../originals/leaves.py",
+    "function": "clear"
+  },
+  "seed": 1,
+  "cases": 200
+}

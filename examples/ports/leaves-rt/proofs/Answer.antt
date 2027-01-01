@@ -1,0 +1,224 @@
+-- What the port's answer says about the whole numbers behind it, and when it has to be a yes
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, false, pos, true, ℤ, ◌&&◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.port.crate.proofs.Final use settles
+from Rattle.port.crate.proofs.Fit use both, join, le_of, leb_of, lt_of, ltb_of, square_nonneg
+use Rattle.port.crate.proofs.Holds as H
+from Rattle.port.specs use NeverMeet, Small, WellApart, at_rest
+from Rattle.port.specs.Steps use
+    along, apart, gap, inside, larger, least, most, near, out, placed, shown, side, size, smaller, turned, wide, width
+from Rattle.port.types use Blade, Spot
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, negative_part, negsuc, positive_part, ◌/ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from native.Nat use mul-le-mul, mul-le-mul_left
+from std.Logic use inl, inr
+from std.Path use refl, ◌≡◌
+
+larger_is : (a b : ℤ) → (a ≤ℤ larger a b) × (b ≤ℤ larger a b) × ((larger a b ≡ a) ⊎ (larger a b ≡ b))
+larger_is a b = go (ltb_ℤ a b) refl
+  where
+    go : (t : Bool) → ltb_ℤ a b ≡ t → (a ≤ℤ cond t b a) × (b ≤ℤ cond t b a) × ((cond t b a ≡ a) ⊎ (cond t b a ≡ b))
+    go true h = (record { by_parts = grind only h }, record { by_parts = grind }, inr refl)
+    go false h = (record { by_parts = grind }, record { by_parts = grind only h }, inl refl)
+
+smaller_is : (a b : ℤ) → (smaller a b ≤ℤ a) × (smaller a b ≤ℤ b) × ((smaller a b ≡ a) ⊎ (smaller a b ≡ b))
+smaller_is a b = go (ltb_ℤ a b) refl
+  where
+    go : (t : Bool) → ltb_ℤ a b ≡ t → (cond t a b ≤ℤ a) × (cond t a b ≤ℤ b) × ((cond t a b ≡ a) ⊎ (cond t a b ≡ b))
+    go true h = (record { by_parts = grind }, record { by_parts = grind only h }, inl refl)
+    go false h = (record { by_parts = grind only h }, record { by_parts = grind }, inr refl)
+
+le_trans : (a b c : ℤ) → a ≤ℤ b → b ≤ℤ c → a ≤ℤ c
+le_trans a b c h k = record { by_parts = omega (h.by_parts, k.by_parts) }
+
+larger_three : (a b c : ℤ)
+    → (a ≤ℤ larger (larger a b) c) × (b ≤ℤ larger (larger a b) c) × (c ≤ℤ larger (larger a b) c)
+larger_three a b c =
+    let h = larger_is a b in
+    let k = larger_is (larger a b) c in
+    (le_trans _ _ _ h.0 k.0, le_trans _ _ _ h.1 k.0, k.1)
+
+smaller_three : (a b c : ℤ)
+    → (smaller (smaller a b) c ≤ℤ a) × (smaller (smaller a b) c ≤ℤ b) × (smaller (smaller a b) c ≤ℤ c)
+smaller_three a b c =
+    let h = smaller_is a b in
+    let k = smaller_is (smaller a b) c in
+    (le_trans _ _ _ k.0 h.0, le_trans _ _ _ k.0 h.1, k.1)
+
+-- Whatever holds of three numbers holds of the largest and the smallest.
+pub larger_has : (Q : ℤ → Type 0) (a b c : ℤ) → Q a → Q b → Q c → Q (larger (larger a b) c)
+larger_has Q a b c p q r = pick (ltb_ℤ (larger a b) c) (pick (ltb_ℤ a b) p q) r
+  where
+    pick : (t : Bool) {x y : ℤ} → Q x → Q y → Q (cond t y x)
+    pick true _ k = k
+    pick false h _ = h
+
+pub smaller_has : (Q : ℤ → Type 0) (a b c : ℤ) → Q a → Q b → Q c → Q (smaller (smaller a b) c)
+smaller_has Q a b c p q r = pick (ltb_ℤ (smaller a b) c) (pick (ltb_ℤ a b) p q) r
+  where
+    pick : (t : Bool) {x y : ℤ} → Q x → Q y → Q (cond t x y)
+    pick true h _ = h
+    pick false _ k = k
+
+-- The smallest of three is one of them.
+one_of : (a b c : ℤ) →
+    (a ≤ℤ smaller (smaller a b) c) ⊎ (b ≤ℤ smaller (smaller a b) c) ⊎ (c ≤ℤ smaller (smaller a b) c)
+one_of a b c =
+    smaller_has (λ m. (a ≤ℤ m) ⊎ (b ≤ℤ m) ⊎ (c ≤ℤ m)) a b c (inl (same a)) (inr (inl (same b))) (inr (inr (same c)))
+  where
+    same : (x : ℤ) → x ≤ℤ x
+    same x = record { by_parts = grind }
+
+abbrev pub longest : Blade → ℤ
+longest t = larger (larger (apart t.one t.two) (apart t.two t.three)) (apart t.three t.one)
+
+abbrev pub shortest : Blade → ℤ
+shortest t = smaller (smaller (apart t.one t.two) (apart t.two t.three)) (apart t.three t.one)
+
+abbrev sides : Blade → H.Sides
+sides t = record { long = longest t; short = shortest t }
+
+abbrev guess : Blade → Blade → Spot → H.Guess
+guess a b way = record {
+  way = way;
+  upper = least way a;
+  lower = most way b;
+  width = width (size a) (size b);
+  first = sides a;
+  second = sides b;
+  high = side a
+}
+
+pub add_nonneg : (a b : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → pos 0 ≤ℤ a +ℤ b
+add_nonneg a b h k = record { by_parts = grind (integers, h.by_parts, k.by_parts) }
+
+apart_nonneg : (p q : Spot) → pos 0 ≤ℤ apart p q
+apart_nonneg p q =
+    add_nonneg _ _ (add_nonneg _ _ (square_nonneg (p.x -ℤ q.x)) (square_nonneg (p.y -ℤ q.y))) (square_nonneg (p.z -ℤ q.z))
+
+pub length_nonneg : (way : Spot) → pos 0 ≤ℤ along way way
+length_nonneg way = add_nonneg _ _ (add_nonneg _ _ (square_nonneg way.x) (square_nonneg way.y)) (square_nonneg way.z)
+
+shortest_nonneg : (t : Blade) → pos 0 ≤ℤ shortest t
+shortest_nonneg t =
+    smaller_has (λ m. pos 0 ≤ℤ m) _ _ _ (apart_nonneg t.one t.two) (apart_nonneg t.two t.three) (apart_nonneg t.three t.one)
+
+ordered : (t : Blade) → shortest t ≤ℤ longest t
+ordered t =
+    let a = apart t.one t.two in
+    let b = apart t.two t.three in
+    let c = apart t.three t.one in
+    le_trans _ a _ (smaller_three a b c).0 (larger_three a b c).0
+
+longest_nonneg : (t : Blade) → pos 0 ≤ℤ longest t
+longest_nonneg t = le_trans _ _ _ (shortest_nonneg t) (ordered t)
+
+pub size_nonneg : (t : Blade) → pos 0 ≤ℤ size t
+size_nonneg t = go (longest t) (shortest t) (longest_nonneg t) (shortest_nonneg t)
+  where
+    go : (l s : ℤ) → pos 0 ≤ℤ l → pos 0 ≤ℤ s → pos 0 ≤ℤ pos 3 *ℤ l +ℤ s
+    go (pos l) (pos s) _ _ = record { by_parts = grind integers }
+    go (negsuc l) _ h _ = absurd (omega h.by_parts)
+    go _ (negsuc s) _ h = absurd (omega h.by_parts)
+
+-- From a yes
+
+inside_of : (p : Spot) (high : Bool) → inside p high ≡ true → H.Inside p high
+inside_of p high h =
+    let (front, rest) = both _ _ h in
+    let (close, far) = both _ _ front in
+    let (upright, _) = both (leb_ℤ (pos 1) p.y && leb_ℤ p.y (pos 32000000)) _ (regroup p close) in
+    let (up, top) = both _ _ upright in
+    (le_of _ _ up, le_of _ _ top, le_of _ _ far, kind high rest)
+  where
+    regroup : (p : Spot) → near p ≡ true → (leb_ℤ (pos 1) p.y && leb_ℤ p.y (pos 32000000)) && true ≡ true
+    regroup p h = grind only h
+    kind : (high : Bool)
+        → cond high (leb_ℤ (pos 250000000000) (out p) && leb_ℤ (out p) (p.y *ℤ p.y)) (leb_ℤ (p.y *ℤ p.y) (out p)) ≡ true
+        → cond high ((out p ≤ℤ p.y *ℤ p.y) × (pos 250000000000 ≤ℤ out p)) (p.y *ℤ p.y ≤ℤ out p)
+    kind true h = let (k, l) = both _ _ h in (le_of _ _ l, le_of _ _ k)
+    kind false h = le_of _ _ h
+
+fits_of : (t : Blade) (high : Bool) → placed t high ≡ true → leb_ℤ (size t) (pos 24000000000) ≡ true
+    → H.Fits t (sides t) high
+fits_of t high h k =
+    let (front, three) = both _ _ h in
+    let (one, two) = both _ _ front in
+    let a = apart t.one t.two in
+    let b = apart t.two t.three in
+    let c = apart t.three t.one in
+    let up = larger_three a b c in
+    (inside_of t.one high one, inside_of t.two high two, inside_of t.three high three,
+      shortest_nonneg t, ordered t, le_of _ _ k, up.0, up.1, up.2, one_of a b c)
+
+-- rounding up
+enough : (s : ℤ) → pos 0 ≤ℤ s
+    → (pos 0 ≤ℤ (pos 820 *ℤ s +ℤ pos 2315399999999) /ℤ pos 100000000000)
+      × (pos 820 *ℤ s +ℤ pos 2215400000000
+          ≤ℤ pos 100000000000 *ℤ ((pos 820 *ℤ s +ℤ pos 2315399999999) /ℤ pos 100000000000))
+enough (pos s) _ = (record { by_parts = omega }, record { by_parts = omega })
+enough (negsuc s) h = absurd (omega h.by_parts)
+
+ordered_gap : (u l : ℤ) → pos 0 <ℤ u -ℤ l → l ≤ℤ u
+ordered_gap u l h = record { by_parts = grind (integers, h.by_parts) }
+
+holds_of : (a b : Blade) (way : Spot) → shown a b way ≡ true → H.Holds a b (guess a b way)
+holds_of a b way h =
+    let (h6, wider) = both _ _ h in
+    let (h5, positive) = both _ _ h6 in
+    let (h4, second) = both _ _ h5 in
+    let (h3, first) = both _ _ h4 in
+    let (h2, other) = both _ _ h3 in
+    let (_, one) = both _ _ h2 in
+    let up = smaller_three (along way a.one) (along way a.two) (along way a.three) in
+    let down = larger_three (along way b.one) (along way b.two) (along way b.three) in
+    let round = enough (size a +ℤ size b) (add_nonneg _ _ (size_nonneg a) (size_nonneg b)) in
+    (fits_of a (side a) one first, fits_of b (side a) other second, up, down,
+      (round.0, ordered_gap _ _ (lt_of _ _ positive), round.1, lt_of _ _ wider))
+
+pub never : (a b : Blade) (way : Spot) → shown a b way ≡ true → NeverMeet (at_rest a) (at_rest b)
+never a b way h = settles a b (guess a b way) (holds_of a b way h)
+
+-- To a yes
+
+small_size : (t : Blade) → Small t → size t ≤ℤ pos 23716000000
+small_size t (a, b, c) =
+    sum (longest t) (shortest t)
+      (larger_has (λ m. m ≤ℤ pos 5929000000) _ _ _ (flat _ a) (flat _ b) (flat _ c))
+      (smaller_has (λ m. m ≤ℤ pos 5929000000) _ _ _ (flat _ a) (flat _ b) (flat _ c))
+  where
+    flat : (x : ℤ) → x ≤ℤ pos 77000 *ℤ pos 77000 → x ≤ℤ pos 5929000000
+    flat x h = record { by_parts = omega h.by_parts }
+    sum : (l s : ℤ) → l ≤ℤ pos 5929000000 → s ≤ℤ pos 5929000000 → pos 3 *ℤ l +ℤ s ≤ℤ pos 23716000000
+    sum l s h k = record { by_parts = grind (integers, h.by_parts, k.by_parts) }
+
+narrow : (s : ℤ) → pos 0 ≤ℤ s → s ≤ℤ pos 47432000000
+    → (pos 0 ≤ℤ (pos 820 *ℤ s +ℤ pos 2315399999999) /ℤ pos 100000000000)
+      × ((pos 820 *ℤ s +ℤ pos 2315399999999) /ℤ pos 100000000000 ≤ℤ pos 500)
+narrow (pos s) _ h = (record { by_parts = omega }, record { by_parts = omega h.by_parts })
+narrow (negsuc s) h _ = absurd (omega h.by_parts)
+
+wide_of : (w g l : ℤ) → pos 0 ≤ℤ l → pos 0 ≤ℤ w → w ≤ℤ pos 500 → l *ℤ (pos 500 *ℤ pos 500) <ℤ g *ℤ g
+    → wide w g l ≡ true
+wide_of (pos w) g (pos l) _ _ h k =
+    let bound : w ≤ 500 = omega h.by_parts in
+    let most : w * w ≤ 500 * 500 = mul-le-mul bound bound in
+    let times : l * (w * w) ≤ l * (500 * 500) = mul-le-mul_left l most in
+    ltb_of (pos l *ℤ (pos w *ℤ pos w)) (g *ℤ g) (record { by_parts = grind (integers, times, k.by_parts) })
+wide_of (negsuc w) _ _ _ h _ _ = absurd (omega h.by_parts)
+wide_of _ _ (negsuc l) h _ _ _ = absurd (omega h.by_parts)
+
+pub yes : (a b : Blade) (way : Spot) → WellApart a b way → shown a b way ≡ true
+yes a b way (aim, one, other, small, small', positive, far) =
+    let first = small_size a small in
+    let second = small_size b small' in
+    let total = add_le _ _ first second in
+    let (least_width, most_width) = narrow _ (add_nonneg _ _ (size_nonneg a) (size_nonneg b)) total in
+    join _ _ (join _ _ (join _ _ (join _ _ (join _ _ (join _ _ aim one) other) (leb_of _ _ (fine _ first)))
+      (leb_of _ _ (fine _ second))) (ltb_of _ _ positive))
+      (wide_of _ _ _ (length_nonneg way) least_width most_width far)
+  where
+    fine : (x : ℤ) → x ≤ℤ pos 23716000000 → x ≤ℤ pos 24000000000
+    fine x h = record { by_parts = omega h.by_parts }
+    add_le : (x y : ℤ) → x ≤ℤ pos 23716000000 → y ≤ℤ pos 23716000000 → x +ℤ y ≤ℤ pos 47432000000
+    add_le x y h k = record { by_parts = grind (integers, h.by_parts, k.by_parts) }

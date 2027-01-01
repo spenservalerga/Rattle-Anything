@@ -10,6 +10,7 @@
 | [An image format](#an-image-format) | QOI, ported from its C reference code: every picture comes back exactly, and no file can crash the reader | the port **yes**; the converter **no** |
 | [Code that rewrites itself](#code-that-rewrites-itself) | an AI makes a prime counter 2 million times as fast, and nobody has to read it | every version kept **yes**; the speed **no** |
 | [A ship that nobody can crash](#a-ship-that-nobody-can-crash) | a guard between a pilot and a ship, a thousand pilots who want to crash, and [a swarm in 3D](#the-same-in-3d) | the guard **yes**; the pilots and the drawing **no** |
+| [Leaves that never touch](#leaves-that-never-touch) | decides which leaves of a tree may stay, so that none pass through each other in the wind | the check **yes**; the leaves' drawing **no** |
 | [A whole program](#a-whole-program) | `wc` and `grep`, from the bytes that they read to those that they print | the programs **yes** |
 | [A museum of famous bugs](#a-museum-of-famous-bugs) | Heartbleed and three others, each refused by the proof | the right versions **yes** |
 | [One proof for every type](#one-proof-for-every-type) | a search, a largest item and a list of mixed shapes, for types that nobody has written yet | the ports **yes** |
@@ -428,6 +429,53 @@ holds its pilot back. Each cube of the walls is a cell, just as the guard sees i
   computes the same.
 
 The same goes for [this program](ship-3d/main.rs): it digs, plays the pilots and draws, and none of that is proved.
+
+## Leaves that never touch
+
+![A spray of 260 leaves in the wind. Put there at random, about 100 pass through each other. With a proved check none do](media/leaves.gif)
+
+```sh
+rattle-anything run --release examples/leaves/main.rs    # 500 moments in the wind, and counts who touches
+```
+
+```text
+at random: 102 of 260 leaves touched another at 500 moments
+with the check: 0 of 260 leaves touched another at 500 moments; it turned 66 away, in 0.4 s
+```
+
+Leaves of a drawn tree lie a fraction of a millimetre apart, and the wind bends the space between them. So leaves that are
+apart at rest can still meet later. This check comes from a program that grows trees and uses it on their leaves.
+[`clear`](ports/leaves-rt/src/lib.rt) looks at two flat triangles at rest, in whole micrometres, and at a guess of the
+direction in which they lie apart. It says "they never touch" or "not shown".
+
+The [Python original](originals/leaves.py) was written for this page, after the check itself, so that there is something to
+compare runs with. What the check promises doesn't rest on it.
+
+Rattle proved two things about it:
+
+- **When it says that they never touch, they never do**: not at any moment, nor in any wind of the formula up to its full
+  strength. That's about real numbers and every instant, not about the moments that somebody tried.
+- **It says so whenever two leaves are well apart**: more than half a millimetre along the direction given, with sides of up
+  to 77 mm, in the crown, and on the same side of a cone where the formula has a kink. Without that, a check that always
+  answers "not shown" would do.
+
+[The wind](ports/leaves-rt/specs/Wind.antt) is a formula of some 20 lines with nine sines in it.
+[What "never touch" means](ports/leaves-rt/specs/Meeting.antt) is shorter. Those two files are worth reading, and the
+[proofs](ports/leaves-rt/proofs), some 2,200 lines, aren't.
+
+- **A bug that no test here finds:** round the gap that two leaves need down, and not up. All 420 recorded and fresh runs
+  pass with it. The proof refuses it, and names the number.
+
+What isn't proved:
+
+- **That leaves as people draw them keep clear.** The check is about flat triangles that only this wind moves. Leaves that
+  flutter or twist by themselves, stalks and twigs aren't in it.
+- **Anything about leaves that it says "not shown" of.** They may be too close, too large, over 32 m high, further than 20 m
+  from the trunk, or on two sides of that cone. They don't have to touch.
+- **The drawing.** The proof allows for 5 micrometres of error along each axis, and nothing checks that a renderer keeps to
+  that, or that it uses the same formula.
+- [The program](leaves/main.rs) that grows the leaves, guesses the directions and draws. It looks for leaves that touch with a
+  check of its own.
 
 ## A whole program
 

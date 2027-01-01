@@ -1,0 +1,83 @@
+-- How much each part of the wind flow can grow, stretch and bend.
+from Rattle.port.crate.proofs.Calm use Calm, Point, constant, downwind, height, product, sum, wave, weaken
+from Rattle.port.specs.Wind use Wind, down, drift, gust, lift, side, up
+from reals.Analysis.Trig use sin, sin_size
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+from reals.Field.CompleteField use neg, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌≤◌
+from reals.Field.FieldLaws use rat_mono
+from reals.Field.Size use zero-≤-one, ≤±_self
+from reals.Field.Solve use algebra, decide, fold-rat, follows, lin, over, reify, ◌&◌
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ℚ, ◌//◌, ◌≤◌ as ◌≤ℚ◌
+from std.List use []
+
+below_one : (x : ℝ) → 𝟘 ≤ x → x ≤ 𝟙 → x ≤± 𝟙
+below_one = over (algebra ℝ) 1 _ λ ρ. simp (reify, fold-rat ρ)
+    λ h k. (lin (h & h & k) unfold follows in tt, lin k unfold follows in tt)
+
+mod _ {I C : Point → Type 0} (w : Wind) where
+  small : (c : ℝ) → c ≤± 𝟙 → Calm I C (λ p. c) 𝟙 𝟘 𝟘
+  small c h = constant c 𝟙 (zero-≤-one ℝ) h
+
+  -- a number that is not negative
+  number : (q : ℚ) → Q.𝟘 ≤ℚ q → Calm I C (λ p. rat q) (rat q) 𝟘 𝟘
+  number q h = constant (rat q) (rat q) (rat_mono ℝ _ _ h) (≤±_self _ (rat_mono ℝ _ _ h))
+
+  pub gust_calm : Calm I C (gust w) (rat (117 // 100)) (rat (675 // 10000)) (rat (47 // 10000))
+  gust_calm =
+      weaken _ _ _
+        (product (small w.load (below_one _ w.load_nonneg w.load-le-one))
+          (sum
+            (sum
+              (sum (number (55 // 100) (unfold Q.computes in tt))
+                (product (number (30 // 100) (unfold Q.computes in tt)) (wave _ (rat (10 // 100)) (rat_mono ℝ _ _ (unfold Q.computes in tt)))))
+              (product (number (22 // 100) (unfold Q.computes in tt)) (wave _ (rat (17 // 100)) (rat_mono ℝ _ _ (unfold Q.computes in tt)))))
+            (product (number (10 // 100) (unfold Q.computes in tt)) (small _ (sin_size _)))))
+        (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))
+
+  mod _ {reach : Point → ℝ} (r : Calm I C reach (rat (20 // 1)) 𝟙 (rat (1005 // 1000))) where
+    drift_calm : Calm I C (drift w reach) (rat (5148 // 10000)) (rat (5544 // 100000)) (rat (2943 // 100000))
+    drift_calm = weaken _ _ _ (product (product (number (22 // 1000) (unfold Q.computes in tt)) r) gust_calm) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))
+
+  mod _ (above : (p : Point) → I p → p.y ≤± rat (32 // 1)) where
+    up_calm : Calm I C (up w) (rat (5632 // 10000)) (rat (352 // 10000)) (rat (55 // 100000))
+    up_calm =
+        let y = height (rat (32 // 1)) (rat_mono ℝ _ _ (unfold Q.computes in tt)) above in
+        weaken _ _ _ (product (product y y) (number (55 // 100000) (unfold Q.computes in tt))) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))
+
+    strong : w.strength ≤± 𝟙
+    strong = below_one _ w.strength_nonneg w.strength-le-one
+
+    mod _ {reach : Point → ℝ} (r : Calm I C reach (rat (20 // 1)) 𝟙 (rat (1005 // 1000))) where
+      pub down_calm : Calm I C (down w reach) (rat (14418 // 10000)) (rat (1975 // 10000)) (rat (509 // 10000))
+      down_calm =
+          weaken _ _ _
+            (sum
+              (product (drift_calm r)
+                (sum (number (80 // 100) (unfold Q.computes in tt))
+                  (product (number (48 // 100) (unfold Q.computes in tt)) (wave _ (rat (16 // 100)) (rat_mono ℝ _ _ (unfold Q.computes in tt))))))
+              (product up_calm
+                (sum gust_calm
+                  (product (product (number (22 // 100) (unfold Q.computes in tt)) (small _ strong)) (small _ (sin_size _))))))
+            (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))
+
+      pub side_calm : Calm I C (side w reach) (rat (3825 // 10000)) (rat (7125 // 100000)) (rat (1909 // 100000))
+      side_calm =
+          weaken _ _ _
+            (sum
+              (product (product (drift_calm r) (number (36 // 100) (unfold Q.computes in tt)))
+                (wave _ (rat (21 // 100)) (rat_mono ℝ _ _ (unfold Q.computes in tt))))
+              (product (product (product up_calm (number (35 // 100) (unfold Q.computes in tt))) (small _ strong))
+                (small _ (sin_size _))))
+            (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))
+
+      pub lift_calm : Calm I C (lift w reach) (rat (1566 // 10000)) (rat (5746 // 100000)) (rat (5437 // 100000))
+      lift_calm =
+          weaken _ _ _
+            (sum
+              (product (product (drift_calm r) (number (30 // 100) (unfold Q.computes in tt)))
+                (wave _ (rat (18 // 100)) (rat_mono ℝ _ _ (unfold Q.computes in tt))))
+              (product (product (number (18 // 10000) (unfold Q.computes in tt)) gust_calm)
+                (wave _ (rat (61 // 10)) (rat_mono ℝ _ _ (unfold Q.computes in tt)))))
+            (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt)) (simp (reify, fold-rat []) (decide unfold follows in tt))

@@ -1,0 +1,11 @@
+-- Rattle's integers among the real numbers
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from Prim.Native.Nat use suc
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use neg, whole
+
+-- a whole number, as a real number
+abbrev pub real : ℤ → ℝ
+real (pos n) = whole n
+real (negsuc n) = neg (whole (suc n))

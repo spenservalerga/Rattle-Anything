@@ -1,0 +1,57 @@
+-- Numbers of bounded size, and what a comparison says
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, false, pos, true, ℤ, ◌&&◌, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≡◌, ◌≤ℤ◌
+from RattleIntegers.Integer use leb_ℤ, ltb_ℤ, neg_ℤ, negative_part, negsuc, positive_part
+from RattleIntegers.Proofs.Integer use integers, negative_part-mul, positive_part-mul
+from native.Nat use mul-le-mul, zero-mul, mul-zero
+from std.Path use refl
+
+pub both : (x y : Bool) → x && y ≡ true → (x ≡ true) × (y ≡ true)
+both true true _ = (refl, refl)
+both true false h = (refl, h)
+both false _ h = absurd (grind only h)
+
+pub join : (x y : Bool) → x ≡ true → y ≡ true → x && y ≡ true
+join true true _ _ = refl
+join true false _ h = h
+join false _ h _ = h
+
+pub le_of : (a b : ℤ) → leb_ℤ a b ≡ true → a ≤ℤ b
+le_of a b h = record { by_parts = grind only h }
+
+pub lt_of : (a b : ℤ) → ltb_ℤ a b ≡ true → a <ℤ b
+lt_of a b h = record { by_parts = grind only h }
+
+pub leb_of : (a b : ℤ) → a ≤ℤ b → leb_ℤ a b ≡ true
+leb_of a b h = grind only h.by_parts
+
+pub ltb_of : (a b : ℤ) → a <ℤ b → ltb_ℤ a b ≡ true
+ltb_of a b h = grind only h.by_parts
+
+-- at most m, and at least -m
+abbrev pub Up : ℕ → ℤ → Type 0
+Up m a = (positive_part a ≤ m) × (negative_part a ≤ m)
+
+pub up_mul : (m n : ℕ) (a b : ℤ) → Up m a → Up n b → Up (m * n) (a *ℤ b)
+up_mul m n (pos i) (pos j) h k = let p = mul-le-mul h.0 k.0 in grind integers
+up_mul m n (pos i) (negsuc j) h k = let p = mul-le-mul h.0 k.1 in grind integers
+up_mul m n (negsuc i) (pos j) h k = let p = mul-le-mul h.1 k.0 in grind integers
+up_mul m n (negsuc i) (negsuc j) h k = let p = mul-le-mul h.1 k.1 in grind integers
+
+pub up_add : (m n : ℕ) (a b : ℤ) → Up m a → Up n b → Up (m + n) (a +ℤ b)
+up_add m n a b h k = grind integers
+
+pub up_sub : (m n : ℕ) (a b : ℤ) → Up m a → Up n b → Up (m + n) (a -ℤ b)
+up_sub m n a b h k = grind integers
+
+pub square_nonneg : (a : ℤ) → pos 0 ≤ℤ a *ℤ a
+square_nonneg (pos n) = grind integers
+square_nonneg (negsuc n) = grind integers
+
+-- what a 64-bit number can be
+abbrev pub Fits : ℤ → Type 0
+Fits a = (neg_ℤ (pos 9223372036854775808) ≤ℤ a) × (a ≤ℤ pos 9223372036854775807)
+
+pub fits : (m : ℕ) (a : ℤ) → m ≤ 9000000000000000000 → Up m a → Fits a
+fits m (pos n) h k = (record { by_parts = omega }, record { by_parts = omega (h, k.0) })
+fits m (negsuc n) h k = (record { by_parts = omega (h, k.1) }, record { by_parts = omega })

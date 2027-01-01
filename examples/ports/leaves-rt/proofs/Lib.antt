@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use ThisTarget
+pub mod Sine
+pub mod Calm
+pub mod Bounds
+pub mod Clear
+pub mod Apart
+pub mod Whole
+pub mod Holds
+pub mod Final
+pub mod Fit
+pub mod Answer
+pub mod Sizes
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from RattleGenerated.Prelude use false, pos, true, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Integer use ltb_ℤ, ◌/ℤ◌
+from Rattle.port.crate.needs use
+    apart-overflow_add-result-goal,
+    apart-overflow_add-result-2-goal,
+    along-overflow_add-result-2-goal,
+    size-overflow_mul-result-goal,
+    size-overflow_add-result-goal,
+    shown-overflow_add-width-goal,
+    shown-overflow_mul-width-goal,
+    shown-overflow_add-width-2-goal,
+    shown-overflow_div-width-goal,
+    shown-returns-then-upper-lower-goal,
+    shown-overflow_sub-gap-goal,
+    shown-overflow_add-length-goal,
+    shown-overflow_add-length-2-goal,
+    shown-overflow_mul-result-goal,
+    shown-overflow_mul-result-2-goal,
+    shown-returns-goal,
+    clear-returns-clause-never_touch-goal,
+    clear-returns-clause-says_yes-goal
+from Rattle.port.crate.proofs.Answer use never, yes
+from Rattle.port.crate.proofs.Fit use Up, fits, up_mul, up_sub
+from Rattle.port.crate.proofs.Sizes use
+    along_up, apart_fits, front_is, inside_is, least_up, length_up, lower_is, most_up, nonneg_is, says, says_no, sides_up,
+    size_ok, size_up, sum_up, three_up, upper_is, width_up
+use Rattle.port.specs.Steps as S
+from std.Path use ap₂, subst, sym, ◌∙◌
+
+-- `apart`, `along` and `size`
+
+pub apart-overflow_add-result {𝓁} : apart-overflow_add-result-goal {𝓁}
+apart-overflow_add-result known =
+    (apart_fits known.args.p.now known.args.q.now _ _ _ known.requires.0 known.requires.1 known.x.is known.y.is
+      known.z.is).0
+
+pub apart-overflow_add-result-2 {𝓁} : apart-overflow_add-result-2-goal {𝓁}
+apart-overflow_add-result-2 known =
+    (apart_fits known.args.p.now known.args.q.now _ _ _ known.requires.0 known.requires.1 known.x.is known.y.is
+      known.z.is).1
+
+pub along-overflow_add-result-2 {𝓁} : along-overflow_add-result-2-goal {𝓁}
+along-overflow_add-result-2 known =
+    fits 72000000000000 _ omega (along_up known.args.way.now known.args.p.now known.requires.0 known.requires.1)
+
+pub size-overflow_mul-result {𝓁} : size-overflow_mul-result-goal {𝓁}
+size-overflow_mul-result known =
+    let longest = subst (Up 7296000000000000) (sym (known.larger-2.ensures.value ∙ ap₂ S.larger (known.larger.ensures.value ∙ ap₂ S.larger known.apart-a.ensures.value known.apart-b.ensures.value) known.apart-c.ensures.value))
+            (sides_up known.args.t.now known.requires).0 in
+    fits 21888000000000000 _ omega (three_up _ longest)
+
+pub size-overflow_add-result {𝓁} : size-overflow_add-result-goal {𝓁}
+size-overflow_add-result known =
+    let up = sides_up known.args.t.now known.requires in
+    let longest = subst (Up 7296000000000000) (sym (known.larger-2.ensures.value ∙ ap₂ S.larger (known.larger.ensures.value ∙ ap₂ S.larger known.apart-a.ensures.value known.apart-b.ensures.value) known.apart-c.ensures.value)) up.0 in
+    let shortest = subst (Up 7296000000000000) (sym (known.smaller-2.ensures.value ∙ ap₂ S.smaller (known.smaller.ensures.value ∙ ap₂ S.smaller known.apart-a.ensures.value known.apart-b.ensures.value) known.apart-c.ensures.value)) up.1 in
+    fits 29184000000000000 _ omega (size_up _ _ longest shortest)
+
+pub shown-overflow_add-width {𝓁} : shown-overflow_add-width-goal {𝓁}
+shown-overflow_add-width known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    fits 48000000000 _ omega (width_up _ sum.0 sum.1).0
+
+pub shown-overflow_mul-width {𝓁} : shown-overflow_mul-width-goal {𝓁}
+shown-overflow_mul-width known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    fits 39360000000000 _ omega (width_up _ sum.0 sum.1).1
+
+pub shown-overflow_add-width-2 {𝓁} : shown-overflow_add-width-2-goal {𝓁}
+shown-overflow_add-width-2 known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    fits 41675399999999 _ omega (width_up _ sum.0 sum.1).2
+
+pub shown-overflow_div-width {𝓁} : shown-overflow_div-width-goal {𝓁}
+shown-overflow_div-width known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    fits 416 _ omega (width_up _ sum.0 sum.1).3
+
+pub shown-returns-then-upper-lower {𝓁} : shown-returns-then-upper-lower-goal {𝓁}
+shown-returns-then-upper-lower known =
+    says_no known.args.a.now known.args.b.now known.args.way.now _ _
+      (upper_is known.args.way.now known.args.a.now _ _ _ _ _ known.along.ensures.value known.along-2.ensures.value known.along-3.ensures.value known.smaller.ensures.value known.smaller-upper.ensures.value)
+      (lower_is known.args.way.now known.args.b.now _ _ _ _ _ known.along-4.ensures.value known.along-5.ensures.value known.along-6.ensures.value known.larger.ensures.value known.larger-lower.ensures.value)
+      known.if-upper-lower.is
+
+pub shown-overflow_sub-gap {𝓁} : shown-overflow_sub-gap-goal {𝓁}
+shown-overflow_sub-gap known =
+    let upper = subst (Up 72000000000000) (sym (upper_is known.args.way.now known.args.a.now _ _ _ _ _ known.along.ensures.value known.along-2.ensures.value known.along-3.ensures.value known.smaller.ensures.value known.smaller-upper.ensures.value))
+            (least_up known.args.way.now known.args.a.now (sym known.turned.ensures.value ∙ known.if-turned.is) (sym known.near.ensures.value ∙ known.if-near.is) (sym known.near-then-near.ensures.value ∙ known.if-near-then-near.is) (sym known.near-then-near-2.ensures.value ∙ known.if-near-then-near-2.is)) in
+    let lower = subst (Up 72000000000000) (sym (lower_is known.args.way.now known.args.b.now _ _ _ _ _ known.along-4.ensures.value known.along-5.ensures.value known.along-6.ensures.value known.larger.ensures.value known.larger-lower.ensures.value))
+            (most_up known.args.way.now known.args.b.now (sym known.turned.ensures.value ∙ known.if-turned.is) (sym known.near-then-near-3.ensures.value ∙ known.if-near-then-near-3.is) (sym known.near-then-near-4.ensures.value ∙ known.if-near-then-near-4.is) (sym known.near-then-near-5.ensures.value ∙ known.if-near-then-near-5.is)) in
+    fits 144000000000000 _ omega (up_sub _ _ _ _ upper lower)
+
+pub shown-overflow_add-length {𝓁} : shown-overflow_add-length-goal {𝓁}
+shown-overflow_add-length known =
+    fits 2000000000000 _ omega (length_up known.args.way.now (sym known.turned.ensures.value ∙ known.if-turned.is)).0
+
+pub shown-overflow_add-length-2 {𝓁} : shown-overflow_add-length-2-goal {𝓁}
+shown-overflow_add-length-2 known =
+    fits 3000000000000 _ omega (length_up known.args.way.now (sym known.turned.ensures.value ∙ known.if-turned.is)).1
+
+pub shown-overflow_mul-result {𝓁} : shown-overflow_mul-result-goal {𝓁}
+shown-overflow_mul-result known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    let narrow = subst (Up 416) (sym known.width.is) ((width_up _ sum.0 sum.1).3) in
+    fits 173056 _ omega (up_mul 416 416 _ _ narrow narrow)
+
+pub shown-overflow_mul-result-2 {𝓁} : shown-overflow_mul-result-2-goal {𝓁}
+shown-overflow_mul-result-2 known =
+    let sum = sum_up _ _ (nonneg_is known.args.a.now _ known.size-first.ensures.value) (nonneg_is known.args.b.now _ known.size-second.ensures.value) known.if-first-gt.is known.if-second-gt.is in
+    let narrow = subst (Up 416) (sym known.width.is) ((width_up _ sum.0 sum.1).3) in
+    let length = subst (Up 3000000000000) (sym known.length.is) (length_up known.args.way.now (sym known.turned.ensures.value ∙ known.if-turned.is)).1 in
+    fits 519168000000000000 _ omega (up_mul 3000000000000 173056 _ _ length (up_mul 416 416 _ _ narrow narrow))
+
+pub shown-returns {𝓁} : shown-returns-goal {𝓁}
+shown-returns known =
+    let front = front_is known.args.a.now known.args.b.now known.args.way.now
+        (sym known.turned.ensures.value ∙ known.if-turned.is)
+        (inside_is known.args.a.now.one known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside.ensures.value known.if-inside.is)
+        (inside_is known.args.a.now.two known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside-then-inside.ensures.value known.if-inside-then-inside.is)
+        (inside_is known.args.a.now.three known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside-then-inside-2.ensures.value known.if-inside-then-inside-2.is)
+        (inside_is known.args.b.now.one known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside-2.ensures.value known.if-inside-2.is)
+        (inside_is known.args.b.now.two known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside-then-inside-3.ensures.value known.if-inside-then-inside-3.is)
+        (inside_is known.args.b.now.three known.args.a.now.one _ _ _ known.out.ensures.value known.high.is known.inside-then-inside-4.ensures.value known.if-inside-then-inside-4.is)
+        (size_ok known.args.a.now _ known.size-first.ensures.value known.if-first-gt.is)
+        (size_ok known.args.b.now _ known.size-second.ensures.value known.if-second-gt.is) in
+    says known.args.a.now known.args.b.now known.args.way.now _ _ _ _ _ _ _ front known.size-first.ensures.value known.size-second.ensures.value
+      known.if-first-gt.is known.if-second-gt.is known.width.is
+      (upper_is known.args.way.now known.args.a.now _ _ _ _ _ known.along.ensures.value known.along-2.ensures.value known.along-3.ensures.value known.smaller.ensures.value known.smaller-upper.ensures.value)
+      (lower_is known.args.way.now known.args.b.now _ _ _ _ _ known.along-4.ensures.value known.along-5.ensures.value known.along-6.ensures.value known.larger.ensures.value known.larger-lower.ensures.value)
+      known.if-upper-lower.is known.smaller-gap.ensures.value known.length.is
+      (length_up known.args.way.now (sym known.turned.ensures.value ∙ known.if-turned.is)).1
+
+pub clear-returns-clause-never_touch {𝓁} : clear-returns-clause-never_touch-goal {𝓁}
+clear-returns-clause-never_touch known =
+    λ h. never known.args.a.now known.args.b.now known.args.way.now (sym known.shown.ensures.value ∙ h)
+
+pub clear-returns-clause-says_yes {𝓁} : clear-returns-clause-says_yes-goal {𝓁}
+clear-returns-clause-says_yes known =
+    λ h. known.shown.ensures.value ∙ yes known.args.a.now known.args.b.now known.args.way.now h

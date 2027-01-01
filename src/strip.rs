@@ -25,6 +25,7 @@ pub fn strip(src: &str, rattle_syntax: bool) -> String {
     s = remove_bounds(&s);
     if rattle_syntax {
         s = remove_keyword_blocks(&s);
+        s = remove_levels(&s);
         s = remove_model_impls(&s);
         s = s.replace("&pin mut ", "&mut ");
     }
@@ -202,6 +203,95 @@ fn remove_keyword_blocks(src: &str) -> String {
     out
 }
 
+/// Removes universe levels, which only contracts use: `fn f<level l>(..) where l >= 1, logic l`.
+/// Clauses have to be gone already, so that a header ends at its first brace.
+fn remove_levels(src: &str) -> String {
+    let mut s = src.to_string();
+    let mut from = 0;
+    loop {
+        let code = mask(&s);
+        let Some(at) = crate::source::find_word(&code, "level", from) else {
+            return s;
+        };
+        from = at + "level".len();
+        let name_at = skip_ws(code.as_bytes(), from);
+        let before = code[..at].trim_end();
+        let Some(name_end) = ident_after(&code, name_at) else {
+            continue;
+        };
+        let after = skip_ws(code.as_bytes(), name_end);
+        let next = code.as_bytes().get(after).copied();
+        if name_at == from || !before.ends_with(['<', ',']) || !matches!(next, Some(b',' | b'>')) {
+            continue;
+        }
+        let level = code[name_at..name_end].to_string();
+        // The bounds first, since they come after it.
+        let header_end = code[after..]
+            .find(['{', ';'])
+            .map_or(s.len(), |n| after + n);
+        if let Some(bounds) = crate::source::find_word(&code[..header_end], "where", after) {
+            // Not from `s`, which may have comments here, above each clause that is gone.
+            let kept: Vec<&str> = code[bounds + "where".len()..header_end]
+                .split(',')
+                .map(str::trim)
+                .filter(|bound| !bound.is_empty() && !is_level_bound(bound, &level))
+                .collect();
+            let bounds_left = if kept.is_empty() {
+                String::new()
+            } else {
+                format!("where {} ", kept.join(", "))
+            };
+            s.replace_range(bounds..header_end, &bounds_left);
+        }
+        // Then the parameter, with a comma, or with the brackets if there is no other.
+        let (start, end) = match (before.ends_with('<'), next) {
+            (true, Some(b'>')) => (before.len() - 1, after + 1),
+            (true, _) => (at, skip_ws(code.as_bytes(), after + 1)),
+            (false, _) => (before.len() - 1, after),
+        };
+        s.replace_range(start..end, "");
+        from = start;
+    }
+}
+
+/// The universe levels that a function's header names, and their bounds: `l`, with `l >= 1` and `logic l`.
+pub fn levels(header: &str) -> (Vec<String>, Vec<String>) {
+    let code = mask(header);
+    let (params, rest) = match code.find(['<', '(']) {
+        Some(at) if code.as_bytes()[at] == b'<' => {
+            let end = crate::generics::angle_end(&code, at).unwrap_or(at);
+            (&code[at + 1..end.max(at + 1)], &code[end..])
+        }
+        _ => ("", code.as_str()),
+    };
+    let names: Vec<String> = params
+        .trim_end_matches('>')
+        .split(',')
+        .filter_map(|p| p.trim().strip_prefix("level "))
+        .map(|name| name.trim().to_string())
+        .collect();
+    let bounds = match crate::source::find_word(rest, "where", 0) {
+        Some(at) => rest[at + "where".len()..]
+            .split(',')
+            .map(str::trim)
+            .filter(|bound| names.iter().any(|level| is_level_bound(bound, level)))
+            .map(str::to_string)
+            .collect(),
+        None => Vec::new(),
+    };
+    (names, bounds)
+}
+
+/// `logic l` or `l >= 1`
+fn is_level_bound(bound: &str, level: &str) -> bool {
+    let words: Vec<&str> = bound.split_whitespace().collect();
+    match words.as_slice() {
+        ["logic", name] => *name == level,
+        [name, ">=", least] => *name == level && least.bytes().all(|c| c.is_ascii_digit()),
+        _ => false,
+    }
+}
+
 fn skip_ws(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && b[i].is_ascii_whitespace() {
         i += 1;
@@ -356,6 +446,36 @@ impl Model for Even {
         assert!(out.contains("#[derive(Debug)]"));
         assert!(out.contains("pub fn max(x: u8, y: u8) -> u8"));
         assert!(out.contains("if x < y { y } else { x }"));
+    }
+
+    #[test]
+    fn strips_levels() {
+        let s = strip(
+            "pub fn f<level l>(x: u8) -> bool\n    where l >= 1, logic l\n    // Far, and { so on.\n    ensures { result ≡ true → specs.Far x }\n{\n    let level = x; level > 1\n}\n",
+            true,
+        );
+        assert_eq!(
+            s.split_whitespace().collect::<Vec<_>>().join(" "),
+            "pub fn f(x: u8) -> bool { let level = x; level > 1 }"
+        );
+        let s = strip(
+            "fn g<level l, T, level m>(x: T) where T: Ord, logic l, logic m, m >= 2 {}\nfn h(level: u8, l: u8) {}\n",
+            true,
+        );
+        assert_eq!(
+            s,
+            "fn g<T>(x: T) where T: Ord {}\nfn h(level: u8, l: u8) {}\n"
+        );
+    }
+
+    #[test]
+    fn finds_levels() {
+        let (names, bounds) = levels(
+            "fn g<level l, T: Ord, level m>(x: T) -> bool\n    where T: Ord, l >= 1, logic l",
+        );
+        assert_eq!(names, ["l", "m"]);
+        assert_eq!(bounds, ["l >= 1", "logic l"]);
+        assert_eq!(levels("fn g(x: Vec<u8>) -> bool"), (vec![], vec![]));
     }
 
     #[test]

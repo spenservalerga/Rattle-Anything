@@ -1,0 +1,30 @@
+-- What it is for two leaf triangles never to touch, whatever the wind and the moment
+from Rattle.port.specs.Shapes use Point, Shares, Triangle, middle
+from Rattle.port.specs.Wind use Wind, transport
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use rat, ◌-◌, ◌≤±◌
+from reals.Rational.Rat use ◌//◌
+from std.Logic use ◌≢◌
+
+-- each coordinate of q within s of that of p
+abbrev pub Close : ℝ → Point → Point → Type 0
+Close s p q = (q.x - p.x ≤± s) × (q.y - p.y ≤± s) × (q.z - p.z ≤± s)
+
+-- Each drawn corner is where the wind takes it, to within 5 micrometres along x, y and z.
+abbrev pub Drawn : Wind → Triangle → Triangle → Type 0
+Drawn w T D =
+    let s = rat (5 // 1000000) in
+    Close s (transport w T.one) D.one
+    × Close s (transport w T.two) D.two
+    × Close s (transport w T.three) D.three
+
+-- Two triangles never touch: whatever the wind does and whenever one looks, no point of one is where a point of the
+-- other is. A' and B' are the triangles as they are drawn then, flat between their moved corners.
+abbrev pub NeverMeet : Triangle → Triangle → Type 1
+NeverMeet A B =
+    (w : Wind) (A' B' : Triangle)
+      → Drawn w A A'
+      → Drawn w B B'
+      → (a b : Shares) → middle a A' ≢ middle b B'
+

@@ -271,6 +271,13 @@ port_ship_3d() {
   grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
 }
 
+port_leaves() {
+  # A gap that is rounded down, so up to a micrometre short of what the proof needs.
+  check leaves-rt 's/ + 2_315_399_999_999) / + 2_215_400_000_000) /' 'has `2215400000000` (left)'
+  grep -q '^pass  recorded' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+  grep -q '^pass  held-out' "$work/wrong.log" || fail "a case found the bug that only the proof should"
+}
+
 port_wc() {
   # A line count that is cut to 32 bits, which no input under 4 GB shows.
   check wc-rt 's/^    put(&mut line, l, lines);$/    put(\&mut line, l, lines as u32 as usize);/' 'goal cast-.* < (2 ^ 32)'
@@ -363,7 +370,7 @@ port_any_type() {
 }
 
 # In an order that gives parts of much the same length.
-ports=(qr primes utf8 museum ship any_type grep wc life_fast life_video world qoi life ship_3d larger)
+ports=(qr primes utf8 museum ship any_type grep wc life_fast leaves life_video world qoi life ship_3d larger)
 for dir in "$examples"/ports/*-rt; do
   name=$(basename "$dir" -rt)
   declare -F "port_${name//-/_}" > /dev/null || fail "no check for $name"

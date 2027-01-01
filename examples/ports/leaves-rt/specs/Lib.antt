@@ -1,0 +1,43 @@
+-- The vocabulary of the port's contracts. Worth reading: this file, `Meeting`, which says what it is never to touch,
+-- and `Wind`, which is the wind.
+pub mod Shapes
+pub mod Wind
+pub mod Meeting
+pub mod Real
+pub mod Steps
+from RattleGenerated.Prelude use pos, true, ℤ, ◌*ℤ◌, ◌<ℤ◌, ◌≡◌, ◌≤ℤ◌
+from Rattle.port.types use Blade, Spot
+pub from Rattle.port.specs.Meeting use NeverMeet
+from Rattle.port.specs.Real use real
+from Rattle.port.specs.Shapes use Point, Triangle, in_metres
+pub use Rattle.port.specs.Steps as steps
+
+-- a corner, or a direction, as real numbers
+abbrev pub point : Spot → Point
+point p = record { x = real p.x; y = real p.y; z = real p.z }
+
+-- a triangle of the program, still in micrometres, as real numbers
+abbrev pub triangle : Blade → Triangle
+triangle t = record { one = point t.one; two = point t.two; three = point t.three }
+
+-- a triangle of the program, in metres
+abbrev pub at_rest : Blade → Triangle
+at_rest t = in_metres (triangle t)
+
+-- All sides of a triangle are at most 77 mm.
+abbrev pub Small : Blade → Type 0
+Small t =
+    (steps.apart t.one t.two ≤ℤ pos 77000 *ℤ pos 77000)
+      × (steps.apart t.two t.three ≤ℤ pos 77000 *ℤ pos 77000)
+      × (steps.apart t.three t.one ≤ℤ pos 77000 *ℤ pos 77000)
+
+-- Two triangles that `clear` has to say yes to. Both lie in the crown, on the same side of the cone where a point is as
+-- high as it is far from the trunk's line. And all of `a` is more than half a millimetre further along `way` than all
+-- of `b`. The gap comes times the length of `way`, so both are squared here.
+abbrev pub WellApart : Blade → Blade → Spot → Type 0
+WellApart a b way =
+    (steps.turned way ≡ true)
+      × (steps.placed a (steps.side a) ≡ true) × (steps.placed b (steps.side a) ≡ true)
+      × Small a × Small b
+      × (pos 0 <ℤ steps.gap a b way)
+      × (steps.along way way *ℤ (pos 500 *ℤ pos 500) <ℤ steps.gap a b way *ℤ steps.gap a b way)

@@ -1,0 +1,50 @@
+-- What the theorem needs to know about two triangles, in whole numbers, without saying how anybody computes it
+from RattleGenerated.Prelude use Bool, cond, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌⊎◌
+pub from Rattle.port.specs.Steps use along, apart, out
+from Rattle.port.types use Blade, Spot
+
+-- Bounds on the squares of a triangle's sides: one side is within `short`, and all are within `long`.
+pub record Sides : Type 0 where
+  pub long : ℤ
+  pub short : ℤ
+
+-- Along `way`, all of one triangle lies at `upper` or above, and all of the other at `lower` or below. `width` is the
+-- gap that is needed, in micrometres.
+pub record Guess : Type 0 where
+  pub way : Spot
+  pub upper : ℤ
+  pub lower : ℤ
+  pub width : ℤ
+  pub first : Sides
+  pub second : Sides
+  pub high : Bool
+
+abbrev pub Inside : Spot → (high : Bool) → Type 0
+Inside p high =
+    (pos 1 ≤ℤ p.y) × (p.y ≤ℤ pos 32000000) × (out p ≤ℤ pos 400000000000000)
+      × cond high ((out p ≤ℤ p.y *ℤ p.y) × (pos 250000000000 ≤ℤ out p)) (p.y *ℤ p.y ≤ℤ out p)
+
+abbrev pub Fits : Blade → Sides → (high : Bool) → Type 0
+Fits t s high =
+    Inside t.one high × Inside t.two high × Inside t.three high
+      × (pos 0 ≤ℤ s.short) × (s.short ≤ℤ s.long) × (pos 3 *ℤ s.long +ℤ s.short ≤ℤ pos 24000000000)
+      × (apart t.one t.two ≤ℤ s.long) × (apart t.two t.three ≤ℤ s.long) × (apart t.three t.one ≤ℤ s.long)
+      × ((apart t.one t.two ≤ℤ s.short) ⊎ (apart t.two t.three ≤ℤ s.short) ⊎ (apart t.three t.one ≤ℤ s.short))
+
+abbrev pub Above : Spot → Blade → ℤ → Type 0
+Above n t least = (least ≤ℤ along n t.one) × (least ≤ℤ along n t.two) × (least ≤ℤ along n t.three)
+
+abbrev pub Below : Spot → Blade → ℤ → Type 0
+Below n t most = (along n t.one ≤ℤ most) × (along n t.two ≤ℤ most) × (along n t.three ≤ℤ most)
+
+abbrev pub Wide : Guess → Type 0
+Wide g =
+    (pos 0 ≤ℤ g.width) × (g.lower ≤ℤ g.upper)
+      × (pos 820 *ℤ ((pos 3 *ℤ g.first.long +ℤ g.first.short) +ℤ (pos 3 *ℤ g.second.long +ℤ g.second.short))
+          +ℤ pos 2215400000000
+        ≤ℤ pos 100000000000 *ℤ g.width)
+      × (along g.way g.way *ℤ (g.width *ℤ g.width) <ℤ (g.upper -ℤ g.lower) *ℤ (g.upper -ℤ g.lower))
+
+abbrev pub Holds : Blade → Blade → Guess → Type 0
+Holds a b g =
+    Fits a g.first g.high × Fits b g.second g.high × Above g.way a g.upper × Below g.way b g.lower × Wide g
