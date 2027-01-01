@@ -80,6 +80,7 @@ proofs refuse although every recorded case passes.
 | `world-rt` | 112 (all) | 110 | 2 |
 | `ship-rt` | 120 | 119 | 13 |
 | `ship-3d-rt` | 54 | 53 | 4 |
+| `leaves-rt` | 87 (all) | 85 | 29 |
 | `museum-rt` | 53 | 52 | 0 |
 | `primes-rt`, the fastest | 40 of 50 | 40 | 8 |
 | `any-type-rt` | 15 (all) | 15 | 1 |
@@ -94,6 +95,7 @@ Those that the proofs didn't refuse:
 - `world-rt`: 2 don't compile.
 - `ship-rt`: 1 is the same function.
 - `ship-3d-rt`: 1 is the same function.
+- `leaves-rt`: 2 are the same function: the larger or the smaller of two equal numbers.
 - `museum-rt`: 1 is a binary search that splits its list at a third, which finds what it should all the same.
 - `grep-rt`: 5 don't compile.
 

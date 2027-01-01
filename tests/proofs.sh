@@ -370,7 +370,7 @@ port_any_type() {
 }
 
 # In an order that gives parts of much the same length.
-ports=(qr primes utf8 museum ship any_type grep wc life_fast leaves life_video world qoi life ship_3d larger)
+ports=(qr primes utf8 museum ship any_type grep wc life_fast life_video world qoi life leaves ship_3d larger)
 for dir in "$examples"/ports/*-rt; do
   name=$(basename "$dir" -rt)
   declare -F "port_${name//-/_}" > /dev/null || fail "no check for $name"
