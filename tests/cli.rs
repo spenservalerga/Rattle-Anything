@@ -87,6 +87,8 @@ fn example_passes_behavior_but_not_proofs_in_preview() {
         ports.push("examples/ports/primes-rt");
         ports.push("examples/ports/ship-rt");
         ports.push("examples/ports/ship-3d-rt");
+        // The check that two leaves never touch in the wind.
+        ports.push("examples/ports/leaves-rt");
         // A whole program, which Rattle proved from the bytes that it reads to those that it prints.
         ports.push("examples/ports/wc-rt");
         // The same for one that reads the files that its arguments name.

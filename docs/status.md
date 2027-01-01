@@ -108,7 +108,7 @@ and what it calls, so some of `utf8-rt`'s are there twice. `ship-rt` had 60 of s
 ## The tool itself
 
 - CI checks the CLI on Rust 1.88 and runs the unit and integration tests and the selftest
-  on stable Rust. The preview tests cover eleven example ports and require every step
+  on stable Rust. The preview tests cover twelve example ports and require every step
   that can run without Rattle to pass.
 - `stress`, on all example ports but the two with `std::simd`: no difference between the compilers, on over 150,000 inputs,
   and no stack that grows. It does find a mistake in Rattle's compiler that its threat model lists, and the size that
