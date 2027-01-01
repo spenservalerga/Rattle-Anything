@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The README starts with `analyze`, which ranks the functions of your own code, and shows how an AI can rewrite a proved port without
+  anybody having to read the new code.
+
 ## 0.19.2 (2027-01-01)
 
 - The README is short, and starts with a first port to try. Everything else is in pages of its own, listed in `docs/README.md`,

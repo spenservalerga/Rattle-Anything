@@ -35,7 +35,13 @@ cargo install rattle-anything-cli
 
 There is also [a script that downloads it](docs/install.md#without-rust), ready to run.
 
-Save a function to port as `clamp.py`:
+See which functions of your own code would port most easily, in a folder of Python, TypeScript/JavaScript, Rust, Go or C:
+
+```sh
+rattle-anything analyze .    # ranks them, and says where to start
+```
+
+Or follow one port from the start. Save this function as `clamp.py`:
 
 ```python
 def clamp(x: int, low: int, high: int) -> int:
@@ -116,6 +122,16 @@ You choose how much to prove, and can climb later:
 | **L2 total** | also that it always returns |
 | **L3 correct** | also that the result is what the spec says |
 
+## Read the promise, not the code
+
+<p align="center">
+  <img src="examples/media/primes.png" width="792" alt="Seven tries at counting primes faster. Four were kept, from 74 seconds down to 35 microseconds. Three were refused, one of which passes every test.">
+</p>
+
+An AI made this prime counter 2 million times as fast, and changed the code beyond recognition. The contract stayed the
+same, so that is all you need to read. One version was made to cheat: it passes every test, and its proof fails.
+[How `improve` judges a rewrite.](examples/README.md#code-that-rewrites-itself)
+
 ## Examples
 
 Some of [what has been ported and proved](examples/README.md), for every input:
@@ -123,8 +139,6 @@ Some of [what has been ported and proved](examples/README.md), for every input:
 - [A ship that nobody can crash](examples/README.md#a-ship-that-nobody-can-crash), above, and
   [a swarm of them in a tunnel](examples/README.md#the-same-in-3d).
 - [Leaves that never touch](examples/README.md#leaves-that-never-touch), at any moment and in any wind of a formula.
-- [Code that rewrites itself](examples/README.md#code-that-rewrites-itself): an AI made a function 2 million times as fast,
-  and nobody has to read the new code.
 - [A QR code maker](examples/README.md#a-qr-code-maker), and a reader that still gets the text back when part of the code
   is torn out.
 - [A museum of famous bugs](examples/README.md#a-museum-of-famous-bugs), such as Heartbleed, each refused by the proof.
